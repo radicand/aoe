@@ -42,6 +42,8 @@ struct BuildRule final {
 };
 
 const TechInfo *tech_info(unsigned id);
+const char *tech_description(unsigned id);
+unsigned farm_max_food(const uint32_t *techs);
 const std::vector<TechInfo> &all_techs();
 const std::vector<TrainRule> &train_rules();
 const std::vector<BuildRule> &build_rules();

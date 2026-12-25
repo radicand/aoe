@@ -148,7 +148,7 @@ static const std::vector<TrainRule> trains {
 	{EntityType::ballista, EntityType::siege_workshop, 58, 4, 0xa1a},
 	{EntityType::helepolis, EntityType::siege_workshop, 27, 4, 0x0a9a},
 	{EntityType::priest, EntityType::temple, -1, 3, civ_all},
-	{EntityType::fishing_ship, EntityType::dock, 4, 3, 0xfdf},
+	{EntityType::fishing_ship, EntityType::dock, -1, 1, civ_all},
 	{EntityType::trade_ship, EntityType::dock, 6, 3, 0xf7f},
 	{EntityType::transport_ship, EntityType::dock, 1, 2, civ_all},
 	{EntityType::scout_ship, EntityType::dock, 3, 2, civ_all},
@@ -186,6 +186,93 @@ const TechInfo *tech_info(unsigned id) {
 		if (t.id == id)
 			return &t;
 	return nullptr;
+}
+
+const char *tech_description(unsigned id) {
+	switch (id) {
+	case 2: return "Upgrades Guard Towers to Ballista Towers";
+	case 4: return "Enables Fishing Ship (+food gather rate)";
+	case 5: return "Upgrades Scout Ship to War Galley";
+	case 6: return "Enables Merchant Ship";
+	case 7: return "Upgrades War Galley to Trireme";
+	case 8: return "Upgrades Light Transport to Heavy Transport";
+	case 9: return "Enables Catapult Trireme";
+	case 11: return "Upgrades Small Wall to Medium Wall";
+	case 12: return "Upgrades Watch Tower to Sentry Tower";
+	case 13: return "Upgrades Medium Wall to Fortified Wall";
+	case 14: return "Upgrades Wall and Tower defenses";
+	case 15: return "Upgrades Sentry Tower to Guard Tower";
+	case 16: return "Enables Watch Tower construction";
+	case 18: return "Priests +3 range";
+	case 19: return "Priests can convert enemy priests and buildings";
+	case 20: return "Legion +50% HP and attack bonus";
+	case 21: return "Doubles Priest HP";
+	case 22: return "Improves Priest conversion chance";
+	case 23: return "Villagers faster and stronger, hold less resources";
+	case 24: return "Priests move faster";
+	case 25: return "Upgrades Catapult Trireme to Juggernaught";
+	case 27: return "Upgrades Ballista to Helepolis";
+	case 28: return "Villagers move +30% faster; enables Chariots";
+	case 30: return "Increases gold gather rate and enables tribute";
+	case 31: return "+75 Farm food";
+	case 32: return "+2 wood carry and +1 archer/tower range";
+	case 34: return "Cavalry and Chariots +15% HP";
+	case 35: return "+2 range for Siege units";
+	case 36: return "Upgrades Catapult to Heavy Catapult";
+	case 37: return "+1 attack for ranged and siege units";
+	case 38: return "Upgrades Horse Archer to Heavy Horse Archer";
+	case 40: return "+2 infantry armor";
+	case 41: return "+2 archer armor";
+	case 42: return "+2 cavalry armor";
+	case 43: return "+2 infantry armor";
+	case 44: return "+2 archer armor";
+	case 45: return "+2 cavalry armor";
+	case 46: return "+2 melee attack";
+	case 47: return "+1 pierce armor";
+	case 48: return "+2 infantry armor";
+	case 49: return "+2 archer armor";
+	case 50: return "+2 cavalry armor";
+	case 51: return "+2 melee attack";
+	case 52: return "+3 melee attack";
+	case 54: return "Upgrades Stone Thrower to Catapult";
+	case 56: return "Upgrades Bowman to Improved Bowman";
+	case 57: return "Upgrades Improved Bowman to Composite Bowman";
+	case 63: return "Upgrades Clubman to Axeman";
+	case 64: return "Upgrades Axeman to Short Swordsman";
+	case 65: return "Upgrades Short Swordsman to Broad Swordsman";
+	case 66: return "Upgrades Broad Swordsman to Long Swordsman";
+	case 71: return "Upgrades Cavalry to Heavy Cavalry";
+	case 73: return "Upgrades Hoplite to Phalanx";
+	case 77: return "Upgrades Long Swordsman to Legion";
+	case 78: return "Upgrades Heavy Cavalry to Cataphract";
+	case 79: return "Upgrades Phalanx to Centurion";
+	case 80: return "+125 Farm food";
+	case 81: return "+75 Farm food";
+	case 101: return "Advance to Tool Age";
+	case 102: return "Advance to Bronze Age";
+	case 103: return "Advance to Iron Age";
+	case 106: return "Ranged units lead moving targets";
+	case 107: return "+2 wood carry and +1 archer/tower range";
+	case 108: return "+3 gold carry and faster gold mining";
+	case 109: return "+3 stone carry and faster stone mining";
+	case 110: return "+2 wood carry and +1 archer/tower range";
+	case 111: return "+3 stone carry and +1 range vs towers";
+	case 112: return "Buildings +20% HP and build +33% faster";
+	case 113: return "Academy units move +25% faster";
+	case 114: return "Shares line of sight with allies";
+	case 117: return "+1 pierce armor";
+	default: return "";
+	}
+}
+
+unsigned farm_max_food(const uint32_t *techs) {
+	unsigned total = farm_base_food;
+	if (techs) {
+		if (tech_known(techs, 81)) total += 75;
+		if (tech_known(techs, 31)) total += 75;
+		if (tech_known(techs, 80)) total += 125;
+	}
+	return total;
 }
 
 const std::vector<TechInfo> &all_techs() { return techs; }

@@ -208,6 +208,7 @@ bool Entity::move(WorldView &wv) noexcept {
 				path.clear();
 				return true;
 			}
+			lookat(site->x, site->y);
 			return set_state(EntityState::build);
 		}
 		return set_state(target_ref != invalid_ref ? EntityState::attack : EntityState::alive);
@@ -327,13 +328,19 @@ bool Entity::attack(WorldView &wv) noexcept {
 			}
 		}
 	} else {
-		// Keep the snapped chase point. Resetting to the target center every tick
-		// rebuilt the path before the unit could finish a step.
-		float dx = t->x - target_x, dy = t->y - target_y;
+		// For buildings, approach the nearest point on the footprint edge (not a single corner).
+		float gx = t->x, gy = t->y;
+		if (aoe::is_building(t->type)) {
+			int span = std::max(1, (int)entity_info.at((unsigned)t->type).size);
+			float x0 = (float)((int)t->x - span / 2), y0 = (float)((int)t->y - span / 2);
+			gx = std::clamp(x, x0, x0 + span);
+			gy = std::clamp(y, y0, y0 + span);
+		}
+		float dx = gx - target_x, dy = gy - target_y;
 		bool target_moved = !aoe::is_building(t->type) && dx * dx + dy * dy > 1.f;
 		if (path.empty() || target_moved) {
-			target_x = t->x;
-			target_y = t->y;
+			target_x = gx;
+			target_y = gy;
 			path.clear();
 		}
 	}
@@ -358,8 +365,10 @@ bool Entity::tick(WorldView &wv) noexcept {
 		float cx = std::clamp(x, x0, x0 + span);
 		float cy = std::clamp(y, y0, y0 + span);
 		float dx = x - cx, dy = y - cy;
-		if (dx * dx + dy * dy <= 1.35f * 1.35f)
+		if (dx * dx + dy * dy <= 1.35f * 1.35f) {
+			lookat(t->x, t->y);
 			return set_state(EntityState::build);
+		}
 		return move(wv);
 	}
 	case EntityState::build: {
@@ -375,8 +384,9 @@ bool Entity::tick(WorldView &wv) noexcept {
 		float dx = x - cx, dy = y - cy;
 		if (dx * dx + dy * dy > 1.35f * 1.35f)
 			return set_state(EntityState::build_follow);
+		float prev_angle = angle;
 		lookat(t->x, t->y);
-		return false;
+		return std::fabs(angle - prev_angle) > 0.01f;
 	}
 	case EntityState::attack:
 	case EntityState::attack_follow:
@@ -457,6 +467,7 @@ bool Entity::hit(WorldView &wv, Entity &aggressor) noexcept {
 			unsigned got = std::min(atk, stats.hp);
 			wv.collect(aggressor.playerid, Resources(got, 0, 0, 0));
 			if (stats.hp <= atk) {
+				wv.terrain().remove_resource((unsigned)x, (unsigned)y);
 				set_type(EntityType::dead_tree1, true);
 				return set_state(EntityState::alive);
 			}
@@ -694,6 +705,43 @@ static void combat_radius(const Entity &e, float &rx, float &ry) noexcept {
 	}
 }
 
+static float weapon_range(EntityType t) noexcept {
+	switch (t) {
+	case EntityType::bowman: return 5.0f;
+	case EntityType::improved_bowman: return 6.0f;
+	case EntityType::composite_bowman: return 7.0f;
+	case EntityType::chariot_archer: return 7.0f;
+	case EntityType::horse_archer: return 7.0f;
+	case EntityType::heavy_horse_archer: return 7.0f;
+	case EntityType::elephant_archer: return 7.0f;
+	case EntityType::ballista:
+	case EntityType::helepolis: return 9.0f;
+	case EntityType::stone_thrower:
+	case EntityType::catapult:
+	case EntityType::heavy_catapult: return 10.0f;
+	case EntityType::priest: return 10.0f;
+	case EntityType::scout_ship: return 5.0f;
+	case EntityType::war_galley: return 6.0f;
+	case EntityType::trireme: return 7.0f;
+	case EntityType::watch_tower:
+	case EntityType::sentry_tower: return 6.0f;
+	case EntityType::guard_tower:
+	case EntityType::ballista_tower: return 7.0f;
+	default: return 0.0f;
+	}
+}
+
+static float min_weapon_range(EntityType t) noexcept {
+	switch (t) {
+	case EntityType::ballista:
+	case EntityType::helepolis: return 1.0f;
+	case EntityType::stone_thrower:
+	case EntityType::catapult:
+	case EntityType::heavy_catapult: return 2.0f;
+	default: return 0.0f;
+	}
+}
+
 bool Entity::in_range(const Entity &e) const noexcept {
 	if (is_resource(e.type)) {
 		float dx = e.x - x, dy = e.y - y;
@@ -701,7 +749,7 @@ bool Entity::in_range(const Entity &e) const noexcept {
 	}
 	if (e.type == EntityType::farm && e.playerid == playerid && is_worker(type)) {
 		float dx = e.x - x, dy = e.y - y;
-		return dx * dx + dy * dy < 2.25f * 2.25f;
+		return dx * dx + dy * dy < 1.1f * 1.1f;
 	}
 
 	// RGE_Combat_Object::inAttackRange: edge gap <= weapon range + attacker radius + 0.3.
@@ -715,8 +763,10 @@ bool Entity::in_range(const Entity &e) const noexcept {
 	if (dy < 0.f)
 		dy = 0.f;
 	float gap = std::sqrt(dx * dx + dy * dy);
-	float reach = std::sqrt(arx * arx + ary * ary) + 0.3f;
-	return gap <= reach;
+	float wr = weapon_range(type);
+	float mwr = min_weapon_range(type);
+	float reach = std::sqrt(arx * arx + ary * ary) + wr + 0.3f;
+	return gap <= reach && (mwr <= 0.0f || gap >= mwr);
 }
 
 bool Entity::imgtick(unsigned n) noexcept {
@@ -753,27 +803,31 @@ bool Entity::imgtick(unsigned n) noexcept {
 		case EntityState::attack: {
 			mult = img.attack ? img.attack : 1;
 			unsigned prev = (unsigned)fmodf(subimage, (float)mult);
-			unsigned dist = (img.ii_attack + mult - prev) % mult;
-			// Trigger sound whenever a batched tick crosses (or lands on) the strike frame.
-			more = !(n > 0 && (prev == img.ii_attack || dist < n));
-			subimage = fmodf(subimage + n, (float)mult) + face * mult;
+			float step = n * 0.55f;
+			float next = fmodf(subimage + step, (float)mult);
+			unsigned cur = (unsigned)next;
+			unsigned span = (cur + mult - prev) % mult;
+			unsigned to_hit = (img.ii_attack + mult - prev) % mult;
+			bool crossed = (step >= (float)mult) || (prev != cur && to_hit > 0 && to_hit <= span);
+			more = !(n > 0 && crossed);
+			subimage = next + face * mult;
 			break;
 		}
 		case EntityState::attack_follow:
 			mult = img.attack_follow;
-			subimage = fmodf(subimage + n, mult) + face * mult;
+			subimage = fmodf(subimage + n * 0.5f, mult) + face * mult;
 			break;
 		case EntityState::moving:
 			mult = img.moving;
-			subimage = fmodf(subimage + n, mult) + face * mult;
+			subimage = fmodf(subimage + n * 0.5f, mult) + face * mult;
 			break;
 		case EntityState::build_follow:
 			mult = 15;
-			subimage = fmodf(subimage + n, mult) + face * mult;
+			subimage = fmodf(subimage + n * 0.5f, mult) + face * mult;
 			break;
 		case EntityState::build:
 			mult = 16;
-			subimage = fmodf(subimage + n, mult) + face * mult;
+			subimage = fmodf(subimage + n * 0.5f, mult) + face * mult;
 			break;
 		}
 	} else if (is_building() && is_alive()) {

@@ -416,14 +416,63 @@ bool WorldView::resource_at(int x, int y) const {
 	return w.t.resource_at((unsigned)x, (unsigned)y);
 }
 
+static float base_unit_speed(EntityType t) noexcept {
+	// AoE1 base movement speeds in tiles/sec converted to tiles/tick at DEFAULT_TICKS_PER_SECOND (30 Hz).
+	float tiles_per_sec = 1.20f;
+	switch (t) {
+	case EntityType::villager:
+	case EntityType::worker_wood1:
+	case EntityType::worker_wood2:
+	case EntityType::worker_gold:
+	case EntityType::worker_stone:
+	case EntityType::worker_berries:
+	case EntityType::worker_fish:        tiles_per_sec = 1.10f; break;
+	case EntityType::hoplite:
+	case EntityType::phalanx:
+	case EntityType::centurion:          tiles_per_sec = 0.90f; break;
+	case EntityType::priest:             tiles_per_sec = 0.85f; break;
+	case EntityType::scout:              tiles_per_sec = 2.00f; break;
+	case EntityType::chariot:
+	case EntityType::chariot_archer:     tiles_per_sec = 1.80f; break;
+	case EntityType::cavalry:
+	case EntityType::heavy_cavalry:
+	case EntityType::cataphract:
+	case EntityType::horse_archer:
+	case EntityType::heavy_horse_archer: tiles_per_sec = 1.90f; break;
+	case EntityType::war_elephant:
+	case EntityType::elephant_archer:    tiles_per_sec = 0.95f; break;
+	case EntityType::stone_thrower:
+	case EntityType::catapult:
+	case EntityType::heavy_catapult:     tiles_per_sec = 0.75f; break;
+	case EntityType::ballista:
+	case EntityType::helepolis:          tiles_per_sec = 0.80f; break;
+	case EntityType::fishing_ship:
+	case EntityType::trade_ship:         tiles_per_sec = 1.30f; break;
+	case EntityType::transport_ship:     tiles_per_sec = 1.45f; break;
+	case EntityType::scout_ship:         tiles_per_sec = 1.60f; break;
+	case EntityType::war_galley:         tiles_per_sec = 1.70f; break;
+	case EntityType::trireme:            tiles_per_sec = 1.75f; break;
+	case EntityType::bird1:              tiles_per_sec = 1.50f; break;
+	default:                             tiles_per_sec = 1.20f; break;
+	}
+	return tiles_per_sec / (float)DEFAULT_TICKS_PER_SECOND;
+}
+
 float WorldView::move_speed(const Entity &e) const {
-	float speed = 0.04f;
+	float speed = base_unit_speed(e.type);
 	if (e.playerid < w.players.size()) {
 		const Player &p = w.players[e.playerid];
 		if (p.priest_speed && e.type == EntityType::priest)
 			speed *= 4.f;
 		if (p.chariot_speed && e.type == EntityType::chariot_archer)
 			speed *= 4.f;
+		if (is_worker(e.type) && tech_known(p.techs, 28)) // Wheel
+			speed *= 1.3f;
+		if (e.type == EntityType::priest && tech_known(p.techs, 24)) // Polytheism
+			speed *= 1.4f;
+		if ((e.type == EntityType::hoplite || e.type == EntityType::phalanx || e.type == EntityType::centurion)
+			&& tech_known(p.techs, 113)) // Aristocracy
+			speed *= 1.25f;
 	}
 	return speed;
 }
@@ -524,6 +573,83 @@ void World::tick_entities() {
 					if (tech == 101) p.age = 2;
 					if (tech == 102) p.age = 3;
 					if (tech == 103) p.age = 4;
+					if (tech == 81 || tech == 31 || tech == 80) {
+						unsigned bonus = (tech == 80) ? 125u : 75u;
+						for (auto &fkv : entities) {
+							Entity &fe = fkv.second;
+							if (fe.is_alive() && fe.type == EntityType::farm && fe.playerid == ent.playerid && fe.food_left > 0) {
+								fe.food_left += bonus;
+								dirty_entities.emplace(fe.ref);
+							}
+						}
+					}
+					if (tech == 46 || tech == 51 || tech == 52) {
+						unsigned bonus = (tech == 52) ? 3u : 2u;
+						for (auto &mkv : entities) {
+							Entity &me = mkv.second;
+							if (!me.is_alive() || me.playerid != ent.playerid || is_building(me.type) || is_worker(me.type) || is_resource(me.type))
+								continue;
+							me.stats.attack += bonus;
+							me.stats.attack_bld += bonus;
+							dirty_entities.emplace(me.ref);
+						}
+					}
+					if (tech == 37) { // Alchemy
+						for (auto &rkv : entities) {
+							Entity &re = rkv.second;
+							if (!re.is_alive() || re.playerid != ent.playerid)
+								continue;
+							switch (re.type) {
+							case EntityType::bowman: case EntityType::improved_bowman: case EntityType::composite_bowman:
+							case EntityType::chariot_archer: case EntityType::horse_archer: case EntityType::heavy_horse_archer:
+							case EntityType::elephant_archer: case EntityType::stone_thrower: case EntityType::catapult:
+							case EntityType::heavy_catapult: case EntityType::ballista: case EntityType::helepolis:
+								re.stats.attack += 1;
+								re.stats.attack_bld += 1;
+								dirty_entities.emplace(re.ref);
+								break;
+							default: break;
+							}
+						}
+					}
+					if (tech == 112) { // Architecture (+20% building HP)
+						for (auto &bkv : entities) {
+							Entity &be = bkv.second;
+							if (be.is_alive() && be.playerid == ent.playerid && is_building(be.type)) {
+								unsigned add = std::max(1u, be.stats.maxhp / 5u);
+								be.stats.maxhp += add;
+								be.stats.hp = std::min(be.stats.maxhp, be.stats.hp + add);
+								dirty_entities.emplace(be.ref);
+							}
+						}
+					}
+					if (tech == 34) { // Nobility (+15% cavalry/chariot HP)
+						for (auto &ckv : entities) {
+							Entity &ce = ckv.second;
+							if (!ce.is_alive() || ce.playerid != ent.playerid)
+								continue;
+							switch (ce.type) {
+							case EntityType::scout: case EntityType::chariot: case EntityType::chariot_archer:
+							case EntityType::cavalry: case EntityType::heavy_cavalry: case EntityType::cataphract:
+							case EntityType::horse_archer: case EntityType::heavy_horse_archer:
+								ce.stats.maxhp += std::max(1u, ce.stats.maxhp * 15u / 100u);
+								ce.stats.hp = std::min(ce.stats.maxhp, ce.stats.hp + std::max(1u, ce.stats.maxhp * 15u / 115u));
+								dirty_entities.emplace(ce.ref);
+								break;
+							default: break;
+							}
+						}
+					}
+					if (tech == 21) { // Mysticism (2x Priest HP)
+						for (auto &pkv : entities) {
+							Entity &pe = pkv.second;
+							if (pe.is_alive() && pe.playerid == ent.playerid && pe.type == EntityType::priest) {
+								pe.stats.maxhp *= 2u;
+								pe.stats.hp *= 2u;
+								dirty_entities.emplace(pe.ref);
+							}
+						}
+					}
 					for (auto &kv : entities) {
 						Entity &other = kv.second;
 						if (other.playerid != ent.playerid || !other.is_alive())
@@ -577,6 +703,65 @@ void World::tick_entities() {
 		bool dirty = ent.tick(wv), tdirty = false;
 		bool more = ent.imgtick(1);
 
+		// Idle auto-aggro for offensive units and built defensive towers (throttled per entity).
+		static unsigned aggro_tick = 0;
+		if (alive && ent.state == EntityState::alive && ent.playerid != Player::gaia
+			&& ((++aggro_tick + ent.ref.first) % 10u == 0u)) {
+			auto is_tower_t = [](EntityType t) {
+				return t == EntityType::watch_tower || t == EntityType::sentry_tower
+					|| t == EntityType::guard_tower || t == EntityType::ballista_tower;
+			};
+			auto is_offensive_t = [](EntityType t) {
+				return !is_building(t) && !is_resource(t) && !is_worker(t)
+					&& t != EntityType::bird1 && t != EntityType::priest
+					&& t != EntityType::fishing_ship && t != EntityType::trade_ship
+					&& t != EntityType::transport_ship;
+			};
+			const bool tower = is_tower_t(ent.type) && ent.built;
+			const bool offensive = is_offensive_t(ent.type);
+			if (tower || offensive) {
+				float search_r = 7.0f;
+				if (ent.type == EntityType::scout || ent.type == EntityType::composite_bowman
+					|| ent.type == EntityType::chariot_archer || ent.type == EntityType::horse_archer
+					|| ent.type == EntityType::heavy_horse_archer || ent.type == EntityType::elephant_archer
+					|| ent.type == EntityType::trireme)
+					search_r = 9.0f;
+				else if (ent.type == EntityType::stone_thrower || ent.type == EntityType::catapult
+					|| ent.type == EntityType::heavy_catapult || ent.type == EntityType::ballista
+					|| ent.type == EntityType::helepolis)
+					search_r = 11.0f;
+				float best_d2 = search_r * search_r;
+				Entity *best = nullptr;
+				bool best_is_unit = false;
+				for (auto &okv : entities) {
+					Entity &other = okv.second;
+					if (!other.is_alive() || other.playerid == ent.playerid || other.playerid == Player::gaia || is_resource(other.type))
+						continue;
+					if (tower && !ent.in_range(other))
+						continue;
+					float dx = other.x - ent.x, dy = other.y - ent.y;
+					float d2 = dx * dx + dy * dy;
+					if (d2 > best_d2)
+						continue;
+					bool other_is_unit = !is_building(other.type) || is_tower_t(other.type);
+					if (!best || (other_is_unit && !best_is_unit) || (other_is_unit == best_is_unit && d2 < best_d2)) {
+						best_d2 = d2;
+						best = &other;
+						best_is_unit = other_is_unit;
+					}
+				}
+				if (best) {
+					if (tower) {
+						ent.target_ref = best->ref;
+						ent.state = EntityState::attack;
+						dirty = true;
+					} else if (ent.task_attack(*best)) {
+						dirty = true;
+					}
+				}
+			}
+		}
+
 		if (alive && !ent.is_alive())
 			died_entities.emplace(ent.ref);
 
@@ -596,7 +781,85 @@ void World::tick_entities() {
 					break;
 				}
 
+				if (ent.state == EntityState::attack) {
+					Entity *gt = entities.try_get(ent.target_ref);
+					const bool farm_work = gt && gt->is_alive() && gt->type == EntityType::farm && gt->playerid == ent.playerid && gt->built && is_worker(ent.type);
+					const bool res_work = gt && gt->is_alive() && (is_resource(gt->type) || is_fish(gt->type) || (is_tree(gt->type) && !is_stump(gt->type)))
+						&& (is_worker(ent.type) || (ent.type == EntityType::fishing_ship && is_fish(gt->type)));
+					if ((farm_work || res_work) && ent.in_range(*gt)) {
+						// Decomp continuous gather: work_rate * dt (act_gath.cpp:350), decoupled from animation frames.
+						float rate = 0.45f;
+						if (farm_work)
+							rate = 0.36f;
+						else if (is_tree(gt->type))
+							rate = 0.55f;
+						else if (gt->type == EntityType::gold || gt->type == EntityType::stone)
+							rate = 0.50f;
+						else if (gt->type == EntityType::berries)
+							rate = 0.40f;
+						else if (is_fish(gt->type))
+							rate = ent.type == EntityType::fishing_ship ? 0.60f : 0.50f;
+						ent.build_progress += rate / (float)DEFAULT_TICKS_PER_SECOND;
+						if (ent.build_progress >= 1.0f) {
+							unsigned take = (unsigned)ent.build_progress;
+							ent.build_progress -= (float)take;
+							if (farm_work) {
+								unsigned got = std::min(take, gt->food_left);
+								wv.collect(ent.playerid, Resources(0, got, 0, 0));
+								if (gt->food_left <= got) {
+									gt->food_left = 0;
+									if (gt->die())
+										died_entities.emplace(gt->ref);
+									ent.task_cancel();
+									dirty = true;
+								} else {
+									gt->food_left -= got;
+								}
+								dirty_entities.emplace(gt->ref);
+							} else if (is_fish(gt->type)) {
+								unsigned got = std::min(take, gt->food_left);
+								wv.collect(ent.playerid, Resources(0, got, 0, 0));
+								if (gt->food_left <= got) {
+									gt->food_left = 0;
+									if (gt->die())
+										died_entities.emplace(gt->ref);
+									ent.task_cancel();
+									dirty = true;
+								} else {
+									gt->food_left -= got;
+								}
+								dirty_entities.emplace(gt->ref);
+							} else if (is_tree(gt->type)) {
+								unsigned got = std::min(take, gt->stats.hp);
+								wv.collect(ent.playerid, Resources(got, 0, 0, 0));
+								if (gt->stats.hp <= got) {
+									this->t.remove_resource((unsigned)gt->x, (unsigned)gt->y);
+									gt->type = EntityType::dead_tree1;
+									gt->stats.type = EntityType::dead_tree1;
+									gt->state = EntityState::alive;
+									ent.task_cancel();
+									dirty = true;
+								} else {
+									gt->stats.hp -= got;
+								}
+								dirty_entities.emplace(gt->ref);
+							} else if (gt->type == EntityType::berries) {
+								wv.collect(ent.playerid, Resources(0, take, 0, 0));
+							} else if (gt->type == EntityType::gold) {
+								wv.collect(ent.playerid, Resources(0, 0, take, 0));
+							} else if (gt->type == EntityType::stone) {
+								wv.collect(ent.playerid, Resources(0, 0, 0, take));
+							}
+						}
+					}
+				}
 				if (!more && ent.in_range(*t)) {
+					// Gatherers are handled continuously above; skip strike-frame deposit to avoid double-collecting.
+					const bool cont_gather = (is_worker(ent.type) || (ent.type == EntityType::fishing_ship && is_fish(t->type)))
+						&& (is_resource(t->type) || is_fish(t->type) || (is_tree(t->type) && !is_stump(t->type))
+							|| (t->type == EntityType::farm && t->playerid == ent.playerid && t->built));
+					if (cont_gather)
+						break;
 					// prevent killing the entity twice. yes i've debug tested this can happen
 					bool was_alive = t->is_alive();
 					//printf("TODO attack (%u,%u) to (%u,%u)\n", ent.ref.first, ent.ref.second, ent.target_ref.first, ent.target_ref.second);
@@ -1350,7 +1613,7 @@ void World::entity_task(WorldEvent &ev) {
 
 			for (auto &kv : entities) {
 				const Entity &other = kv.second;
-				if (!other.is_alive() || other.ref == ent->ref)
+				if (!other.is_alive() || other.ref == ent->ref || is_stump(other.type))
 					continue;
 				int ox = (int)other.x, oy = (int)other.y;
 				if (ox >= x0 && oy >= y0 && ox < x0 + span && oy < y0 + span) {
@@ -1369,6 +1632,19 @@ void World::entity_task(WorldEvent &ev) {
 
 			if (blocked)
 				break;
+
+			// Clear any depleted tree stumps under the new building footprint.
+			for (auto &kv : entities) {
+				Entity &other = kv.second;
+				if (!other.is_alive() || !is_stump(other.type))
+					continue;
+				int ox = (int)other.x, oy = (int)other.y;
+				if (ox >= x0 && oy >= y0 && ox < x0 + span && oy < y0 + span) {
+					t.remove_resource((unsigned)ox, (unsigned)oy);
+					if (other.die())
+						dirty_entities.emplace(other.ref);
+				}
+			}
 
 			Player &p = players.at(ent->playerid);
 			const Resources &cost = entity_info.at((unsigned)building).cost;
@@ -1635,8 +1911,10 @@ IdPoolRef World::add_building(EntityType t, unsigned player, int x, int y, bool 
 	p.first->second.built = !constructing;
 	if (constructing)
 		p.first->second.stats.hp = 1;
-	if (t == EntityType::farm)
-		p.first->second.food_left = farm_base_food;
+	if (t == EntityType::farm) {
+		const uint32_t *pt = player < players.size() ? players[player].techs : nullptr;
+		p.first->second.food_left = farm_max_food(pt);
+	}
 
 	players.at(player).new_entity(p.first->second);
 
@@ -1996,33 +2274,60 @@ void World::create_entities() {
 		}
 	}
 
-	// Additional shore fish scattered along coastlines.
-	const unsigned shore_target = 6u * area_scale;
+	// Additional shore fish scattered along coastlines in organic clusters (~10x density).
+	const unsigned shore_clusters = 14u * area_scale;
 	std::shuffle(shore_cands.begin(), shore_cands.end(), re);
 	unsigned shore_placed = 0;
 	for (auto [fx, fy] : shore_cands) {
-		if (shore_placed >= shore_target)
+		if (shore_placed >= shore_clusters * 3u)
 			break;
-		if (!far_from_list(placed_fish, fx, fy, 5))
+		if (!far_from_list(placed_fish, fx, fy, 3))
 			continue;
 		add_resource(EntityType::fish_shore, (float)fx, (float)fy, 0);
 		placed_fish.emplace_back(fx, fy);
 		shore_placed++;
+		// Place 1-2 nearby companion shore fish to form a cluster.
+		for (auto [cx, cy] : shore_cands) {
+			if (shore_placed >= shore_clusters * 3u)
+				break;
+			int dx = cx - fx, dy = cy - fy;
+			int d2 = dx * dx + dy * dy;
+			if (d2 >= 1 && d2 <= 4 && far_from_list(placed_fish, cx, cy, 1)) {
+				add_resource(EntityType::fish_shore, (float)cx, (float)cy, 0);
+				placed_fish.emplace_back(cx, cy);
+				shore_placed++;
+				if (shore_placed % 3u == 0)
+					break;
+			}
+		}
 	}
 
-	// Deep fish (tuna & salmon) in open water clusters, Fishing Ship only.
-	const unsigned deep_target = 8u * area_scale;
+	// Deep fish (tuna & salmon) in open water clusters (~10x density), Fishing Ship only.
+	const unsigned deep_clusters = 20u * area_scale;
 	std::shuffle(deep_cands.begin(), deep_cands.end(), re);
 	unsigned deep_placed = 0;
 	for (auto [fx, fy] : deep_cands) {
-		if (deep_placed >= deep_target)
+		if (deep_placed >= deep_clusters * 4u)
 			break;
-		if (!far_from_list(placed_fish, fx, fy, 5))
+		if (!far_from_list(placed_fish, fx, fy, 4))
 			continue;
-		EntityType kind = (deep_placed & 1u) ? EntityType::fish_salmon : EntityType::fish_tuna;
+		EntityType kind = ((deep_placed / 4u) & 1u) ? EntityType::fish_salmon : EntityType::fish_tuna;
 		add_resource(kind, (float)fx, (float)fy, 0);
 		placed_fish.emplace_back(fx, fy);
 		deep_placed++;
+		static const int cluster_offsets[4][2] = {{1,0},{-1,0},{0,1},{0,-1}};
+		for (auto &off : cluster_offsets) {
+			if (deep_placed >= deep_clusters * 4u)
+				break;
+			int cx = fx + off[0], cy = fy + off[1];
+			if (cx <= 1 || cy <= 1 || (unsigned)cx + 1 >= t.w || (unsigned)cy + 1 >= t.h)
+				continue;
+			if (!is_water(Terrain::tile_type(t.tile_at((unsigned)cx, (unsigned)cy))) || !far_from_list(placed_fish, cx, cy, 1))
+				continue;
+			add_resource(kind, (float)cx, (float)cy, 0);
+			placed_fish.emplace_back(cx, cy);
+			deep_placed++;
+		}
 	}
 
 	WorldView wv(*this);
