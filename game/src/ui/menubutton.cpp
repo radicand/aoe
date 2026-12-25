@@ -94,8 +94,6 @@ void MenuButton::reshape(ImGuiViewport *vp) {
 }
 
 bool MenuButton::show(Frame &f, const BackgroundColors &col) const {
-	ImGui::SetCursorPosY(bnds.y);
-
 	if (state & (unsigned)MenuButtonState::hidden)
 		return false;
 

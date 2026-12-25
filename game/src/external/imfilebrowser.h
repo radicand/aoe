@@ -526,7 +526,7 @@ inline void ImGui::FileBrowser::Display()
                          != selectedFilenames_.end();
 
             if(Selectable(rsc.showName.c_str(), selected,
-                          ImGuiSelectableFlags_DontClosePopups))
+                          ImGuiSelectableFlags_NoAutoClosePopups))
             {
                 const bool multiSelect =
                     (flags_ & ImGuiFileBrowserFlags_MultipleSelection) &&

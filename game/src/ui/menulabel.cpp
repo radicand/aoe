@@ -23,8 +23,6 @@ void MenuLabel::reshape(ImGuiViewport *vp) {
 }
 
 void MenuLabel::show(Frame &f) const {
-	ImGui::SetCursorPosY(bnds.y);
-
 	SDL_Rect ibnds{ bnds.x, bnds.y, bnds.w, bnds.h };
 	ImU32 rgba = IM_COL32_WHITE;
 

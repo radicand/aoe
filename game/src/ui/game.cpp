@@ -400,7 +400,7 @@ void UICache::show_multiplayer_game() {
 			{
 				Child ch;
 
-				if (ch.begin("ChatHistory", ImVec2(ImGui::GetWindowContentRegionWidth(), ImGui::GetWindowHeight() * 0.8f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+				if (ch.begin("ChatHistory", ImVec2(ImGui::GetContentRegionAvail().x, ImGui::GetWindowHeight() * 0.8f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
 					for (std::string &s : e->chat)
 						ImGui::TextWrapped("%s", s.c_str());
 

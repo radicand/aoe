@@ -89,20 +89,19 @@ bool InputTextMultiline(const char *label, std::string &buf, const ImVec2 &size,
 }
 
 /* Wrapper to get combo elements from c++ vector<string>. */
-static bool vec_get(void *data, int idx, const char **out)
+static const char *vec_get(void *data, int idx)
 {
 	const std::vector<std::string> *lst = (decltype(lst))data;
 
-	if (idx < 0 || idx >= lst->size())
-		return false;
+	if (idx < 0 || idx >= (int)lst->size())
+		return nullptr;
 
-	*out = (*lst)[idx].c_str();
-	return true;
+	return (*lst)[idx].c_str();
 }
 
 bool Combo(const char *label, int &idx, const std::vector<std::string> &lst, int popup_max_height_in_items)
 {
-	return ImGui::Combo(label, &idx, vec_get, (void*)&lst, lst.size(), popup_max_height_in_items);
+	return ImGui::Combo(label, &idx, vec_get, (void*)&lst, (int)lst.size(), popup_max_height_in_items);
 }
 
 bool Input(const char *label, int &v, int step, int step2, ImGuiInputTextFlags flags)
@@ -252,9 +251,6 @@ static bool ButtonEx(const char *label, int halign, const ImVec2 &size_arg, ImGu
 	ItemSize(size, style.FramePadding.y);
 	if (!ItemAdd(bb, id))
 		return false;
-
-	if (g.LastItemData.InFlags & ImGuiItemFlags_ButtonRepeat)
-		flags |= ImGuiButtonFlags_Repeat;
 
 	bool hovered, held;
 	bool pressed = ButtonBehavior(bb, id, &hovered, &held, flags);
