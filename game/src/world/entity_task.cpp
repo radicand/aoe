@@ -8,4 +8,14 @@ EntityTask::EntityTask(EntityTaskType type, IdPoolRef ref1, IdPoolRef ref2) : ty
 
 EntityTask::EntityTask(IdPoolRef ref, EntityType t) : type(EntityTaskType::train_unit), ref1(ref), ref2(invalid_ref), x(0), y(0), info_type((unsigned)EntityIconType::unit), info_value((unsigned)t) {}
 
+EntityTask::EntityTask(IdPoolRef ref, EntityType building, uint32_t x, uint32_t y) : type(EntityTaskType::place_building), ref1(ref), ref2(invalid_ref), x(x), y(y), info_type((unsigned)EntityIconType::building), info_value((unsigned)building) {}
+
+EntityTask EntityTask::research_task(IdPoolRef ref, unsigned tech) {
+	EntityTask task(ref, EntityType::villager);
+	task.type = EntityTaskType::research;
+	task.info_type = (unsigned)EntityIconType::building;
+	task.info_value = tech;
+	return task;
+}
+
 }

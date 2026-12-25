@@ -74,7 +74,21 @@ extern std::array<PlayerSetting, max_legacy_players> sp_players;
 extern bool sp_randomize_teams;
 
 void sp_game_settings_randomize();
+void sp_setup_singleplayer(bool reroll_civs);
+void sp_prepare_start();
+void sp_apply_resource_level();
+const char *sp_civ_name(int civ);
+const char *sp_map_size_name();
+const char *sp_age_name();
+const char *sp_resource_name();
+const char *sp_difficulty_name();
 
 extern ScenarioSettings sp_scn;
+extern bool sp_death_match;
+extern bool sp_setup_ready;
+extern unsigned sp_resource_level;
+extern unsigned sp_difficulty;
+extern int sp_age_choice; // -1 default, otherwise 1-4
+extern bool sp_pin_seed;
 
 }

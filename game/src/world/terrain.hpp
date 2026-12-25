@@ -49,6 +49,7 @@ class Terrain final {
 	std::vector<tile_t> tiles;
 	std::vector<uint8_t> hmap;
 	std::vector<bool> obstructed; // tiles occupied by buildings
+	std::vector<bool> resources; // tiles occupied by resources
 public:
 	unsigned w, h, seed, players;
 	bool wrap;
@@ -91,9 +92,16 @@ public:
 	}
 
 	tile_t tile_at(unsigned x, unsigned y);
-	uint8_t h_at(unsigned x, unsigned y);
+	uint8_t h_at(unsigned x, unsigned y) const;
 
 	void add_building(EntityType t, unsigned x, unsigned y);
+	void remove_building(EntityType t, unsigned x, unsigned y);
+	void add_resource(unsigned x, unsigned y);
+	void remove_resource(unsigned x, unsigned y);
+	bool resource_at(unsigned x, unsigned y) const;
+	bool terrain_allows_building(EntityType t, int x, int y) const;
+	bool can_place_building(EntityType t, int x, int y) const;
+	bool occupied(unsigned x, unsigned y) const;
 
 	void fetch(std::vector<tile_t> &tiles, std::vector<uint8_t> &hmap, unsigned x, unsigned y, unsigned &w, unsigned &h);
 

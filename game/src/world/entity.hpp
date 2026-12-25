@@ -2,6 +2,8 @@
 
 #include <idpool.hpp>
 #include <optional>
+#include <utility>
+#include <vector>
 
 #include "../engine/audio.hpp"
 
@@ -16,6 +18,8 @@ enum class EntityState {
 	attack,
 	attack_follow,
 	moving,
+	build_follow,
+	build,
 };
 
 enum class EntityTaskType {
@@ -23,6 +27,8 @@ enum class EntityTaskType {
 	infer, // use context to determine task
 	attack,
 	train_unit,
+	place_building,
+	research,
 };
 
 class Entity;
@@ -41,7 +47,14 @@ public:
 	bool xflip;
 
 	EntityStats stats;
-
+	unsigned train_left = 0;
+	unsigned train_count = 0;
+	EntityType train_type = EntityType::villager;
+	unsigned research_left = 0;
+	unsigned research_id = 0;
+	unsigned food_left = 0;
+	bool built = true;
+	
 	EntityView();
 	EntityView(const Entity&);
 };
@@ -58,6 +71,9 @@ public:
 	EntityTask(EntityTaskType type, IdPoolRef ref1, IdPoolRef ref2);
 	// train unit
 	EntityTask(IdPoolRef ref, EntityType t);
+	// place building with a villager
+	EntityTask(IdPoolRef ref, EntityType building, uint32_t x, uint32_t y);
+	static EntityTask research_task(IdPoolRef ref, unsigned tech);
 };
 
 class WorldView;
@@ -78,6 +94,17 @@ public:
 	bool xflip, autotask;
 
 	EntityStats stats;
+	float build_progress;
+	unsigned train_left = 0;
+	unsigned train_count = 0;
+	EntityType train_type = EntityType::villager;
+	unsigned research_left = 0;
+	unsigned research_id = 0;
+	unsigned food_left = 0;
+	bool built = true;
+	std::vector<std::pair<int, int>> path;
+	size_t path_i = 0;
+	float path_gx = 0, path_gy = 0;
 
 	Entity(IdPoolRef ref);
 	Entity(IdPoolRef ref, EntityType type, unsigned playerid, float x, float y, float angle=0.0f, EntityState state=EntityState::alive);
@@ -134,21 +161,24 @@ public:
 
 	bool task_move(float x, float y) noexcept;
 	bool task_attack(Entity&) noexcept;
+	bool task_farm(Entity &farm) noexcept;
+	bool task_build(Entity &building, float x, float y) noexcept;
 	/** ensure specified type can be trained at this entity. */
 	bool task_train_unit(EntityType) noexcept;
+	void upgrade_to(EntityType type);
 
 	std::optional<SfxId> sfxtick() noexcept;
-	const EntityBldInfo &bld_info() const;
 	const EntityImgInfo &img_info() const;
 
 	bool imgtick(unsigned n) noexcept;
+	bool in_range(const Entity&) const noexcept;
 private:
 	void reset_anim() noexcept;
 	bool set_state(EntityState) noexcept;
 	bool try_state(EntityState) noexcept;
-	bool move() noexcept;
+	bool move(WorldView&) noexcept;
 	bool attack(WorldView&) noexcept;
-	bool in_range(const Entity&) const noexcept;
+	bool plan_path(WorldView&) noexcept;
 
 	/* Compute facing angle and return euclidean distance. */
 	float lookat(float x, float y) noexcept;

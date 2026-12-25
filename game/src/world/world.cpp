@@ -1,15 +1,250 @@
 #include "../server.hpp"
+#include "cheats.hpp"
+#include "pathing.hpp"
+#include "production.hpp"
 
 #include "../legacy/legacy.hpp"
 
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <random>
 #include <algorithm>
+#include <vector>
 
 #include <tracy/Tracy.hpp>
 
 namespace aoe {
+
+static bool find_building_site(const Terrain &t, EntityType type, int cx, int cy, int &ox, int &oy) {
+	int max_r = (int)std::max({24u, t.w / 3u, t.h / 3u});
+	for (int r = 0; r < max_r; ++r) {
+		for (int dy = -r; dy <= r; ++dy) {
+			for (int dx = -r; dx <= r; ++dx) {
+				if (std::max(std::abs(dx), std::abs(dy)) != r)
+					continue;
+				int x = cx + dx, y = cy + dy;
+				if (!t.can_place_building(type, x, y))
+					continue;
+				ox = x;
+				oy = y;
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// RGE_RMM_Object_Generator only creates a resource where RGE_Master_Static_Object::check_placement finds nothing else
+static bool can_place_resources(const Terrain &t, int x, int y, int w, int h) {
+	for (int yy = y; yy < y + h; ++yy)
+		for (int xx = x; xx < x + w; ++xx)
+			if (!stand_tile(t, xx, yy))
+				return false;
+	return true;
+}
+
+static bool find_resource_site(const Terrain &t, std::mt19937 &re, int cx, int cy, int w, int h, double r_min, double r_max, int &ox, int &oy) {
+	std::uniform_real_distribution<double> angle(0.0, 2.0 * M_PI), radius(r_min, std::max(r_min, r_max));
+
+	for (unsigned tries = 0; tries < 250; ++tries) {
+		double a = angle(re), r = radius(re);
+		int x = (int)(cx + r * cos(a)), y = (int)(cy + r * sin(a));
+		if (!can_place_resources(t, x, y, w, h))
+			continue;
+		ox = x;
+		oy = y;
+		return true;
+	}
+	return false;
+}
+
+static bool place_resource_group(Terrain &t, std::mt19937 &re, int cx, int cy, int count, std::vector<std::pair<int, int>> &out) {
+	out.clear();
+	if (!stand_tile(t, cx, cy))
+		return false;
+	std::vector<std::pair<int, int>> frontier{{cx, cy}};
+	std::vector<std::pair<int, int>> picked;
+	auto seen = [&](int x, int y) {
+		for (auto &p : picked)
+			if (p.first == x && p.second == y)
+				return true;
+		for (auto &p : frontier)
+			if (p.first == x && p.second == y)
+				return true;
+		return false;
+	};
+	while ((int)picked.size() < count && !frontier.empty()) {
+		size_t idx = (size_t)(re() % frontier.size());
+		auto [x, y] = frontier[idx];
+		frontier[idx] = frontier.back();
+		frontier.pop_back();
+		if (!stand_tile(t, x, y))
+			continue;
+		picked.emplace_back(x, y);
+		static const int dirs[4][2] = {{1,0},{-1,0},{0,1},{0,-1}};
+		for (auto &d : dirs) {
+			int nx = x + d[0], ny = y + d[1];
+			if (nx >= 0 && ny >= 0 && nx < (int)t.w && ny < (int)t.h && stand_tile(t, nx, ny) && !seen(nx, ny))
+				frontier.emplace_back(nx, ny);
+		}
+	}
+	if ((int)picked.size() < std::max(1, count - 1))
+		return false;
+	out = std::move(picked);
+	return true;
+}
+
+static bool near_building_edge(const Entity &vil, const Entity &bld) {
+	int span = std::max(1, (int)entity_info.at((unsigned)bld.type).size);
+	float x0 = (float)((int)bld.x - span / 2), y0 = (float)((int)bld.y - span / 2);
+	float cx = std::clamp(vil.x, x0, x0 + span);
+	float cy = std::clamp(vil.y, y0, y0 + span);
+	float dx = vil.x - cx, dy = vil.y - cy;
+	return dx * dx + dy * dy <= 1.35f * 1.35f;
+}
+
+void WorldView::order(const EntityTask &task) {
+	w.add_event(invalid_ref, WorldEventType::entity_task, task);
+}
+
+unsigned WorldView::age_buildings(unsigned player, unsigned age) const {
+	return w.age_building_count(player, age);
+}
+
+bool WorldView::owns_building(unsigned player, EntityType type) const {
+	return w.has_building(player, type);
+}
+
+bool WorldView::unit_on(int x, int y, IdPoolRef ignore) const {
+	if (!w.alive_units.empty()) {
+		for (IdPoolRef ref : w.alive_units) {
+			if (ref == ignore)
+				continue;
+			const Entity *e = w.entities.try_get(ref);
+			if (!e || !e->is_alive())
+				continue;
+			if ((int)e->x == x && (int)e->y == y)
+				return true;
+		}
+		return false;
+	}
+	for (auto it = w.entities.begin(); it != w.entities.end(); ++it) {
+		const Entity &e = it->second;
+		if (!e.is_alive() || e.ref == ignore || is_building(e.type) || is_resource(e.type) || e.type == EntityType::bird1)
+			continue;
+		if ((int)e.x == x && (int)e.y == y)
+			return true;
+	}
+	return false;
+}
+
+bool WorldView::unit_marked(int x, int y, IdPoolRef ignore) const {
+	if (w.unit_tiles.size() != (size_t)w.t.w * w.t.h)
+		return unit_on(x, y, ignore);
+	if (x < 0 || y < 0 || (unsigned)x >= w.t.w || (unsigned)y >= w.t.h)
+		return false;
+	if (!w.unit_tiles[(size_t)y * w.t.w + (unsigned)x])
+		return false;
+	return unit_on(x, y, ignore);
+}
+
+bool WorldView::unit_claims(int x, int y, IdPoolRef ignore) const {
+	if (unit_on(x, y, ignore))
+		return true;
+	auto check = [&](const Entity &e) {
+		if (e.state == EntityState::moving || e.state == EntityState::attack_follow || e.state == EntityState::build_follow)
+			return (int)e.target_x == x && (int)e.target_y == y;
+		return false;
+	};
+	if (!w.alive_units.empty()) {
+		for (IdPoolRef ref : w.alive_units) {
+			if (ref == ignore)
+				continue;
+			const Entity *e = w.entities.try_get(ref);
+			if (e && e->is_alive() && check(*e))
+				return true;
+		}
+		return false;
+	}
+	for (auto it = w.entities.begin(); it != w.entities.end(); ++it) {
+		const Entity &e = it->second;
+		if (!e.is_alive() || e.ref == ignore || is_building(e.type) || is_resource(e.type) || e.type == EntityType::bird1)
+			continue;
+		if (check(e))
+			return true;
+	}
+	return false;
+}
+
+bool WorldView::unit_space_free(float x, float y, EntityType mover, IdPoolRef ignore, bool include_targets) const {
+	float rm = unit_radius(mover);
+	auto check = [&](const Entity &e) -> bool {
+		float min_d = (rm + unit_radius(e.type)) * 0.9f;
+		float dx = e.x - x, dy = e.y - y;
+		if (dx * dx + dy * dy < min_d * min_d)
+			return false;
+		if (include_targets && (e.state == EntityState::moving || e.state == EntityState::attack_follow || e.state == EntityState::build_follow)) {
+			float tx = e.target_x - x, ty = e.target_y - y;
+			if (tx * tx + ty * ty < min_d * min_d)
+				return false;
+		}
+		return true;
+	};
+	if (!w.alive_units.empty()) {
+		for (IdPoolRef ref : w.alive_units) {
+			if (ref == ignore)
+				continue;
+			const Entity *e = w.entities.try_get(ref);
+			if (e && e->is_alive() && !check(*e))
+				return false;
+		}
+		return true;
+	}
+	for (auto it = w.entities.begin(); it != w.entities.end(); ++it) {
+		const Entity &e = it->second;
+		if (!e.is_alive() || e.ref == ignore || is_building(e.type) || is_resource(e.type) || e.type == EntityType::bird1)
+			continue;
+		if (!check(e))
+			return false;
+	}
+	return true;
+}
+
+bool WorldView::find_free_spot(float x, float y, EntityType mover, IdPoolRef ignore, float &ox, float &oy) const {
+	Terrain &t = w.t;
+	if (tile_passable(t, mover, (int)std::floor(x), (int)std::floor(y)) && unit_space_free(x, y, mover, ignore, false)) {
+		ox = x;
+		oy = y;
+		return true;
+	}
+	static const float radii[4] = {0.42f, 0.78f, 1.15f, 1.55f};
+	for (float r : radii) {
+		const int steps = 16;
+		for (int i = 0; i < steps; ++i) {
+			float a = (2.0f * (float)M_PI * i) / steps;
+			float cx = x + r * std::cos(a);
+			float cy = y + r * std::sin(a);
+			if (!tile_passable(t, mover, (int)std::floor(cx), (int)std::floor(cy)))
+				continue;
+			if (unit_space_free(cx, cy, mover, ignore, false)) {
+				ox = cx;
+				oy = cy;
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+bool WorldView::placing_building(unsigned player, EntityType type) const {
+	for (auto it = w.entities.begin(); it != w.entities.end(); ++it) {
+		const Entity &e = it->second;
+		if (e.is_alive() && e.playerid == player && e.type == type && !e.built)
+			return true;
+	}
+	return false;
+}
 
 Entity &WorldView::at(IdPoolRef r) {
 	return w.entities.at(r);
@@ -57,6 +292,37 @@ Entity *WorldView::try_get_alive(float x, float y, EntityType t) {
 	}
 
 	return closest;
+}
+
+Entity *WorldView::nearest_gather(float x, float y, EntityType t, EntityType mover, float max_dist) {
+	struct Cand { double d; Entity *e; };
+	std::vector<Cand> cands;
+	double max_d2 = (double)max_dist * (double)max_dist;
+
+	for (auto it = w.entities.begin(); it != w.entities.end(); ++it) {
+		Entity &e = it->second;
+		if (!e.is_alive())
+			continue;
+		if (is_tree(t) ? (!is_tree(e.type) || is_stump(e.type))
+			: (mover == EntityType::fishing_ship && is_fish(t)) ? !is_fish(e.type)
+			: e.type != t)
+			continue;
+		double dx = e.x - x, dy = e.y - y;
+		double d2 = dx * dx + dy * dy;
+		if (d2 > max_d2)
+			continue;
+		cands.push_back({d2, &e});
+	}
+
+	std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.d < b.d; });
+	size_t limit = std::min<size_t>(cands.size(), 8);
+	for (size_t i = 0; i < limit; ++i) {
+		const Cand &c = cands[i];
+		float sx = 0, sy = 0;
+		if (gather_stand(*this, mover, x, y, c.e->x, c.e->y, sx, sy))
+			return c.e;
+	}
+	return nullptr;
 }
 
 World::World()
@@ -133,6 +399,35 @@ void WorldView::collect(unsigned player, const Resources &res) {
 	w.resources_out.emplace(player);
 }
 
+unsigned WorldView::map_w() const { return w.t.w; }
+unsigned WorldView::map_h() const { return w.t.h; }
+Terrain &WorldView::terrain() { return w.t; }
+uint16_t WorldView::tile_at(unsigned x, unsigned y) { return w.t.tile_at(x, y); }
+
+bool WorldView::building_at(int x, int y) const {
+	if (x < 0 || y < 0)
+		return true;
+	return w.t.occupied((unsigned)x, (unsigned)y);
+}
+
+bool WorldView::resource_at(int x, int y) const {
+	if (x < 0 || y < 0)
+		return true;
+	return w.t.resource_at((unsigned)x, (unsigned)y);
+}
+
+float WorldView::move_speed(const Entity &e) const {
+	float speed = 0.04f;
+	if (e.playerid < w.players.size()) {
+		const Player &p = w.players[e.playerid];
+		if (p.priest_speed && e.type == EntityType::priest)
+			speed *= 4.f;
+		if (p.chariot_speed && e.type == EntityType::chariot_archer)
+			speed *= 4.f;
+	}
+	return speed;
+}
+
 void World::tick_entities() {
 	ZoneScoped;
 
@@ -140,11 +435,143 @@ void World::tick_entities() {
 	died_entities.clear();
 	killed_entities.clear();
 
+	unit_tiles.assign((size_t)t.w * t.h, 0);
+	alive_units.clear();
+	for (auto &kv : entities) {
+		const Entity &u = kv.second;
+		if (!u.is_alive() || is_building(u.type) || is_resource(u.type) || u.type == EntityType::bird1)
+			continue;
+		alive_units.push_back(u.ref);
+		int ux = (int)u.x, uy = (int)u.y;
+		if (ux >= 0 && uy >= 0 && (unsigned)ux < t.w && (unsigned)uy < t.h)
+			unit_tiles[(size_t)uy * t.w + (unsigned)ux] = 1;
+	}
+
 	for (auto &kv : entities) {
 		Entity &ent = kv.second;
 
-		if (is_building(ent.type))
+		if (is_resource(ent.type) && ent.is_alive())
 			continue;
+
+		if (is_building(ent.type)) {
+			if (!ent.is_alive()) {
+				this->t.remove_building(ent.type, (unsigned)ent.x, (unsigned)ent.y);
+				continue;
+			}
+
+			if (ent.stats.hp < ent.stats.maxhp) {
+				unsigned builders = 0;
+
+				for (IdPoolRef uref : alive_units) {
+					Entity *vilp = entities.try_get(uref);
+					if (!vilp)
+						continue;
+					Entity &vil = *vilp;
+					if (!vil.is_alive() || !is_worker(vil.type) || vil.playerid != ent.playerid)
+						continue;
+					if (vil.state != EntityState::build || vil.target_ref != ent.ref)
+						continue;
+					if (near_building_edge(vil, ent))
+						builders++;
+				}
+
+				if (builders) {
+					const EntityInfo &info = entity_info.at((unsigned)ent.type);
+					unsigned seconds = std::max(1u, info.build_time);
+					if (players.at(ent.playerid).steroids)
+						ent.stats.hp = ent.stats.maxhp;
+					else
+						ent.build_progress += builders * (float)ent.stats.maxhp / (seconds * DEFAULT_TICKS_PER_SECOND);
+					while (ent.build_progress >= 1.f && ent.stats.hp < ent.stats.maxhp) {
+						ent.stats.hp++;
+						ent.build_progress -= 1.f;
+					}
+					if (ent.stats.hp >= ent.stats.maxhp) {
+						ent.build_progress = 0;
+						ent.built = true;
+						if (ent.type == EntityType::farm && ent.food_left > 0) {
+							for (auto &wkv : entities) {
+								Entity &vil = wkv.second;
+								if (vil.playerid != ent.playerid || !vil.is_alive() || !is_worker(vil.type))
+									continue;
+								if (vil.state == EntityState::build && vil.target_ref == ent.ref) {
+									if (vil.task_farm(ent))
+										dirty_entities.emplace(vil.ref);
+									break;
+								}
+							}
+						}
+						refresh_techs(ent.playerid);
+						dirty_entities.emplace(ent.ref);
+					} else if (((unsigned)ent.stats.hp & 1u) == 0u || ent.build_progress == 0.f) {
+						dirty_entities.emplace(ent.ref);
+					}
+				}
+			}
+			if (ent.built && ent.research_id) {
+				if (!ent.research_left) {
+					const TechInfo *tech = tech_info(ent.research_id);
+					unsigned seconds = tech ? std::max(1u, tech->seconds) : 1u;
+					ent.research_left = players.at(ent.playerid).steroids ? 1 : seconds * DEFAULT_TICKS_PER_SECOND;
+				}
+				if (ent.research_left)
+					ent.research_left--;
+				if (!ent.research_left) {
+					unsigned tech = ent.research_id;
+					ent.research_id = 0;
+					Player &p = players.at(ent.playerid);
+					tech_set(p.techs, tech);
+					if (tech == 101) p.age = 2;
+					if (tech == 102) p.age = 3;
+					if (tech == 103) p.age = 4;
+					for (auto &kv : entities) {
+						Entity &other = kv.second;
+						if (other.playerid != ent.playerid || !other.is_alive())
+							continue;
+						EntityType next = is_building(other.type) ? upgrade_building(other.type, tech) : upgrade_unit(other.type, tech);
+						if (next != other.type) {
+							if (is_building(other.type)) {
+								t.remove_building(other.type, (unsigned)other.x, (unsigned)other.y);
+								other.upgrade_to(next);
+								t.add_building(other.type, (unsigned)other.x, (unsigned)other.y);
+							} else {
+								other.upgrade_to(next);
+							}
+							dirty_entities.emplace(other.ref);
+						}
+					}
+					refresh_techs(ent.playerid);
+					dirty_entities.emplace(ent.ref);
+				} else if (ent.research_left % 3u == 0u || ent.research_left <= 1u) {
+					dirty_entities.emplace(ent.ref);
+				}
+			} else if (ent.built && ent.train_count) {
+				if (!ent.train_left) {
+					unsigned seconds = std::max(1u, entity_info.at((unsigned)ent.train_type).build_time);
+					ent.train_left = players.at(ent.playerid).steroids ? 1 : seconds * DEFAULT_TICKS_PER_SECOND;
+				}
+
+				if (ent.train_left)
+					ent.train_left--;
+
+				if (!ent.train_left) {
+					int span = std::max(1, (int)entity_info.at((unsigned)ent.type).size);
+					if (!spawn_beside(ent.train_type, ent.playerid, ent.x + span / 2.f + 0.6f, ent.y + 0.5f)) {
+						ent.train_left = 1;
+					} else {
+						ent.train_count--;
+						if (ent.train_count) {
+							unsigned seconds = std::max(1u, entity_info.at((unsigned)ent.train_type).build_time);
+							ent.train_left = players.at(ent.playerid).steroids ? 1 : seconds * DEFAULT_TICKS_PER_SECOND;
+						}
+					}
+					dirty_entities.emplace(ent.ref);
+				} else if (ent.train_left % 3u == 0u || ent.train_left <= 1u) {
+					dirty_entities.emplace(ent.ref);
+				}
+			}
+			continue;
+		}
 
 		bool alive = ent.is_alive();
 		bool dirty = ent.tick(wv), tdirty = false;
@@ -169,7 +596,7 @@ void World::tick_entities() {
 					break;
 				}
 
-				if (!more) {
+				if (!more && ent.in_range(*t)) {
 					// prevent killing the entity twice. yes i've debug tested this can happen
 					bool was_alive = t->is_alive();
 					//printf("TODO attack (%u,%u) to (%u,%u)\n", ent.ref.first, ent.ref.second, ent.target_ref.first, ent.target_ref.second);
@@ -193,6 +620,10 @@ void World::tick_entities() {
 					if (!t->is_alive() && was_alive) {
 						if (is_resource(t->type)) {
 							killed_entities.emplace(t->ref);
+							ent.task_cancel();
+							dirty = true;
+						} else if (t->type == EntityType::farm && t->playerid == ent.playerid) {
+							this->t.remove_building(t->type, (unsigned)t->x, (unsigned)t->y);
 							ent.task_cancel();
 							dirty = true;
 						} else if (t->playerid != Player::gaia) { // update score but ensure entity isn't owned by gaia
@@ -238,15 +669,246 @@ void World::tick_particles() {
 	}
 }
 
+bool World::has_building(unsigned player, EntityType type) const {
+	for (auto it = entities.begin(); it != entities.end(); ++it) {
+		const Entity &e = it->second;
+		if (e.playerid == player && e.is_alive() && e.type == type && e.built)
+			return true;
+	}
+	return false;
+}
+
+unsigned World::age_building_count(unsigned player, unsigned age) const {
+	unsigned n = 0;
+	auto count = [&](EntityType t) { if (has_building(player, t)) n++; };
+	if (age <= 1) {
+		count(EntityType::dock);
+		count(EntityType::granary);
+		count(EntityType::storage_pit);
+		count(EntityType::barracks);
+	} else if (age == 2) {
+		count(EntityType::market);
+		count(EntityType::archery_range);
+		count(EntityType::stable);
+	} else {
+		count(EntityType::temple);
+		count(EntityType::government_center);
+		count(EntityType::siege_workshop);
+		count(EntityType::academy);
+	}
+	return n;
+}
+
+bool World::can_train_unit(const Player &p, EntityType building, EntityType unit) const {
+	return can_train(p.init.civ, p.age, p.techs, building, unit);
+}
+
+void World::refresh_techs(unsigned player) {
+	if (player >= players.size())
+		return;
+	Player &p = players[player];
+	bool changed = true;
+	bool granted = false;
+	while (changed) {
+		changed = false;
+		for (const TechInfo &tech : all_techs()) {
+			if (tech.researchable || tech_known(p.techs, tech.id))
+				continue;
+			if (!civ_allows(tech.civs, p.init.civ) || p.age < tech.age)
+				continue;
+			unsigned have = 0, listed = 0;
+			for (int pre : tech.prereq) {
+				if (pre < 0)
+					continue;
+				listed++;
+				if (tech_known(p.techs, (unsigned)pre))
+					have++;
+			}
+			unsigned need = tech.req ? tech.req : listed;
+			if (have < need)
+				continue;
+			if (tech.id == 74 && age_building_count(player, 1) < 2)
+				continue;
+			if (tech.id == 75 && age_building_count(player, 2) < 2)
+				continue;
+			if (tech.id == 76 && age_building_count(player, 3) < 2)
+				continue;
+			tech_set(p.techs, tech.id);
+			changed = true;
+			granted = true;
+		}
+	}
+	if (granted)
+		resources_out.emplace(player);
+}
+
+void World::refresh_player(unsigned player) {
+	if (player >= players.size())
+		return;
+	Player &p = players[player];
+	unsigned old_pop = p.pop, old_cap = p.pop_cap;
+	unsigned pop = 0, housing = 0;
+	for (auto it = entities.begin(); it != entities.end(); ++it) {
+		const Entity &e = it->second;
+		if (e.playerid != player || !e.is_alive())
+			continue;
+		pop += pop_of(e.type);
+		if (e.built)
+			housing += housing_of(e.type);
+		if (is_building(e.type))
+			pop += e.train_count;
+	}
+	p.pop = pop;
+	p.pop_cap = std::min(scn.popcap, housing ? housing : 0u);
+	if (p.pop != old_pop || p.pop_cap != old_cap)
+		resources_out.emplace(player);
+	refresh_techs(player);
+}
+
+bool World::spawn_beside(EntityType type, unsigned player, float x, float y) {
+	WorldView wv(*this);
+	int gx = (int)x, gy = (int)y;
+	bool have_tiles = unit_tiles.size() == (size_t)t.w * t.h;
+
+	auto taken = [&](int tx, int ty) {
+		if (tx < 0 || ty < 0 || (unsigned)tx >= t.w || (unsigned)ty >= t.h)
+			return true;
+		if (have_tiles)
+			return unit_tiles[(size_t)ty * t.w + (unsigned)tx] != 0;
+		for (IdPoolRef ref : alive_units) {
+			const Entity *other = entities.try_get(ref);
+			if (other && other->is_alive() && (int)other->x == tx && (int)other->y == ty)
+				return true;
+		}
+		return false;
+	};
+
+	for (int r = 0; r <= 24; ++r) {
+		for (int dy = -r; dy <= r; ++dy) {
+			for (int dx = -r; dx <= r; ++dx) {
+				if (std::max(std::abs(dx), std::abs(dy)) != r)
+					continue;
+				int nx = gx + dx, ny = gy + dy;
+				if (!tile_passable(wv, type, nx, ny) || taken(nx, ny))
+					continue;
+				spawn_unit(type, player, nx + 0.5f, ny + 0.5f);
+				if (have_tiles && nx >= 0 && ny >= 0 && (unsigned)nx < t.w && (unsigned)ny < t.h)
+					unit_tiles[(size_t)ny * t.w + (unsigned)nx] = 1;
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+void World::cheat_win(unsigned player) {
+	if (player < players.size())
+		stop(players[player].init.team);
+}
+
+void World::cheat_resign(unsigned player) {
+	if (player == 0 || player >= players.size())
+		return;
+	std::vector<IdPoolRef> refs;
+	for (auto it = entities.begin(); it != entities.end(); ++it)
+		if (it->second.playerid == player)
+			refs.push_back(it->second.ref);
+	for (IdPoolRef ref : refs)
+		nuke_ref(ref);
+	players[player].alive = false;
+	NetPkg pkg;
+	pkg.set_player_died(player);
+	s->broadcast(pkg);
+}
+
+void World::cheat_kill_enemies(unsigned player) {
+	std::vector<IdPoolRef> refs;
+	for (auto it = entities.begin(); it != entities.end(); ++it) {
+		const Entity &e = it->second;
+		if (e.playerid != player && e.playerid != Player::gaia && !is_resource(e.type))
+			refs.push_back(e.ref);
+	}
+	for (IdPoolRef ref : refs)
+		nuke_ref(ref);
+}
+
+void World::chat_event(WorldEvent &ev) {
+	EventChat chat = std::get<EventChat>(ev.data);
+	unsigned player = chat.player;
+	if (auto idx = ref2idx(ev.src))
+		player = idx.value();
+	apply_cheat(*this, player, chat.text);
+}
+
+void World::sandbox_event(WorldEvent &ev) {
+	EventSandbox box = std::get<EventSandbox>(ev.data);
+	if (box.kind == SandboxKind::cheats) {
+		scn.cheating = box.flag;
+		return;
+	}
+	if (box.kind == SandboxKind::hurt) {
+		for (auto &kv : entities) {
+			Entity &ent = kv.second;
+			if (!ent.is_alive() || !ent.built || !is_building(ent.type) || ent.playerid != box.player)
+				continue;
+			ent.stats.hp = std::max(1u, ent.stats.maxhp / 2);
+			dirty_entities.emplace(ent.ref);
+		}
+		return;
+	}
+	if (box.player >= players.size())
+		return;
+	Player &p = players[box.player];
+	p.res = box.res;
+	p.res.clamp();
+	resources_out.emplace(box.player);
+}
+
+static bool is_production_building(EntityType t) noexcept {
+	switch (t) {
+	case EntityType::town_center:
+	case EntityType::barracks:
+	case EntityType::dock:
+	case EntityType::archery_range:
+	case EntityType::stable:
+	case EntityType::academy:
+	case EntityType::siege_workshop:
+	case EntityType::temple:
+		return true;
+	default:
+		return false;
+	}
+}
+
 void World::tick_players() {
 	ZoneScoped;
+	const size_t nplayers = players.size();
+	std::vector<unsigned> pop(nplayers, 0), housing(nplayers, 0);
+	std::vector<uint8_t> can_survive(nplayers, 0);
 
-	// collect dead players, skip gaia cuz gaia is immortal
-	for (unsigned i = first_player_idx; i < players.size(); ++i) {
+	// Single pass over entities for pop, housing, and defeat checks instead of O(players * entities) + tech scans per tick.
+	for (auto it = entities.begin(); it != entities.end(); ++it) {
+		const Entity &e = it->second;
+		if (e.playerid < first_player_idx || e.playerid >= nplayers || !e.is_alive() || is_resource(e.type))
+			continue;
+		pop[e.playerid] += pop_of(e.type);
+		if (e.built)
+			housing[e.playerid] += housing_of(e.type);
+		if (is_building(e.type))
+			pop[e.playerid] += e.train_count;
+		if ((is_unit(e.type) && e.type != EntityType::bird1) || (e.built && is_production_building(e.type)))
+			can_survive[e.playerid] = 1;
+	}
+
+	for (unsigned i = first_player_idx; i < nplayers; ++i) {
 		Player &p = players[i];
-
-		// players may have additional rules to resign, but this always applies
-		if (!p.alive || p.has_entities())
+		unsigned new_cap = std::min(scn.popcap, housing[i]);
+		if (p.pop != pop[i] || p.pop_cap != new_cap) {
+			p.pop = pop[i];
+			p.pop_cap = new_cap;
+			resources_out.emplace(i);
+		}
+		if (!p.alive || can_survive[i])
 			continue;
 
 		p.alive = false;
@@ -255,13 +917,10 @@ void World::tick_players() {
 		s->broadcast(pkg);
 	}
 
-	if (players.size() <= first_player_idx + 1u)
-		return; // no game over condition
-
 	std::set<unsigned> alive_teams;
 	WorldView wv(*this);
 
-	// collect surviving teams
+	// Retarget workers even when only one non-Gaia player is present.
 	for (unsigned i = first_player_idx; i < players.size(); ++i) {
 		Player &p = players[i];
 		if (p.alive) {
@@ -269,6 +928,9 @@ void World::tick_players() {
 			p.tick(wv);
 		}
 	}
+
+	if (players.size() <= first_player_idx + 1u)
+		return; // no game over condition
 
 	if (alive_teams.size() <= 1) {
 		// game has ended. if no teams remain, gaia 'wins'. otherwise: remaining team
@@ -331,6 +993,12 @@ void World::pump_events() {
 			case WorldEventType::gamespeed_control:
 				gamespeed_control(ev);
 				break;
+			case WorldEventType::chat:
+				chat_event(ev);
+				break;
+			case WorldEventType::sandbox:
+				sandbox_event(ev);
+				break;
 			default:
 				LOGF("%s: todo: process event: %u\n", __func__, (unsigned)ev.type);
 				break;
@@ -371,16 +1039,19 @@ void World::push_entities() {
 	ZoneScoped;
 	NetPkg pkg;
 
-	for (IdPoolRef ref : dirty_entities) {
-		Entity *ent = entities.try_get(ref);
-		if (!ent)
-			continue;
-
-		pkg.set_entity_update(*ent);
-		s->broadcast(pkg);
+	if (!dirty_entities.empty()) {
+		std::vector<EntityView> batch;
+		batch.reserve(dirty_entities.size());
+		for (IdPoolRef ref : dirty_entities) {
+			Entity *ent = entities.try_get(ref);
+			if (!ent)
+				continue;
+			batch.emplace_back(*ent);
+		}
+		if (!batch.empty() && s && s->is_running())
+			s->broadcast_entity_updates(batch);
+		dirty_entities.clear();
 	}
-
-	dirty_entities.clear();
 
 	for (IdPoolRef ref : spawned_entities) {
 		Entity *ent = entities.try_get(ref);
@@ -415,15 +1086,16 @@ void World::push_scores() {
 	NetPkg pkg;
 
 	// check player achievements score
-	assert(player_achievements.empty() || player_achievements.size() == players.size());
+	if (player_achievements.size() < players.size())
+		player_achievements.resize(players.size());
 
 	// skip gaia
 	for (unsigned i = first_player_idx; i < players.size(); ++i) {
 		PlayerAchievements pa(players[i].get_score());
 
-		if (i >= player_achievements.size() || player_achievements[i].score != pa.score) {
-			if (i >= player_achievements.size())
-				player_achievements.emplace_back(pa);
+		// clients need the age of every player to draw their buildings
+		if (player_achievements[i].score != pa.score || player_achievements[i].age != pa.age) {
+			player_achievements[i] = pa;
 
 			pkg.set_player_score(i, pa);
 			s->broadcast(pkg);
@@ -437,7 +1109,9 @@ void World::push_resources() {
 
 	for (unsigned idx : resources_out) {
 		Player &p = players.at(idx);
-		pkg.set_resources(p.res);
+		PlayerView status = p.view();
+		status.index = idx;
+		pkg.set_player_status(status);
 		send_player(idx, pkg);
 	}
 
@@ -459,7 +1133,10 @@ void World::send_resources() {
 	for (unsigned i = first_player_idx; i < players.size(); ++i) {
 		Player &p = players[i];
 
-		pkg.set_resources(p.res);
+		refresh_player(i);
+		PlayerView status = p.view();
+		status.index = i;
+		pkg.set_player_status(status);
 		send_player(i, pkg);
 	}
 }
@@ -563,6 +1240,9 @@ void World::entity_kill(WorldEvent &ev) {
 /** Completely remove entity with no death animation, no particles or anything. Resources are always nuked. */
 void World::nuke_ref(IdPoolRef ref) {
 	ZoneScoped;
+	Entity *gone = entities.try_get(ref);
+	if (gone && is_resource(gone->type) && gone->x >= 0 && gone->y >= 0)
+		t.remove_resource((unsigned)gone->x, (unsigned)gone->y);
 	if (!entities.try_invalidate(ref))
 		return;
 
@@ -604,21 +1284,136 @@ void World::entity_task(WorldEvent &ev) {
 		return;
 
 	switch (task.type) {
-		case EntityTaskType::move:
-			if (ent->task_move(task.x, task.y)) {
+		case EntityTaskType::move: {
+			float gx = (float)task.x, gy = (float)task.y;
+			WorldView wv(*this);
+			if (!snap_goal(wv, ent->type, gx, gy, ent->ref))
+				break;
+			if (ent->task_move(gx, gy)) {
 				dirty_entities.emplace(ent->ref);
-				// TODO keep track which player initiated this so we know which peers to send it to
-				spawn_particle(ParticleType::moveto, task.x, task.y);
+				spawn_particle(ParticleType::moveto, gx, gy);
 			}
 			break;
+		}
 		case EntityTaskType::infer: {
-			// TODO determine task type. for now always assume attack
 			Entity *target = entities.try_get(task.ref2);
 			if (!target)
 				break;
 
+			if (is_worker(ent->type) && is_building(target->type) && target->playerid == ent->playerid && target->is_alive()) {
+				if (!target->built || target->stats.hp < target->stats.maxhp) {
+					int span = std::max(1, (int)entity_info.at((unsigned)target->type).size);
+					float sx = target->x, sy = target->y;
+					if (reachable_stand(t, ent->type, ent->x, ent->y, (int)target->x, (int)target->y, span, sx, sy)
+						&& ent->task_build(*target, sx, sy))
+						dirty_entities.emplace(ent->ref);
+					break;
+				}
+				if (target->type == EntityType::farm && target->built && target->food_left > 0) {
+					bool occupied = false;
+					for (auto &kv : entities) {
+						const Entity &other = kv.second;
+						if (other.ref == ent->ref || !other.is_alive() || !is_worker(other.type))
+							continue;
+						if (other.target_ref == target->ref && (other.state == EntityState::attack || other.state == EntityState::attack_follow)) {
+							occupied = true;
+							break;
+						}
+					}
+					if (!occupied && ent->task_farm(*target))
+						dirty_entities.emplace(ent->ref);
+					break;
+				}
+			}
+
 			if (ent->task_attack(*target))
 				dirty_entities.emplace(ent->ref);
+			break;
+		}
+		case EntityTaskType::place_building: {
+			EntityType building = (EntityType)task.info_value;
+			if (!is_worker(ent->type) || !is_placeable(building))
+				break;
+			Player &owner = players.at(ent->playerid);
+			bool required = true;
+			for (const BuildRule &rule : build_rules())
+				if (rule.building == building && rule.requires_building != EntityType::max)
+					required = has_building(ent->playerid, rule.requires_building);
+			if (!can_build(owner.init.civ, owner.age, owner.techs, building, required))
+				break;
+			if (!t.can_place_building(building, (int)task.x, (int)task.y))
+				break;
+
+			int span = std::max(1, (int)entity_info.at((unsigned)building).size);
+			int x0 = (int)task.x - span / 2, y0 = (int)task.y - span / 2;
+			bool blocked = false;
+
+			for (auto &kv : entities) {
+				const Entity &other = kv.second;
+				if (!other.is_alive() || other.ref == ent->ref)
+					continue;
+				int ox = (int)other.x, oy = (int)other.y;
+				if (ox >= x0 && oy >= y0 && ox < x0 + span && oy < y0 + span) {
+					blocked = true;
+					break;
+				}
+				if (is_building(other.type)) {
+					int ospan = std::max(1, (int)entity_info.at((unsigned)other.type).size);
+					int ox0 = (int)other.x - ospan / 2, oy0 = (int)other.y - ospan / 2;
+					if (x0 < ox0 + ospan && x0 + span > ox0 && y0 < oy0 + ospan && y0 + span > oy0) {
+						blocked = true;
+						break;
+					}
+				}
+			}
+
+			if (blocked)
+				break;
+
+			Player &p = players.at(ent->playerid);
+			const Resources &cost = entity_info.at((unsigned)building).cost;
+			if (!p.res.can_afford(cost))
+				break;
+
+			unsigned builder_pid = ent->playerid;
+			t.add_building(building, (unsigned)task.x, (unsigned)task.y);
+			float sx = (float)task.x, sy = (float)task.y;
+			Entity *builder = nullptr;
+			if (reachable_stand(t, ent->type, ent->x, ent->y, (int)task.x, (int)task.y, span, sx, sy))
+				builder = ent;
+			else {
+				for (auto &kv : entities) {
+					Entity &other = kv.second;
+					if (!other.is_alive() || !is_worker(other.type) || other.playerid != builder_pid)
+						continue;
+					if (other.state != EntityState::alive)
+						continue;
+					if (!reachable_stand(t, other.type, other.x, other.y, (int)task.x, (int)task.y, span, sx, sy))
+						continue;
+					builder = &other;
+					break;
+				}
+			}
+			t.remove_building(building, (unsigned)task.x, (unsigned)task.y);
+			if (!builder)
+				break;
+
+			p.res -= cost;
+			resources_out.emplace(ent->playerid);
+
+			IdPoolRef builder_ref = builder->ref;
+			IdPoolRef bref = add_building(building, builder_pid, (int)task.x, (int)task.y, true);
+			Entity *site = entities.try_get(bref);
+			builder = entities.try_get(builder_ref);
+			if (site && builder && reachable_stand(t, builder->type, builder->x, builder->y, (int)task.x, (int)task.y, span, sx, sy)
+				&& builder->task_build(*site, sx, sy)) {
+				int bx0 = (int)task.x - span / 2, by0 = (int)task.y - span / 2;
+				if ((int)builder->x >= bx0 && (int)builder->x < bx0 + span && (int)builder->y >= by0 && (int)builder->y < by0 + span) {
+					builder->x = sx;
+					builder->y = sy;
+				}
+				dirty_entities.emplace(builder->ref);
+			}
 			break;
 		}
 		case EntityTaskType::train_unit: {
@@ -626,25 +1421,51 @@ void World::entity_task(WorldEvent &ev) {
 			EntityType train = (EntityType)task.info_value;
 
 			Resources cost = entity_info.at((unsigned)train).cost;
-			bool can_train = false;
-			auto idx = ref2idx(ev.src);
-
-			if (idx.has_value()) {
-				unsigned playerid = idx.value();
-				Player &p = players.at(playerid);
-				can_train = p.res.can_afford(cost) && ent->task_train_unit(train);
-				if (can_train) {
-					resources_out.emplace(playerid);
-					p.res -= cost;
-				}
-			} else {
-				can_train = ent->task_train_unit(train);
+			Player &p = players.at(ent->playerid);
+			refresh_player(ent->playerid);
+			bool can_train = p.res.can_afford(cost) && ent->task_train_unit(train)
+				&& can_train_unit(p, ent->type, train);
+			if (ent->train_count && ent->train_type != train)
+				can_train = false;
+			if (ent->train_count >= 5)
+				can_train = false;
+			if (p.pop + ent->train_count >= p.pop_cap)
+				can_train = false;
+			if (can_train) {
+				resources_out.emplace(ent->playerid);
+				p.res -= cost;
 			}
 
 			if (can_train) {
-				// TODO add to build queue stuff
-				spawn_unit(train, ent->playerid, ent->x + 2, ent->y + 2);
+				if (!ent->train_count) {
+					ent->train_type = train;
+					unsigned seconds = std::max(1u, entity_info.at((unsigned)train).build_time);
+					ent->train_left = p.steroids ? 1 : seconds * DEFAULT_TICKS_PER_SECOND;
+				}
+				ent->train_count++;
+				dirty_entities.emplace(ent->ref);
 			}
+			break;
+		}
+		case EntityTaskType::research: {
+			unsigned tech = task.info_value;
+			Player &p = players.at(ent->playerid);
+			const TechInfo *info = tech_info(tech);
+			bool required_ok = can_research(p.init.civ, p.age, p.techs, ent->type, tech);
+			if (tech == 101 || tech == 102 || tech == 103) {
+				unsigned need_age = tech == 101 ? 1 : tech == 102 ? 2 : 3;
+				if (age_building_count(ent->playerid, need_age) < 2)
+					required_ok = false;
+			}
+			if (!info || !required_ok || !ent->built || ent->train_count || ent->research_id)
+				break;
+			if (!p.res.can_afford(info->cost))
+				break;
+			p.res -= info->cost;
+			resources_out.emplace(ent->playerid);
+			ent->research_id = tech;
+			ent->research_left = p.steroids ? 1 : std::max(1u, info->seconds) * DEFAULT_TICKS_PER_SECOND;
+			dirty_entities.emplace(ent->ref);
 			break;
 		}
 		default:
@@ -681,8 +1502,10 @@ void World::send_player(unsigned i, NetPkg &pkg) {
 	ZoneScoped;
 
 	Server *ss = dynamic_cast<Server*>(this->s);
-	if (!ss)
+	if (!ss) {
+		this->s->broadcast(pkg);
 		return;
+	}
 
 	for (auto kv : scn.owners) {
 		if (kv.second != i)
@@ -785,8 +1608,12 @@ void World::create_players() {
 
 	size_t size = (size_t)scn.width * scn.height;
 	players.clear();
-	for (const PlayerSetting &ps : scn.players)
+	for (const PlayerSetting &ps : scn.players) {
 		players.emplace_back(ps, size);
+		Player &p = players.back();
+		p.age = std::clamp((unsigned)std::max(scn.age, 0), 1u, 4u);
+		start_techs(p.techs, p.age, scn.all_technologies, ps.civ);
+	}
 
 	if (ss) {
 		// create player views
@@ -796,7 +1623,7 @@ void World::create_players() {
 	}
 }
 
-void World::add_building(EntityType t, unsigned player, int x, int y) {
+IdPoolRef World::add_building(EntityType t, unsigned player, int x, int y, bool constructing) {
 	ZoneScoped;
 	assert(is_building(t) && player < MAX_PLAYERS);
 
@@ -805,7 +1632,18 @@ void World::add_building(EntityType t, unsigned player, int x, int y) {
 	auto p = entities.emplace(t, player, x, y);
 	assert(p.second);
 
+	p.first->second.built = !constructing;
+	if (constructing)
+		p.first->second.stats.hp = 1;
+	if (t == EntityType::farm)
+		p.first->second.food_left = farm_base_food;
+
 	players.at(player).new_entity(p.first->second);
+
+	if (constructing)
+		spawned_entities.emplace(p.first->first);
+
+	return p.first->first;
 }
 
 void World::add_unit(EntityType t, unsigned player, float x, float y) {
@@ -826,7 +1664,10 @@ void World::add_resource(EntityType t, float x, float y, unsigned subimage) {
 	ZoneScoped;
 	assert(is_resource(t));
 	// TODO add resource values
-	entities.emplace(t, x, y, subimage);
+	float cx = x + 0.5f, cy = y + 0.5f;
+	entities.emplace(t, cx, cy, subimage);
+	if (x >= 0 && y >= 0)
+		this->t.add_resource((unsigned)x, (unsigned)y);
 }
 
 void World::add_berries(float x, float y) {
@@ -883,7 +1724,7 @@ void World::create_entities() {
 	long eps_hw = (long)(scale * t.w / 2), eps_hh = (long)(scale * t.h / 2);
 
 	std::uniform_real_distribution<double> unif(0.0, 2.0 * M_PI);
-	std::default_random_engine re;
+	std::mt19937 re(scn.seed ? scn.seed : 1u);
 
 	scale = 0.1;
 	double angle_step = 2 * M_PI / std::max(1, non_gaia_players());
@@ -898,6 +1739,14 @@ void World::create_entities() {
 	std::uniform_real_distribution<double> unif_jy(-y_jitter * 0.5, y_jitter * 0.5);
 
 	const double villager_radius = 4.0;
+	std::vector<std::pair<int, int>> tc_positions;
+	std::vector<std::pair<int, int>> group;
+
+	auto add_tree_at = [&](int x, int y) {
+		TileType tile = Terrain::tile_type(t.tile_at((unsigned)x, (unsigned)y));
+		bool grass = tile == TileType::grass || tile == TileType::grass_desert;
+		add_resource(grass ? grass_tree(re()) : desert_tree(re()), (float)x, (float)y, 0);
+	};
 
 	// create player stuff
 	for (unsigned pid = first_player_idx; pid < this->players.size(); ++pid) {
@@ -905,80 +1754,287 @@ void World::create_entities() {
 
 		int t_x = (int)(eps_x + eps_hw * cos(angle) + unif_jx(re));
 		int t_y = (int)(eps_y + eps_hh * sin(angle) + unif_jy(re));
+		if (!find_building_site(t, EntityType::town_center, t_x, t_y, t_x, t_y))
+			continue;
 
 		add_building(EntityType::town_center, pid, t_x, t_y);
-
-		// center t_x, t_y
-		++t_x;
-		++t_y;
-
-		int mil_x = (int)(eps_x + eps_hw * cos(angle) + unif_jx(re)) - 3;
-		int mil_y = (int)(eps_y + eps_hh * sin(angle) + unif_jy(re)) - 3;
-
-		add_building(EntityType::barracks, pid, mil_x, mil_y);
+		tc_positions.emplace_back(t_x, t_y);
 
 		unsigned villagers = this->scn.villagers;
-		double angle_villagers = 2 * M_PI / villagers;
-		double angle_vilagers_offset = unif(re);
-
 		double r = villager_radius;
 
 		// place villagers around town center facing random directions
 		for (unsigned j = 0; j < villagers; ++j) {
 			angle = unif(re);
+			float vx = t_x + 0.5f + (float)(r * cos(angle));
+			float vy = t_y + 0.5f + (float)(r * sin(angle));
+			WorldView wv(*this);
+			int gx = (int)vx, gy = (int)vy;
+			bool placed = false;
+			for (int rad = 0; rad <= 8 && !placed; ++rad) {
+				for (int dy = -rad; dy <= rad && !placed; ++dy) {
+					for (int dx = -rad; dx <= rad && !placed; ++dx) {
+						if (std::max(std::abs(dx), std::abs(dy)) != rad)
+							continue;
+						int nx = gx + dx, ny = gy + dy;
+						if (!tile_passable(wv, EntityType::villager, nx, ny))
+							continue;
+						bool taken = false;
+						for (auto it = entities.begin(); it != entities.end(); ++it) {
+							const Entity &other = it->second;
+							if (other.is_alive() && is_unit(other.type) && other.type != EntityType::bird1 && (int)other.x == nx && (int)other.y == ny)
+								taken = true;
+						}
+						if (taken)
+							continue;
+						vx = nx + 0.5f;
+						vy = ny + 0.5f;
+						placed = true;
+					}
+				}
+			}
 
-			add_unit(
-				EntityType::villager, pid,
-				t_x + r * cos(angle), t_y + r * sin(angle),
-				unif(re)
-			);
+			add_unit(EntityType::villager, pid, vx, vy, (float)unif(re));
 		}
 
-		// add some resources near the player
-		r = 6;
-		angle = unif(re);
+		// Base EMPIRES.DAT MAP[2] WaterAndLand per-player objects:
+		// Berries (59): 1 group of 7 at r=7..16
+		// Stone (102): 2 groups of 7 at r=10..35
+		// Gold (66): 2 groups of 8 at r=14..min(45, 0.4*min(w,h))
+		// Start trees (365/366/367/56/195): 10 scattered at r=8..22
+		int r_x = 0, r_y = 0;
+		const double gold_max = std::max(20.0, std::min<double>(t.w, t.h) * 0.4);
+		const double stone_max = std::max(18.0, std::min<double>(35.0, std::min<double>(t.w, t.h) * 0.35));
 
-		int b_x = t_x + r * cos(angle), b_y = t_y + r * sin(angle);
+		if (find_resource_site(t, re, t_x, t_y, 2, 2, 7.0, 16.0, r_x, r_y) &&
+			place_resource_group(t, re, r_x, r_y, 7, group)) {
+			for (auto &p : group)
+				add_berries((float)p.first, (float)p.second);
+		}
 
-		add_berries(b_x - 1, b_y - 1);
-		add_berries(b_x + 0, b_y - 1);
-		add_berries(b_x + 1, b_y - 1);
-		add_berries(b_x - 1, b_y);
-		add_berries(b_x + 0, b_y);
-		add_berries(b_x + 1, b_y);
+		for (int g = 0; g < 2; ++g) {
+			if (find_resource_site(t, re, t_x, t_y, 2, 2, 10.0, stone_max, r_x, r_y) &&
+				place_resource_group(t, re, r_x, r_y, 7, group)) {
+				for (auto &p : group)
+					add_resource(EntityType::stone, (float)p.first, (float)p.second, re() % 7);
+			}
+		}
 
-		r = 7;
-		angle = unif(re);
-		int g_x = t_x + r * cos(angle), g_y = t_y + r * sin(angle);
+		for (int g = 0; g < 2; ++g) {
+			if (find_resource_site(t, re, t_x, t_y, 2, 2, 14.0, gold_max, r_x, r_y) &&
+				place_resource_group(t, re, r_x, r_y, 8, group)) {
+				for (auto &p : group)
+					add_resource(EntityType::gold, (float)p.first, (float)p.second, re() % 7);
+			}
+		}
 
-		add_gold(g_x + 0, g_y + 0);
-		add_gold(g_x + 1, g_y + 0);
-		add_gold(g_x + 0, g_y + 1);
-		add_gold(g_x + 1, g_y + 1);
-
-		angle = unif(re);
-		int s_x = t_x + r * cos(angle), s_y = t_y + r * sin(angle);
-
-		add_stone(s_x + 0, s_y + 0);
-		add_stone(s_x + 1, s_y + 0);
-		add_stone(s_x + 0, s_y + 1);
-		add_stone(s_x + 1, s_y + 1);
-
-		// TODO add more resources trees
+		std::uniform_real_distribution<double> tree_r(8.0, 22.0);
+		for (int i = 0; i < 10; ++i) {
+			for (unsigned tries = 0; tries < 40; ++tries) {
+				double a = unif(re), dist = tree_r(re);
+				int x = (int)(t_x + dist * cos(a)), y = (int)(t_y + dist * sin(a));
+				if (x >= 0 && y >= 0 && x < (int)t.w && y < (int)t.h && stand_tile(t, x, y) && !t.resource_at((unsigned)x, (unsigned)y)) {
+					add_tree_at(x, y);
+					break;
+				}
+			}
+		}
 	}
 
-	// TODO change this dummy stuff
-	std::array<EntityType, 4> trees{
-		EntityType::desert_tree1,
-		EntityType::desert_tree2,
-		EntityType::desert_tree3,
-		EntityType::desert_tree4
+	auto far_from_tcs = [&](int x, int y, int min_dist) {
+		int d2 = min_dist * min_dist;
+		for (auto &tc : tc_positions) {
+			int dx = x - tc.first, dy = y - tc.second;
+			if (dx * dx + dy * dy < d2)
+				return false;
+		}
+		return true;
 	};
 
-	for (unsigned x = 0; x < players.size() * 3; ++x) {
-		add_resource(trees[rand() % 4], x, 0, 0);
-		add_resource(trees[rand() % 4], x, 1, 0);
-		add_resource(trees[rand() % 4], x, 2, 0);
+	const unsigned area_scale = std::max(1u, (t.w * t.h) / 0x5100u);
+
+	// Scaled extra forage groups (MAP[2]: 3 * scale groups of 6, >= 16 tiles from starts).
+	const unsigned extra_berries = 3u * area_scale;
+	for (unsigned g = 0; g < extra_berries; ++g) {
+		for (unsigned tries = 0; tries < 200; ++tries) {
+			int x = (int)(re() % t.w), y = (int)(re() % t.h);
+			if (!stand_tile(t, x, y) || !far_from_tcs(x, y, 16))
+				continue;
+			if (place_resource_group(t, re, x, y, 6, group)) {
+				for (auto &p : group)
+					add_berries((float)p.first, (float)p.second);
+				break;
+			}
+		}
+	}
+
+	// Extra map-wide gold/stone deposits for larger maps so late game never runs dry.
+	const unsigned extra_minerals = 2u * area_scale;
+	for (unsigned g = 0; g < extra_minerals; ++g) {
+		for (unsigned tries = 0; tries < 200; ++tries) {
+			int x = (int)(re() % t.w), y = (int)(re() % t.h);
+			if (!stand_tile(t, x, y) || !far_from_tcs(x, y, 18))
+				continue;
+			if (place_resource_group(t, re, x, y, g % 2 == 0 ? 8 : 7, group)) {
+				EntityType kind = (g % 2 == 0) ? EntityType::gold : EntityType::stone;
+				for (auto &p : group)
+					add_resource(kind, (float)p.first, (float)p.second, re() % 7);
+				break;
+			}
+		}
+	}
+
+	// Organic forest clumps covering ~16% of land tiles (MAP[2]: 8 clumps at 20%, clear of TCs).
+	size_t land_tiles = 0;
+	for (unsigned y = 0; y < t.h; ++y)
+		for (unsigned x = 0; x < t.w; ++x)
+			if (!is_water(Terrain::tile_type(t.tile_at(x, y))))
+				land_tiles++;
+
+	const size_t forest_target = std::min<size_t>(1100u, land_tiles * 16u / 100u);
+	const unsigned clumps = 8u * area_scale;
+	const int per_clump = std::max(12, (int)(forest_target / std::max(1u, clumps)));
+	size_t forest_placed = 0;
+	for (unsigned c = 0; c < clumps && forest_placed < forest_target; ++c) {
+		int sx = -1, sy = -1;
+		for (unsigned tries = 0; tries < 200; ++tries) {
+			int x = (int)(re() % t.w), y = (int)(re() % t.h);
+			if (stand_tile(t, x, y) && !t.resource_at((unsigned)x, (unsigned)y) && far_from_tcs(x, y, 8)) {
+				sx = x;
+				sy = y;
+				break;
+			}
+		}
+		if (sx < 0)
+			continue;
+		std::vector<std::pair<int, int>> frontier{{sx, sy}};
+		std::vector<uint8_t> visited((size_t)t.w * t.h, 0);
+		visited[(size_t)sy * t.w + (size_t)sx] = 1;
+		int placed = 0;
+		while (placed < per_clump && forest_placed < forest_target && !frontier.empty()) {
+			size_t idx = (size_t)(re() % frontier.size());
+			auto [x, y] = frontier[idx];
+			frontier[idx] = frontier.back();
+			frontier.pop_back();
+			if (!stand_tile(t, x, y) || t.resource_at((unsigned)x, (unsigned)y) || !far_from_tcs(x, y, 7))
+				continue;
+			add_tree_at(x, y);
+			placed++;
+			forest_placed++;
+			static const int dirs[4][2] = {{1,0},{-1,0},{0,1},{0,-1}};
+			for (auto &d : dirs) {
+				int nx = x + d[0], ny = y + d[1];
+				if (nx >= 0 && ny >= 0 && nx < (int)t.w && ny < (int)t.h) {
+					size_t ni = (size_t)ny * t.w + (size_t)nx;
+					if (!visited[ni]) {
+						visited[ni] = 1;
+						frontier.emplace_back(nx, ny);
+					}
+				}
+			}
+		}
+	}
+
+	// Spawn exhaustible shore fish (adjacent to land) and deep fish (open water).
+	std::vector<std::pair<int, int>> shore_cands, deep_cands;
+	static const int adj8[8][2] = {{1,0},{-1,0},{0,1},{0,-1},{1,1},{1,-1},{-1,1},{-1,-1}};
+	for (int y = 1; y < (int)t.h - 1; ++y) {
+		for (int x = 1; x < (int)t.w - 1; ++x) {
+			if (t.resource_at((unsigned)x, (unsigned)y))
+				continue;
+			TileType tt = Terrain::tile_type(t.tile_at((unsigned)x, (unsigned)y));
+			bool water = is_water(tt) || tt == TileType::water_desert;
+			if (!water)
+				continue;
+			bool touches_land = false;
+			bool all_water_ring = is_water(tt);
+			for (auto &d : adj8) {
+				int nx = x + d[0], ny = y + d[1];
+				TileType nt = Terrain::tile_type(t.tile_at((unsigned)nx, (unsigned)ny));
+				if (stand_tile(t, nx, ny))
+					touches_land = true;
+				if (!is_water(nt))
+					all_water_ring = false;
+			}
+			if (touches_land)
+				shore_cands.emplace_back(x, y);
+			else if (all_water_ring)
+				deep_cands.emplace_back(x, y);
+		}
+	}
+
+	auto far_from_list = [](const std::vector<std::pair<int, int>> &pts, int x, int y, int min_d) {
+		int d2 = min_d * min_d;
+		for (auto &p : pts) {
+			int dx = x - p.first, dy = y - p.second;
+			if (dx * dx + dy * dy < d2)
+				return false;
+		}
+		return true;
+	};
+
+	std::vector<std::pair<int, int>> placed_fish;
+	// First, place coastal shore fish nearest to each player TC so villagers/docks can reach them.
+	for (auto &tc : tc_positions) {
+		int best_i = -1;
+		int best_d2 = 1 << 30;
+		for (size_t i = 0; i < shore_cands.size(); ++i) {
+			int fx = shore_cands[i].first, fy = shore_cands[i].second;
+			if (!far_from_list(placed_fish, fx, fy, 4))
+				continue;
+			int dx = fx - tc.first, dy = fy - tc.second;
+			int d2 = dx * dx + dy * dy;
+			if (d2 < best_d2) {
+				best_d2 = d2;
+				best_i = (int)i;
+			}
+		}
+		if (best_i >= 0) {
+			auto [fx, fy] = shore_cands[(size_t)best_i];
+			add_resource(EntityType::fish_shore, (float)fx, (float)fy, 0);
+			placed_fish.emplace_back(fx, fy);
+		}
+	}
+
+	// Additional shore fish scattered along coastlines.
+	const unsigned shore_target = 6u * area_scale;
+	std::shuffle(shore_cands.begin(), shore_cands.end(), re);
+	unsigned shore_placed = 0;
+	for (auto [fx, fy] : shore_cands) {
+		if (shore_placed >= shore_target)
+			break;
+		if (!far_from_list(placed_fish, fx, fy, 5))
+			continue;
+		add_resource(EntityType::fish_shore, (float)fx, (float)fy, 0);
+		placed_fish.emplace_back(fx, fy);
+		shore_placed++;
+	}
+
+	// Deep fish (tuna & salmon) in open water clusters, Fishing Ship only.
+	const unsigned deep_target = 8u * area_scale;
+	std::shuffle(deep_cands.begin(), deep_cands.end(), re);
+	unsigned deep_placed = 0;
+	for (auto [fx, fy] : deep_cands) {
+		if (deep_placed >= deep_target)
+			break;
+		if (!far_from_list(placed_fish, fx, fy, 5))
+			continue;
+		EntityType kind = (deep_placed & 1u) ? EntityType::fish_salmon : EntityType::fish_tuna;
+		add_resource(kind, (float)fx, (float)fy, 0);
+		placed_fish.emplace_back(fx, fy);
+		deep_placed++;
+	}
+
+	WorldView wv(*this);
+	for (auto &kv : entities) {
+		Entity &ent = kv.second;
+		if (!is_worker(ent.type))
+			continue;
+		float vx = ent.x, vy = ent.y;
+		if (snap_goal(wv, ent.type, vx, vy, ent.ref)) {
+			ent.x = vx;
+			ent.y = vy;
+		}
 	}
 }
 
@@ -1007,12 +2063,11 @@ void World::startup(UI_TaskInfo *info) {
 		s->broadcast(pkg);
 	}
 
-	// send initial terrain chunk
-	// TODO this is buggy if the map is too small...
-
-	for (unsigned y = 0; y < Terrain::min_size; y += Terrain::chunk_size) {
-		for (unsigned x = 0; x < Terrain::min_size; x += Terrain::chunk_size) {
-			unsigned w = Terrain::chunk_size, h = Terrain::chunk_size;
+	// send full map in chunks
+	for (unsigned y = 0; y < t.h; y += Terrain::chunk_size) {
+		for (unsigned x = 0; x < t.w; x += Terrain::chunk_size) {
+			unsigned w = std::min(Terrain::chunk_size, t.w - x);
+			unsigned h = std::min(Terrain::chunk_size, t.h - y);
 			NetTerrainMod tm(fetch_terrain(x, y, w, h));
 
 			pkg.set_terrain_mod(tm);
@@ -1041,9 +2096,13 @@ void World::send_gameticks(unsigned n) {
 	if (!n)
 		return;
 
-	NetPkg pkg;
-	pkg.set_gameticks(n);
-	s->broadcast(pkg);
+	while (n) {
+		unsigned chunk = std::min(n, (unsigned)UINT16_MAX);
+		NetPkg pkg;
+		pkg.set_gameticks(chunk);
+		s->broadcast(pkg);
+		n -= chunk;
+	}
 }
 
 std::optional<unsigned> World::ref2idx(IdPoolRef ref) const noexcept {
@@ -1065,33 +2124,53 @@ void World::eventloop(IServer &s, UI_TaskInfo *info) {
 
 	while (s.is_running() && !gameover) {
 		// recompute as logic_gamespeed may change
+		bool is_playtest = false;
 		double interval_inv = logic_gamespeed * World::gamespeed_step * DEFAULT_TICKS_PER_SECOND;
+		if (const char *playtest = std::getenv("AOE_PLAYTEST_DIR"); playtest && playtest[0]) {
+			interval_inv *= 40.0;
+			is_playtest = true;
+		}
 		double interval = 1 / std::max(0.01, interval_inv);
 
 		auto now = std::chrono::steady_clock::now();
 		std::chrono::duration<double> elapsed = now - last;
-		last = now;
 		dt += elapsed.count();
 
 		size_t steps = (size_t)(dt * interval_inv);
+		// A slow batch must not be counted again as new debt. Cap the work
+		// and drop time the sim cannot pay back, then accept orders between chunks.
+		const size_t step_budget = is_playtest ? 400 : 8;
+		if (steps > step_budget) {
+			steps = step_budget;
+			dt = 0;
+		} else {
+			dt -= (double)steps * interval;
+		}
+		if (dt < 0)
+			dt = 0;
+		if (dt > interval * (double)step_budget)
+			dt = interval * (double)step_budget;
 
 		pump_events();
 
 		if (running) {
-			if (!gameover)
-				send_gameticks(steps);
-
-			save_scores();
-
-			// do steps
-			for (; steps && !gameover; --steps)
-				tick();
+			const size_t max_chunk = is_playtest ? 8 : 4;
+			while (steps && !gameover) {
+				size_t chunk = std::min(steps, max_chunk);
+				send_gameticks(chunk);
+				for (size_t i = 0; i < chunk; ++i)
+					tick();
+				steps -= chunk;
+				pump_events();
+				if (steps)
+					push_events();
+			}
 		}
 
 		push_events();
 
-		dt = fmod(dt, interval);
-		unsigned us = !steps ? (unsigned)(interval * 1000 * 1000) : 0;
+		last = std::chrono::steady_clock::now();
+		unsigned us = dt < interval ? (unsigned)((interval - dt) * 1000 * 1000) : 0;
 
 		if (us > 500)
 			std::this_thread::sleep_for(std::chrono::microseconds(us));
