@@ -1,0 +1,30 @@
+players 2
+start
+wait 300
+cheats
+chat pepperoni pizza
+chat woodstock
+chat steroids
+wait 300
+place house
+waitdone 20000
+place house
+waitdone 20000
+train villager
+waitdone 20000
+train villager
+waitdone 20000
+train villager
+waitdone 20000
+train villager
+waitdone 20000
+train villager
+waitdone 20000
+train villager
+waitdone 20000
+train villager
+waitdone 20000
+gather gold
+watch 15000
+check
+assert resgt gold 0

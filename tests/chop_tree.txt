@@ -1,0 +1,5 @@
+players 2
+start
+gather tree
+wait 12000
+assert resgt wood 280

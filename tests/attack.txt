@@ -1,0 +1,4 @@
+players 2
+start
+attack unit
+attack building

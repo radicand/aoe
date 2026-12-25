@@ -1,0 +1,7 @@
+players 1
+start
+select tc
+wait 200
+assert hud Tool Age
+hover Tool Age
+assert help Advance to Tool Age

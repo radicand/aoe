@@ -1,0 +1,28 @@
+players 1
+start
+wait 1500
+cheats on
+chat pepperoni pizza
+chat woodstock
+chat quarry
+chat coinage
+chat steroids
+wait 300
+place barracks
+wait 1500
+place granary
+wait 1500
+select town_center
+research 101
+wait 1200
+place market
+wait 1500
+place farm
+wait 1000
+farmcheck
+farmassignall
+wait 200
+farmcheck
+focus farm
+wait 300
+shot farm_hud.png

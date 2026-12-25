@@ -1,0 +1,8 @@
+players 2
+start
+gather berries
+wait 8000
+assert resgt food 200
+place house
+waitdone 60000
+assert building house

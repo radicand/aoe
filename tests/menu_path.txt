@@ -1,0 +1,31 @@
+wait 5000
+assert menu 1
+menu Single Player
+wait 300
+assert menu 2
+menu Campaign
+wait 200
+assert menu 2
+menu Random Map
+wait 300
+assert menu 3
+assert setup You Computer
+menu Settings
+wait 200
+assert menu 13
+menu OK
+wait 200
+assert menu 3
+menu Cancel
+wait 200
+assert menu 2
+menu Death Match
+wait 300
+assert menu 3
+menu Start Game
+wait 10000
+assert menu 4
+assert res food 20000
+assert res wood 20000
+assert res gold 10000
+assert res stone 5000

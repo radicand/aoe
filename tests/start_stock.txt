@@ -1,0 +1,10 @@
+players 2
+start
+assert building town_center
+assert unit villager
+assert res food 200
+assert res wood 200
+assert res gold 0
+assert res stone 150
+assert age 1
+expect assert building barracks

@@ -1,0 +1,13 @@
+players 2
+start
+train villager
+wait 2500
+select tc
+wait 200
+hud
+clickbtn Villager
+assert notice houses
+wait 1000
+assert notice houses
+wait 8000
+expect assert notice houses

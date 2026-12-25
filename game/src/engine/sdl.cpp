@@ -1,5 +1,6 @@
 #include "sdl.hpp"
 
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 
@@ -24,6 +25,9 @@ SDLguard::SDLguard(Uint32 flags) : flags(flags)
 #endif
 {
 	ZoneScoped;
+	if (const char *playtest = std::getenv("AOE_PLAYTEST_DIR"); playtest && playtest[0])
+		SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
+
 	if (SDL_Init(flags))
 		throw std::runtime_error(std::string("SDL_Init failed: ") + SDL_GetError());
 
@@ -97,7 +101,8 @@ void SDL::set_cursor(unsigned idx) {
 
 Window::Window(const char *title, int x, int y, int w, int h)
 #pragma warning(disable: 26812)
-	: flags((SDL_WindowFlags)(SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE))
+	: flags((SDL_WindowFlags)(SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE
+		| ((std::getenv("AOE_PLAYTEST_DIR") && std::getenv("AOE_PLAYTEST_DIR")[0]) ? SDL_WINDOW_HIDDEN : 0)))
 #pragma warning(default: 26812)
 	, win(SDL_CreateWindow(title, x, y, w, h, flags), SDL_DestroyWindow)
 	, mode_def{ 0 }, mode_full{ 0 }, pos_def{ 0 }, pos_full{ 0 }, disp_full(-1)

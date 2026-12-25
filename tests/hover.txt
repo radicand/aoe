@@ -1,0 +1,13 @@
+players 1
+start
+select villager
+wait 200
+build
+wait 200
+hover House
+assert help four
+select tc
+wait 200
+hover Tool Age
+assert help Food: 500
+assert help need 2 more

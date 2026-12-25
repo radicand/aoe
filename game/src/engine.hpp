@@ -149,6 +149,7 @@ private:
 	friend Config;
 	friend EngineView;
 	friend ui::UICache;
+	friend struct PlaytestAccess;
 public:
 	GLuint texture1;
 	ImTextureID tex1;
@@ -160,6 +161,7 @@ public:
 
 	gfx::GL &gl();
 	Assets &gamedata() { return *assets.get(); }
+	void start_singleplayer_game();
 private:
 	static constexpr float frame_height = 0.9f, player_height = 0.55f, frame_margin = 0.075f;
 
@@ -210,8 +212,6 @@ private:
 	void stop_server();
 	void stop_server_now(IdPoolRef ref=invalid_ref);
 
-	void start_singleplayer_game();
-
 	void start_client(const char *host, uint16_t port);
 	void start_client_now(const char *host, uint16_t port, UI_TaskInfo &info);
 
@@ -235,6 +235,8 @@ private:
 	bool capture_keys() const noexcept;
 
 	ImVec2 tilepos(float x, float y, float left=0, float top=0, int h=0);
+	/** Screen position of a point on the map, where tile x,y covers [x,x+1) by [y,y+1). */
+	ImVec2 mappos(float x, float y, float left=0, float top=0, int h=0);
 public:
 	void push_error(const char *func, const std::string &msg);
 	void push_error(const std::string &msg);

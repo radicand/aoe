@@ -1,0 +1,16 @@
+players 2
+start
+wait 300
+cheats
+chat steroids
+wait 200
+place house
+waitdone 20000
+assert building house
+killplayer 1 units
+wait 600
+assert alive 1
+killplayer 1 prod
+wait 600
+assert defeated 1
+assert chat defeated

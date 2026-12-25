@@ -1,0 +1,12 @@
+players 1
+start
+wait 2000
+fishcheck
+focus fish_shore
+wait 400
+shot fish_shore.png
+focus fish_deep
+wait 400
+shot fish_deep.png
+gather fish_shore
+wait 500

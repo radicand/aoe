@@ -1,0 +1,10 @@
+players 4
+start
+wait 500
+assert mapsize 120
+assert rescount tree 250
+assert rescount gold 40
+assert rescount stone 35
+assert rescount berries 30
+check
+shot map.ppm

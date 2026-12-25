@@ -1,0 +1,5 @@
+players 2
+start
+wait 20000
+assert foeworkers 4
+check

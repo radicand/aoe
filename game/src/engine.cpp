@@ -1,6 +1,7 @@
 // NOTE this header must be included before any OpenGL headers
 #include "engine/gfx.hpp"
 #include "engine.hpp"
+#include "playtest.hpp"
 
 // TODO reorder includes
 #include "../legacy/legacy.hpp"
@@ -85,7 +86,13 @@ Engine::Engine()
 		throw std::runtime_error("there can be only one");
 
 	eng = this;
-	sfx.open(1024);
+	sfx.open(4096);
+	if (playtest_enabled()) {
+		sfx.set_enable_music(false);
+		sfx.set_enable_sound(false);
+		music_on = false;
+		sfx_on = false;
+	}
 }
 
 Engine::~Engine() {
@@ -251,6 +258,8 @@ void Engine::start_singleplayer_game() {
 			ZoneScopedN("starting single player game");
 			UI_TaskInfo info(ui_async("Starting single player game", "Initializing player settings", 5));
 
+			sp_prepare_start();
+
 			LocalClient *lc = new LocalClient();
 			{
 				lock lk(m);
@@ -319,6 +328,7 @@ void Engine::display(gfx::GLprogram &prog, GLuint vao) {
 		break;
 	case MenuState::singleplayer_menu:
 	case MenuState::singleplayer_host: // show_singleplayer_host();
+	case MenuState::singleplayer_settings:
 	case MenuState::start:
 	case MenuState::editor_menu:
 		break;
@@ -588,6 +598,10 @@ ImVec2 Engine::tilepos(float x, float y, float left, float top, int h) {
 	return ImVec2(x0, y0);
 }
 
+ImVec2 Engine::mappos(float x, float y, float left, float top, int h) {
+	return tilepos(x + 0.5f, y - 0.5f, left, top, h);
+}
+
 void Engine::set_game_data() {
 	ZoneScoped;
 
@@ -637,6 +651,14 @@ void Engine::goto_menu(MenuState state) {
 	if (mi.menu)
 		mi.menu->tabulate(0);
 
+	if (state == MenuState::singleplayer_host) {
+		if (!sp_setup_ready)
+			sp_setup_singleplayer(true);
+		sp_host_sync();
+	}
+	if (state == MenuState::singleplayer_settings)
+		sp_settings_sync();
+
 	sdl->window.set_clipping(false);
 
 	switch (menu_state) {
@@ -672,6 +694,8 @@ void Engine::goto_menu(MenuState state) {
 void Engine::idle() {
 	ZoneScoped;
 	idle_async();
+
+	sfx.tick_music();
 
 	if (menu_state != next_menu_state)
 		goto_menu(next_menu_state);
@@ -987,6 +1011,12 @@ int Engine::mainloop() {
 	ImGuiIO &io = imgui_init(sdl);
 
 	cfg_init();
+	if (playtest_enabled()) {
+		sfx.set_enable_music(false);
+		sfx.set_enable_sound(false);
+		music_on = false;
+		sfx_on = false;
+	}
 	guess_font_paths();
 
 	m_gl.reset(new GL());
@@ -1209,8 +1239,11 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 		}
 
 		// Start the Dear ImGui frame
+		playtest_before_frame(*this);
+
 		ImGui_ImplOpenGL3_NewFrame();
 		ImGui_ImplSDL2_NewFrame();
+		playtest_apply_mouse();
 		ImGui::NewFrame();
 
 		idle();
@@ -1224,6 +1257,7 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 		ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
 		videoRecorder.step(0, 0, w, h);
+		playtest_after_frame(*this);
 		SDL_GL_SwapWindow(sdl.window);
 		FrameMark;
 	}

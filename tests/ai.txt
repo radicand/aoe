@@ -1,0 +1,11 @@
+players 2
+difficulty hard
+start
+wait 45000
+assert foe house
+assert foe granary
+assert foe storage_pit
+assert foe barracks
+assert foeworkers 8
+assert foeage 2
+check

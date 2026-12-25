@@ -9,6 +9,7 @@
 #include "ini.hpp"
 
 #include "../debug.hpp"
+#include "../playtest.hpp"
 
 #define DEFAULT_GAME_DIR "C:\\Program Files (x86)\\Microsoft Games\\Age of Empires"
 
@@ -84,6 +85,8 @@ ipStatus Config::load(const std::string &path) {
 
 void Config::save(const std::string &path) {
 	ZoneScoped;
+	if (playtest_enabled())
+		return;
 	IniParser ini(NULL);
 
 	ini.add_cache("legacy", "game_directory", game_dir);
