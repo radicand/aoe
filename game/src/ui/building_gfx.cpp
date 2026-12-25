@@ -1,0 +1,248 @@
+#include "building_gfx.hpp"
+
+namespace aoe {
+
+static constexpr unsigned civ_count = 12;
+
+// Egyptian, Greek, Babylonian, Assyrian, Minoan, Hittite, Phoenician, Sumerian, Persian, Shang, Yamato, Choson
+static const unsigned civ_culture[civ_count] = { 0, 1, 2, 0, 1, 2, 1, 0, 2, 3, 3, 3 };
+// distance between the Egyptian sprite and the same sprite of another culture
+static const int culture_offset[4] = { 0, 44, 144, 88 };
+
+std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned age, double seconds, unsigned wall_facet) {
+	const unsigned culture = civ_culture[civ % civ_count];
+	const int off = culture_offset[culture];
+	const bool bronze = age >= 3, iron = age >= 4;
+
+	std::vector<BldLayer> layers;
+
+	auto shared = [&](int base, int color, unsigned frame) {
+		layers.push_back({base, frame, 0, 0, false});
+		if (color)
+			layers.push_back({color, frame, 0, 0, false});
+	};
+	auto local = [&](int base, int color, unsigned frame) {
+		shared(base + off, color ? color + off : 0, frame);
+	};
+	auto anim = [&](int slp, unsigned frames, double duration, int dx, int dy) {
+		layers.push_back({slp, (unsigned)(seconds / duration) % frames, dx, dy, false});
+	};
+
+	switch (type) {
+	case EntityType::town_center:
+		if (bronze)
+			local(18, 36, iron ? 2 : 0);
+		else
+			shared(280, 230, age >= 2 ? 2 : 1);
+		break;
+	case EntityType::barracks:
+		if (bronze)
+			local(17, 35, iron);
+		else
+			shared(254, 229, 0);
+		break;
+	case EntityType::house:
+		if (age >= 2) {
+			local(21, 40, age - 2);
+		} else {
+			shared(218, 233, 0);
+			anim(491, 20, 0.075, 11, -13);
+			anim(347, 20, 0.075, 11, 6);
+		}
+		break;
+	case EntityType::granary:
+		local(20, 39, iron);
+		break;
+	case EntityType::storage_pit:
+		if (bronze)
+			local(26, 45, iron);
+		else
+			shared(527, 235, 0);
+		break;
+	case EntityType::dock:
+		if (bronze)
+			local(15, 37, iron);
+		else
+			shared(355, 231, 0);
+		break;
+	case EntityType::archery_range:
+		local(27, 46, iron);
+		break;
+	case EntityType::stable:
+		if (bronze)
+			local(28, 47, 0);
+		else
+			shared(609, 0, 0);
+		break;
+	case EntityType::farm:
+		shared(447, 232, 0);
+		break;
+	case EntityType::market:
+		if (bronze)
+			local(24, 43, iron);
+		else
+			shared(500, 234, 0);
+		break;
+	case EntityType::academy:
+		local(16, 34, 0);
+		break;
+	case EntityType::siege_workshop:
+		local(19, 38, 0);
+		break;
+	case EntityType::temple:
+		local(29, 48, iron);
+		break;
+	case EntityType::government_center:
+		local(22, 41, iron);
+		break;
+	case EntityType::watch_tower:
+	case EntityType::sentry_tower:
+		if (type == EntityType::watch_tower)
+			shared(688, 237, 0);
+		else
+			shared(593, 236, 0);
+		anim(347, 10, 0.05, 0, -78);
+		anim(347, 10, 0.05, 16, -84);
+		anim(347, 10, 0.05, -24, -85);
+		anim(347, 10, 0.05, -9, -94);
+		break;
+	case EntityType::guard_tower:
+	case EntityType::ballista_tower:
+		local(31, 50, 0);
+		break;
+	case EntityType::wall:
+		// the color layer (598) only has blank frames
+		layers.push_back({602, wall_facet, 0, 0, true});
+		shared(599, 0, wall_facet);
+		break;
+	case EntityType::stone_wall:
+	case EntityType::fortified_wall: {
+		const bool medium = type == EntityType::stone_wall;
+		layers.push_back({(medium ? 56 : 57) + off, wall_facet, 0, 0, true});
+		// the base game has no color layer for East Asian walls
+		local(medium ? 25 : 23, culture == 3 ? 0 : medium ? 44 : 42, wall_facet);
+		break;
+	}
+	case EntityType::wonder:
+		local(33, 0, 0);
+		break;
+	default:
+		break;
+	}
+
+	return layers;
+}
+
+int building_construction(EntityType type, unsigned age) {
+	switch (type) {
+	case EntityType::house:
+		return age >= 2 ? 258 : 489;
+	case EntityType::dock:
+		return age >= 3 ? 356 : 357;
+	case EntityType::wonder:
+		return 302;
+	default:
+		break;
+	}
+
+	if (is_tower(type))
+		return 258;
+	if (is_wall(type))
+		return 256;
+	return 261;
+}
+
+unsigned wall_facet(bool x_prev, bool x_next, bool y_prev, bool y_next) {
+	// NOTE our x axis is the original's y axis and vice versa
+	if (x_prev && x_next && !y_prev && !y_next)
+		return 1;
+	if (y_prev && y_next && !x_prev && !x_next)
+		return 0;
+	return 2;
+}
+
+std::set<int> building_slps() {
+	std::set<int> ids;
+	// Base EMPIRES.DAT damage sprites 805/806/807 reference child flame SLPs 347/452/450 for 2x2 buildings.
+	ids.emplace(347);
+	ids.emplace(450);
+	ids.emplace(452);
+
+	for (unsigned i = 0; i < (unsigned)EntityType::max; ++i) {
+		EntityType type = (EntityType)i;
+		if (!is_building(type))
+			continue;
+
+		for (unsigned age = 1; age <= 4; ++age) {
+			ids.emplace(building_construction(type, age));
+			for (unsigned civ = 0; civ < civ_count; ++civ)
+				for (const BldLayer &layer : building_layers(type, civ, age, 0, 0))
+					ids.emplace(layer.slp);
+		}
+	}
+
+	return ids;
+}
+
+int building_icon_sheet(unsigned civ) {
+	return 50704 + (int)civ_culture[civ % civ_count];
+}
+
+unsigned building_icon(EntityType type, unsigned age) {
+	// Base-game EMPIRES.DAT button_pict, then age techs 100-103.
+	// Command 0 attribute 0x11 sets building_facet; command 3 copies the next master onto the live one.
+	const bool tool = age >= 2, bronze = age >= 3, iron = age >= 4;
+
+	switch (type) {
+	case EntityType::town_center:
+		if (iron) return 38;
+		if (bronze) return 36;
+		if (tool) return 35;
+		return 34;
+	case EntityType::house:
+		if (iron) return 18;
+		if (bronze) return 17;
+		if (tool) return 16;
+		return 15;
+	case EntityType::barracks:
+		if (iron) return 5;
+		if (bronze) return 4;
+		return 3;
+	case EntityType::dock:
+		if (iron) return 8;
+		if (bronze) return 7;
+		return 6;
+	case EntityType::market:
+		if (iron) return 23;
+		if (bronze) return 22;
+		return 21;
+	case EntityType::storage_pit:
+		if (iron) return 30;
+		if (bronze) return 29;
+		return 28;
+	case EntityType::stable:
+		return bronze ? 24 : 25;
+	case EntityType::granary:
+		return iron ? 12 : 11;
+	case EntityType::temple:
+		return iron ? 32 : 31;
+	case EntityType::government_center:
+		return iron ? 20 : 19;
+	case EntityType::archery_range:
+		return iron ? 2 : 1;
+	case EntityType::academy: return 0;
+	case EntityType::siege_workshop: return 9;
+	case EntityType::farm: return 10;
+	case EntityType::watch_tower: return 26;
+	case EntityType::sentry_tower: return 14;
+	case EntityType::guard_tower: return 13;
+	case EntityType::ballista_tower: return 49;
+	case EntityType::wall: return 42;
+	case EntityType::stone_wall: return 45;
+	case EntityType::fortified_wall: return 48;
+	case EntityType::wonder: return 27;
+	default: return 0;
+	}
+}
+
+}

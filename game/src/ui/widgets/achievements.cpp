@@ -5,6 +5,19 @@ namespace aoe {
 
 using namespace ui;
 
+static void achievement_label(ImDrawList *lst, ImVec2 pos, const char *text) {
+	if (!text || !text[0])
+		return;
+	ImVec2 sz = ImGui::CalcTextSize(text);
+	lst->AddRectFilled(ImVec2(pos.x - 3, pos.y - 1), ImVec2(pos.x + sz.x + 3, pos.y + sz.y + 1), IM_COL32(0, 0, 0, 190));
+	ImU32 outline = IM_COL32(0, 0, 0, 255);
+	lst->AddText(ImVec2(pos.x - 1, pos.y - 1), outline, text);
+	lst->AddText(ImVec2(pos.x - 1, pos.y + 1), outline, text);
+	lst->AddText(ImVec2(pos.x + 1, pos.y - 1), outline, text);
+	lst->AddText(ImVec2(pos.x + 1, pos.y + 1), outline, text);
+	lst->AddText(pos, IM_COL32_WHITE, text);
+}
+
 bool Engine::show_achievements(Frame &f, bool bkg) {
 	ZoneScoped;
 	ImGuiIO &io = ImGui::GetIO();
@@ -38,12 +51,10 @@ bool Engine::show_achievements(Frame &f, bool bkg) {
 	sy = (br.y - tl.y) / ref.bnds.h;
 
 	if (show_timeline) {
-		f.str("World Population");
-
-		// TODO make timeline
-		f.str("Work in progress...");
-
-		f.str("Time");
+		achievement_label(lst, ImVec2(tl.x + 8, tl.y + 4), "World Population");
+		achievement_label(lst, ImVec2(tl.x + 8, tl.y + 22), "Work in progress...");
+		achievement_label(lst, ImVec2(tl.x + 8, tl.y + 40), "Time");
+		ImGui::Dummy(ImVec2(1, 56));
 
 		if (f.btn("Back")) {
 			sfx.play_sfx(SfxId::ui_click);
@@ -52,7 +63,7 @@ bool Engine::show_achievements(Frame &f, bool bkg) {
 	} else {
 		// TODO populate table
 
-		f.str("Work in progress...");
+		achievement_label(lst, ImVec2(tl.x + 8, tl.y + 4), "Work in progress...");
 		{
 			// military at 160, 244
 			// economy at 250, 212
@@ -61,23 +72,23 @@ bool Engine::show_achievements(Frame &f, bool bkg) {
 			// survival at 810, 180
 			// wonder at 910, 212
 			// total score at 996, 244
-			lst->AddText(ImVec2(tl.x + 160 * sx, tl.y + 244 * sy), IM_COL32_WHITE, "Military");
-			lst->AddText(ImVec2(tl.x + 250 * sx, tl.y + 212 * sy), IM_COL32_WHITE, "Economy");
-			lst->AddText(ImVec2(tl.x + 346 * sx, tl.y + 180 * sy), IM_COL32_WHITE, "Religion");
+			achievement_label(lst, ImVec2(tl.x + 160 * sx, tl.y + 244 * sy), "Military");
+			achievement_label(lst, ImVec2(tl.x + 250 * sx, tl.y + 212 * sy), "Economy");
+			achievement_label(lst, ImVec2(tl.x + 346 * sx, tl.y + 180 * sy), "Religion");
 
 			ImVec2 sz;
 
 			sz = ImGui::CalcTextSize("Technology");
-			lst->AddText(ImVec2(tl.x + 578 * sx - sz.x / 2, tl.y + 148 * sy), IM_COL32_WHITE, "Technology");
+			achievement_label(lst, ImVec2(tl.x + 578 * sx - sz.x / 2, tl.y + 148 * sy), "Technology");
 
 			sz = ImGui::CalcTextSize("Survival");
-			lst->AddText(ImVec2(tl.x + 810 * sx - sz.x, tl.y + 180 * sy), IM_COL32_WHITE, "Survival");
+			achievement_label(lst, ImVec2(tl.x + 810 * sx - sz.x, tl.y + 180 * sy), "Survival");
 
 			sz = ImGui::CalcTextSize("Wonder");
-			lst->AddText(ImVec2(tl.x + 908 * sx - sz.x, tl.y + 212 * sy), IM_COL32_WHITE, "Wonder");
+			achievement_label(lst, ImVec2(tl.x + 908 * sx - sz.x, tl.y + 212 * sy), "Wonder");
 
 			sz = ImGui::CalcTextSize("Total Score");
-			lst->AddText(ImVec2(tl.x + 996 * sx - sz.x, tl.y + 244 * sy), IM_COL32_WHITE, "Total Score");
+			achievement_label(lst, ImVec2(tl.x + 996 * sx - sz.x, tl.y + 244 * sy), "Total Score");
 
 			// 40, 290
 			// 40, 338
@@ -92,22 +103,22 @@ bool Engine::show_achievements(Frame &f, bool bkg) {
 
 				txt = v.init.name;
 
-				lst->AddText(ImVec2(tl.x + 40 * sx, rowy - sz.y), IM_COL32_WHITE, txt.c_str());
+				achievement_label(lst, ImVec2(tl.x + 40 * sx, rowy - sz.y), txt.c_str());
 
 				txt = v.alive ? "Yes" : "No";
 
 				sz = ImGui::CalcTextSize(txt.c_str());
-				lst->AddText(ImVec2(tl.x + 662 * sx - sz.x / 2, rowy - sz.y), IM_COL32_WHITE, txt.c_str());
+				achievement_label(lst, ImVec2(tl.x + 662 * sx - sz.x / 2, rowy - sz.y), txt.c_str());
 
 				txt = std::to_string(v.military);
 
 				sz = ImGui::CalcTextSize(txt.c_str());
-				lst->AddText(ImVec2(tl.x + 324 * sx - sz.x / 2, rowy - sz.y), IM_COL32_WHITE, txt.c_str());
+				achievement_label(lst, ImVec2(tl.x + 324 * sx - sz.x / 2, rowy - sz.y), txt.c_str());
 
 				txt = std::to_string(v.score);
 
 				sz = ImGui::CalcTextSize(txt.c_str());
-				lst->AddText(ImVec2(tl.x + 830 * sx - sz.x / 2, rowy - sz.y), IM_COL32_WHITE, txt.c_str());
+				achievement_label(lst, ImVec2(tl.x + 830 * sx - sz.x / 2, rowy - sz.y), txt.c_str());
 			}
 		}
 

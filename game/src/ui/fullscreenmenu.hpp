@@ -179,11 +179,17 @@ void SingleplayerHostTeamButtonActivate(unsigned idx);
 void SingleplayerHostPlayerButtonActivate(unsigned idx);
 
 void SingleplayerHostPlayerButtonCustom(GameKey);
+void SingleplayerHostCivButtonActivate(unsigned idx);
+void SingleplayerSettingsButtonActivate(unsigned idx);
+void sp_host_sync();
 
 extern ui::MenuButton singleplayerHostTeamButtons[8];
-extern ui::MenuLabel singleplayerHostLabels[5];
+extern ui::MenuButton singleplayerHostCivButtons[8];
+extern ui::MenuButton singleplayerSettingsButtons[7];
+extern ui::MenuLabel singleplayerHostLabels[29];
+void sp_settings_sync();
 
-extern ui::FullscreenMenu mainMenu, singleplayerMenu, scenarioMenu, singleplayerHostMenu;
+extern ui::FullscreenMenu mainMenu, singleplayerMenu, scenarioMenu, singleplayerHostMenu, singleplayerSettingsMenu;
 
 }
 

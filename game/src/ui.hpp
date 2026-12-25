@@ -254,11 +254,34 @@ class UICache final {
 	SDL_Rect gmb_top, gmb_bottom; // game menu bars
 	bool select_started, multi_select, btn_left;
 	int build_menu;
+	int placing;
+	bool cam_started;
 	float start_x, start_y;
+	std::string help_line;
+	mutable std::string notice_line;
+	mutable double notice_until = 0;
+public:
+	struct HudButton {
+		std::string name;
+		float x, y, w, h;
+		bool visible;
+		bool disabled;
+	};
+private:
+	std::vector<HudButton> hud_buttons;
 public:
 	HudState state;
+	const std::string &help() const { return help_line; }
+	const std::string &notice() const;
+	const std::vector<HudButton> &buttons() const { return hud_buttons; }
+	void show_notice(const std::string &text);
+	void expire_notice() const;
 
 	UICache();
+
+	/** Screen position of the center of a building's footprint. */
+	ImVec2 building_pos(EntityType type, float x, float y);
+	double anim_seconds() const;
 
 	std::optional<Entity> first_selected_entity();
 	std::optional<Entity> first_selected_building();
@@ -266,6 +289,7 @@ public:
 
 	bool try_select(EntityType type, unsigned playerid);
 	bool find_idle_villager(unsigned playerid);
+	void focus_camera(const Entity &ent);
 
 	void load();
 
@@ -282,6 +306,7 @@ public:
 	void show_editor_scenario();
 
 	void show_hud_selection(float left, float top, float menubar_h);
+	void show_status_line(float left, float top);
 
 	void str2(const ImVec2 &pos, const char *text, bool invert=false);
 	void strnum(const ImVec2 &pos, int v);
@@ -293,6 +318,7 @@ public:
 	void set_scn(io::Scenario&);
 
 	void try_open_build_menu();
+	bool placement_valid(EntityType type, int tx, int ty);
 
 	void show_debug(bool &open);
 private:
@@ -302,7 +328,10 @@ private:
 	/** Show user selected entities. */
 	void show_selections();
 	void show_entities();
+	void show_building_progress();
 	void show_particles();
+	void show_placement();
+	bool pick_tile(float mx, float my, int &tx, int &ty);
 
 	void load_entities();
 

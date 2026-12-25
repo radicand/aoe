@@ -1,6 +1,15 @@
 #include "../ui.hpp"
 
 #include "../engine.hpp"
+#include "../legacy/limits.hpp"
+#include "../world/production.hpp"
+#include "building_gfx.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <set>
+#include <tuple>
 
 #include <tracy/Tracy.hpp>
 
@@ -8,26 +17,50 @@ namespace aoe {
 
 namespace ui {
 
+// draw priority of building parts on the ground, these are always below any unit
+static constexpr float z_ground = -1e6f;
+
+ImVec2 UICache::building_pos(EntityType type, float x, float y) {
+	int span = std::max(1, (int)entity_info.at((unsigned)type).size);
+	int tx = (int)x, ty = (int)y;
+	uint8_t h = e->gv.t.h_at((unsigned)std::max(tx, 0), (unsigned)std::max(ty, 0));
+
+	return e->mappos(tx - span / 2 + span * 0.5f, ty - span / 2 + span * 0.5f, left, top, h);
+}
+
+double UICache::anim_seconds() const {
+	return (double)e->gv.ticks / DEFAULT_TICKS_PER_SECOND;
+}
+
 void UICache::load_entities() {
 	ZoneScoped;
 	
 	ImGuiViewport *vp = ImGui::GetMainViewport();
 	Assets &a = *e->assets.get();
 
+	const double seconds = anim_seconds();
+
+	// walls connect to walls of the same type and owner
+	std::set<std::tuple<EntityType, unsigned, int, int>> walls;
+	for (const Entity &ent : e->gv.entities)
+		if (is_wall(ent.type) && ent.is_alive())
+			walls.emplace(ent.type, ent.playerid, (int)ent.x, (int)ent.y);
+
+	// add image at hotspot
+	auto add = [&](const Entity &ent, IdPoolRef imgref, float x, float y, float z) {
+		const gfx::ImageRef &img = a.at(imgref);
+		entities.emplace_back(ent.ref, imgref, x - img.hotspot_x, y - img.hotspot_y, img.bnds.w, img.bnds.h, img.s0, img.t0, img.s1, img.t1, z, false);
+	};
+
 	// TODO collect dead entities first
 	// TODO refactor this so we don't have to copy paste both for loops
 
 	for (const Entity &ent : e->gv.entities) {
 		if (!ent.is_alive() && is_building(ent.type)) {
-			const EntityBldInfo &info = ent.bld_info();
-
-			int x = ent.x, y = ent.y;
-			uint8_t h = e->gv.t.h_at(x, y);
-
-			ImVec2 tpos(e->tilepos(ent.x + 1, ent.y, left, top, h));
+			ImVec2 tpos(building_pos(ent.type, ent.x, ent.y));
 			float x0, y0;
 
-			const gfx::ImageRef &tcp = a.at(info.slp_die);
+			const gfx::ImageRef &tcp = a.at(io::DrsId::bld_debris);
 
 			x0 = tpos.x - tcp.hotspot_x;
 			y0 = tpos.y - tcp.hotspot_y;
@@ -43,7 +76,7 @@ void UICache::load_entities() {
 			float x = ent.x, y = ent.y;
 			int ix = (int)x, iy = (int)y;
 			uint8_t h = e->gv.t.h_at(ix, iy);
-			ImVec2 tpos(e->tilepos(x + 1, y, left, top, h));
+			ImVec2 tpos(e->mappos(x, y, left, top, h));
 
 			assert(ent.state == EntityState::decaying);
 
@@ -71,64 +104,80 @@ void UICache::load_entities() {
 			continue;
 
 		if (is_building(ent.type)) {
-			const EntityBldInfo &info = ent.bld_info();
-
-			int x = ent.x, y = ent.y;
-			uint8_t h = e->gv.t.h_at(x, y);
-
-			ImVec2 tpos(e->tilepos(ent.x + 1, ent.y, left, top, h));
+			ImVec2 tpos(building_pos(ent.type, ent.x, ent.y));
 			float x0, y0;
 
-			if (info.slp_player != info.slp_base) {
-				const ImageSet &s_tc = a.anim_at(info.slp_base);
-				IdPoolRef imgref = s_tc.imgs[0];
-				const gfx::ImageRef &tc = a.at(imgref);
+			// scenarios may have buildings without a matching player
+			const PlayerView *owner = ent.playerid < e->gv.players.size() ? &e->gv.players[ent.playerid] : nullptr;
+			const unsigned civ = owner ? owner->init.civ : 0, age = owner ? owner->age : 1;
 
-				x0 = tpos.x - tc.hotspot_x;
-				y0 = tpos.y - tc.hotspot_y;
-
-				entities.emplace_back(ent.ref, imgref, x0, y0, tc.bnds.w, tc.bnds.h, tc.s0, tc.t0, tc.s1, tc.t1, tpos.y, ent.xflip);
+			if (!ent.built) {
+				const ImageSet &s_build = a.anim_at((io::DrsId)building_construction(ent.type, age));
+				unsigned frames = s_build.count();
+				unsigned frame = 0;
+				if (frames > 1 && ent.stats.maxhp > 1)
+					frame = std::min(frames - 1, (ent.stats.hp - 1) * frames / ent.stats.maxhp);
+				add(ent, s_build.try_at(ent.playerid, frame), tpos.x, tpos.y, z_ground + tpos.y);
+				continue;
 			}
 
-			const ImageSet &s_tcp = a.anim_at(info.slp_player);
-			IdPoolRef imgref = s_tcp.at(ent.playerid, 0);
-			const gfx::ImageRef &tcp = a.at(imgref);
+			unsigned facet = 0;
+			if (is_wall(ent.type)) {
+				int x = (int)ent.x, y = (int)ent.y;
+				auto wall = [&](int dx, int dy) { return walls.count({ent.type, ent.playerid, x + dx, y + dy}) != 0; };
+				facet = wall_facet(wall(-1, 0), wall(1, 0), wall(0, -1), wall(0, 1));
+			}
 
-			x0 = tpos.x - tcp.hotspot_x;
-			y0 = tpos.y - tcp.hotspot_y;
+			float z = tpos.y;
+			for (const BldLayer &layer : building_layers(ent.type, civ, age, seconds, facet)) {
+				const ImageSet &set = a.anim_at((io::DrsId)layer.slp);
+				unsigned frame = layer.frame < set.count() ? layer.frame : 0;
+				add(ent, set.try_at(ent.playerid, frame), tpos.x + layer.dx, tpos.y + layer.dy, layer.ground ? z_ground + tpos.y : z);
+				if (!layer.ground)
+					z += 0.01f;
+			}
 
-			entities.emplace_back(ent.ref, imgref, x0, y0, tcp.bnds.w, tcp.bnds.h, tcp.s0, tcp.t0, tcp.s1, tcp.t1, tpos.y + 0.1f, ent.xflip);
+			// Draw the building's base EMPIRES.DAT damage sprites (damage >= 25/50/75%).
+			// 3x3 buildings use sprites 131/132/133 (SLPs 4/3/2). 2x2 buildings (houses, towers, age-1 dock)
+			// use composite sprites 805/806/807 whose child flame SLPs are 347/452/450. Walls use flag 2 sprite swaps.
+			if (!is_wall(ent.type) && ent.stats.maxhp > 0) {
+				float hper = (float)ent.stats.hp / ent.stats.maxhp;
+				if (hper <= 0.75f) {
+					bool small_fire = ent.type == EntityType::house || is_tower(ent.type) || (ent.type == EntityType::dock && age <= 1);
+					io::DrsId fid;
+					if (small_fire)
+						fid = hper <= 0.25f ? (io::DrsId)450 : (hper <= 0.50f ? (io::DrsId)452 : (io::DrsId)347);
+					else
+						fid = hper <= 0.25f ? io::DrsId::gif_bld_fire1 : (hper <= 0.50f ? io::DrsId::gif_bld_fire2 : io::DrsId::gif_bld_fire3);
 
-			// if building is damaged, add fire
-			float hper = (float)ent.stats.hp / ent.stats.maxhp;
+					const ImageSet &s_fire = a.anim_at(fid);
+					unsigned frame = s_fire.count() ? (unsigned)(seconds * 12.0 + ent.ref.first) % s_fire.count() : 0;
+					const gfx::ImageRef &fimg = a.at(s_fire.try_at(frame));
 
-			if (hper <= 0.75f) {
-				io::DrsId fid = io::DrsId::gif_bld_fire3;
+					// Flag 1 places the sprite at a fixed offset inside the footprint (no per-frame jitter).
+					float r_px = std::max(1.0f, entity_info.at((unsigned)ent.type).size) * 8.0f;
+					unsigned h = ent.ref.first * 2654435761u ^ ent.ref.second * 40503u;
+					float fx = (((int)(h & 0xffu) - 128) / 128.0f) * r_px * 0.5f;
+					float fy = (((int)((h >> 8) & 0xffu) - 128) / 128.0f) * r_px * 0.25f;
 
-				if (hper <= 0.25f)
-					fid = io::DrsId::gif_bld_fire1;
-				else if (hper <= 0.5f)
-					fid = io::DrsId::gif_bld_fire2;
+					x0 = tpos.x + fx - fimg.hotspot_x;
+					y0 = tpos.y + fy - fimg.hotspot_y;
 
-				const ImageSet &s_fire = a.anim_at(fid);
-				const gfx::ImageRef &fimg = a.at(s_fire.try_at(ent.subimage));
-
-				x0 = tpos.x - fimg.hotspot_x;
-				y0 = tpos.y - fimg.hotspot_y;
-
-				entities.emplace_back(ent.ref, fimg.ref, x0, y0, fimg.bnds.w, fimg.bnds.h, fimg.s0, fimg.t0, fimg.s1, fimg.t1, tpos.y + 0.2f, false);
+					entities.emplace_back(ent.ref, fimg.ref, x0, y0, fimg.bnds.w, fimg.bnds.h, fimg.s0, fimg.t0, fimg.s1, fimg.t1, z + 0.1f, false);
+				}
 			}
 		} else if (is_resource(ent.type)) {
 			float x = ent.x, y = ent.y;
 			int ix = (int)x, iy = (int)y;
 			uint8_t h = e->gv.t.h_at(ix, iy);
-			ImVec2 tpos(e->tilepos(x + 1, y, left, top, h));
+			ImVec2 tpos(e->mappos(x, y, left, top, h));
 
 			io::DrsId img = io::DrsId::ent_desert_tree1;
 
 			switch (ent.type) {
 				case EntityType::berries:
 					img = io::DrsId::ent_berries;
+					add(ent, a.anim_at((io::DrsId)241).try_at(0), tpos.x, tpos.y, tpos.y - 0.01f); // shadow
 					break;
 				case EntityType::desert_tree1:
 					img = io::DrsId::ent_desert_tree1;
@@ -161,10 +210,24 @@ void UICache::load_entities() {
 					img = ent.state == EntityState::decaying ? io::DrsId::ent_decay_tree : io::DrsId::ent_dead_tree2;
 					break;
 				case EntityType::gold:
-				case EntityType::stone: {
-					io::DrsId gif = ent.type == EntityType::gold ? io::DrsId::gif_gold : io::DrsId::gif_stone;
+				case EntityType::stone:
+				case EntityType::fish_shore:
+				case EntityType::fish_tuna:
+				case EntityType::fish_salmon: {
+					io::DrsId gif = io::DrsId::gif_stone;
+					unsigned frame = ent.subimage;
+					if (ent.type == EntityType::gold) {
+						gif = io::DrsId::gif_gold;
+					} else if (is_fish(ent.type)) {
+						gif = ent.type == EntityType::fish_shore ? io::DrsId::gif_fish_shore : io::DrsId::gif_fish;
+					}
 					const ImageSet &s_tc = a.anim_at(gif);
-					IdPoolRef imgref = s_tc.try_at(ent.subimage);
+					if (is_fish(ent.type) && !s_tc.imgs.empty()) {
+						// Animate fish client-side (zero sim/snapshot cost).
+						double phase = ImGui::GetTime() * (ent.type == EntityType::fish_shore ? 6.0 : 5.0) + (double)(ent.ref.first % 31);
+						frame = (unsigned)phase % (unsigned)s_tc.imgs.size();
+					}
+					IdPoolRef imgref = s_tc.try_at(frame);
 					const gfx::ImageRef &tc = a.at(imgref);
 
 					float x0 = tpos.x - tc.hotspot_x;
@@ -192,7 +255,43 @@ void UICache::load_entities() {
 			float x = ent.x, y = ent.y;
 			int ix = (int)x, iy = (int)y;
 			uint8_t h = e->gv.t.h_at(ix, iy);
-			ImVec2 tpos(e->tilepos(x + 1, y, left, top, h));
+			ImVec2 tpos(e->mappos(x, y, left, top, h));
+
+			// layers are drawn on top of each other
+			float z = tpos.y;
+			auto add_flip = [&](IdPoolRef imgref) {
+				const gfx::ImageRef &tc = a.at(imgref);
+				float y0 = tpos.y - tc.hotspot_y;
+
+				if (ent.xflip)
+					entities.emplace_back(ent.ref, tc.ref, tpos.x - tc.bnds.w + tc.hotspot_x, y0, tc.bnds.w, tc.bnds.h, tc.s1, tc.t0, tc.s0, tc.t1, z, true);
+				else
+					entities.emplace_back(ent.ref, tc.ref, tpos.x - tc.hotspot_x, y0, tc.bnds.w, tc.bnds.h, tc.s0, tc.t0, tc.s1, tc.t1, z, false);
+				z += 0.01f;
+			};
+
+			// these ships are a hull with a sail
+			int sail = 0;
+			double sail_duration = 0.3;
+			switch (ent.type) {
+			case EntityType::transport_ship: sail = 583; sail_duration = 0.465; break;
+			case EntityType::scout_ship:
+			case EntityType::war_galley:     sail = 583; break;
+			case EntityType::trireme:        sail = 584; sail_duration = 0.15; break;
+			default: break;
+			}
+
+			if (sail) {
+				const ImageSet &s_hull = a.anim_at(ent.img_info().slp_alive), &s_sail = a.anim_at((io::DrsId)sail);
+				// triremes have twice as many angles
+				unsigned face = (unsigned)ent.subimage * (ent.type == EntityType::trireme ? 2 : 1);
+
+				add_flip(s_hull.try_at(ent.playerid, face));
+				if (ent.type == EntityType::trireme)
+					add_flip(a.anim_at((io::DrsId)694).try_at(ent.playerid, face));
+				add_flip(s_sail.try_at(ent.playerid, face * 9 + (unsigned)(seconds / sail_duration) % 9));
+				continue;
+			}
 
 			io::DrsId gif = io::DrsId::gif_bird1;
 			const EntityImgInfo &info = ent.img_info();
@@ -203,23 +302,78 @@ void UICache::load_entities() {
 			case EntityState::attack:        gif = info.slp_attack;        break;
 			case EntityState::attack_follow: gif = info.slp_attack_follow; break;
 			case EntityState::moving:        gif = info.slp_moving;        break;
+			case EntityState::build_follow:
+				gif = is_worker(ent.type) ? io::DrsId::gif_villager_build_move : info.slp_moving;
+				break;
+			case EntityState::build:
+				gif = is_worker(ent.type) ? io::DrsId::gif_villager_build : info.slp_alive;
+				break;
 			default:                         gif = info.slp_alive;         break;
 			}
 
-			const ImageSet &s_tc = a.anim_at(gif);
-			IdPoolRef imgref = s_tc.try_at(ent.playerid, ent.subimage);
-			const gfx::ImageRef &tc = a.at(imgref);
-
-			float x0 = tpos.x - tc.hotspot_x;
-			float y0 = tpos.y - tc.hotspot_y;
-
-			if (ent.xflip) {
-				x0 = tpos.x - tc.bnds.w + tc.hotspot_x;
-				entities.emplace_back(ent.ref, tc.ref, x0, y0, tc.bnds.w, tc.bnds.h, tc.s1, tc.t0, tc.s0, tc.t1, tpos.y, ent.xflip);
-			} else {
-				entities.emplace_back(ent.ref, tc.ref, x0, y0, tc.bnds.w, tc.bnds.h, tc.s0, tc.t0, tc.s1, tc.t1, tpos.y, ent.xflip);
-			}
+			add_flip(a.anim_at(gif).try_at(ent.playerid, ent.subimage));
 		}
+	}
+}
+
+void UICache::show_building_progress() {
+	if (!bkg)
+		return;
+	const double seconds = anim_seconds();
+	const float pulse = 0.6f + 0.4f * (float)std::sin(seconds * 6.0);
+	ImVec2 disp = ImGui::GetIO().DisplaySize;
+
+	for (const Entity &ent : e->gv.entities) {
+		if (!ent.is_alive() || !is_building(ent.type) || !ent.built)
+			continue;
+		if (ent.playerid != e->cv.playerindex)
+			continue;
+		if (!ent.research_id && !ent.train_count)
+			continue;
+
+		float pct = 0.0f;
+		ImU32 fill = IM_COL32(64, 195, 92, 255);
+		ImU32 border = IM_COL32(220, 220, 220, 230);
+		char lbl[64];
+
+		if (ent.research_id) {
+			const TechInfo *tech = tech_info(ent.research_id);
+			unsigned total = (tech ? std::max(1u, tech->seconds) : 1u) * DEFAULT_TICKS_PER_SECOND;
+			pct = std::clamp(1.0f - (float)ent.research_left / (float)total, 0.0f, 1.0f);
+			bool is_age = age_tech(ent.research_id);
+			fill = is_age ? IM_COL32(236, 174, 34, 255) : IM_COL32(60, 160, 235, 255);
+			border = is_age
+				? IM_COL32(255, (int)(180 + 65 * pulse), 48, 255)
+				: IM_COL32(95, (int)(180 + 55 * pulse), 255, 255);
+			snprintf(lbl, sizeof lbl, "%s %u%%", tech ? tech->name : "Research", (unsigned)(pct * 100.0f));
+		} else {
+			const EntityInfo &tr = entity_info.at((unsigned)ent.train_type);
+			unsigned total = std::max(1u, tr.build_time) * DEFAULT_TICKS_PER_SECOND;
+			pct = std::clamp(1.0f - (float)ent.train_left / (float)total, 0.0f, 1.0f);
+			if (ent.train_count > 1)
+				snprintf(lbl, sizeof lbl, "%s x%u", tr.name.c_str(), ent.train_count);
+			else
+				snprintf(lbl, sizeof lbl, "%s %u%%", tr.name.c_str(), (unsigned)(pct * 100.0f));
+		}
+
+		ImVec2 pos = building_pos(ent.type, ent.x, ent.y);
+		float span = std::max(1.0f, (float)entity_info.at((unsigned)ent.type).size);
+		float bw = std::max(64.0f, span * 22.0f);
+		float bh = 12.0f;
+		float bx = pos.x - bw * 0.5f;
+		float by = pos.y - (span * 14.0f + 46.0f);
+		if (bx + bw < 0 || bx > disp.x || by + bh < 0 || by > disp.y)
+			continue;
+
+		bkg->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), IM_COL32(12, 12, 12, 215));
+		if (pct > 0.0f)
+			bkg->AddRectFilled(ImVec2(bx + 1, by + 1), ImVec2(bx + 1 + (bw - 2) * pct, by + bh - 1), fill);
+		bkg->AddRect(ImVec2(bx, by), ImVec2(bx + bw, by + bh), border, 0.0f, 0, ent.research_id && age_tech(ent.research_id) ? 2.0f : 1.0f);
+		ImVec2 tsz = ImGui::CalcTextSize(lbl);
+		float tx = pos.x - tsz.x * 0.5f;
+		float ty = by - tsz.y - 1.0f;
+		bkg->AddText(ImVec2(tx + 1, ty + 1), IM_COL32(0, 0, 0, 230), lbl);
+		bkg->AddText(ImVec2(tx, ty), IM_COL32_WHITE, lbl);
 	}
 }
 

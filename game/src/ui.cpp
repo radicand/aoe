@@ -461,6 +461,10 @@ void Engine::show_multiplayer_diplomacy() {
 	if (!f.begin("Diplomacy", show_diplomacy))
 		return;
 
+	// Parchment dialog: classic ImGui text is near-white, so ink it dark.
+	ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.10f, 0.06f, 0.02f, 1.0f));
+	ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImVec4(0.28f, 0.20f, 0.12f, 1.0f));
+
 	Assets &a = *assets.get();
 	ImDrawList *lst = ImGui::GetWindowDrawList(); // TODO refactor to bkg
 
@@ -520,6 +524,8 @@ void Engine::show_multiplayer_diplomacy() {
 
 	if (btn(f, "Cancel", sfx))
 		show_diplomacy = false;
+
+	ImGui::PopStyleColor(2);
 }
 
 bool Engine::locked_settings() const noexcept {
@@ -637,7 +643,11 @@ void UICache::str2(const ImVec2 &pos, const char *text, bool invert) {
 		fg = IM_COL32(0, 0, 0, 255);
 	}
 
+	// Original message text draws the back color on the four diagonal offsets, then the face color.
+	bkg->AddText(ImVec2(pos.x - 1, pos.y - 1), bg, text);
 	bkg->AddText(ImVec2(pos.x - 1, pos.y + 1), bg, text);
+	bkg->AddText(ImVec2(pos.x + 1, pos.y - 1), bg, text);
+	bkg->AddText(ImVec2(pos.x + 1, pos.y + 1), bg, text);
 	bkg->AddText(pos, fg, text);
 }
 
@@ -652,8 +662,10 @@ void UICache::str_scream(const char *txt) {
 	FontGuard fg(fnt.copper2);
 
 	ImVec2 sz(ImGui::CalcTextSize(txt));
-
-	bkg->AddText(ImVec2((io.DisplaySize.x - sz.x) / 2, (io.DisplaySize.y - sz.y) / 2), IM_COL32_WHITE, txt);
+	ImVec2 pos((io.DisplaySize.x - sz.x) / 2, (io.DisplaySize.y - sz.y) / 2);
+	if (bkg)
+		bkg->AddRectFilled(ImVec2(pos.x - 8, pos.y - 4), ImVec2(pos.x + sz.x + 8, pos.y + sz.y + 4), IM_COL32(0, 0, 0, 190));
+	str2(pos, txt, true);
 }
 
 void UICache::game_mouse_process() {
@@ -815,22 +827,26 @@ void UICache::show_selections() {
 		const EntityInfo &i = entity_info.at((unsigned)ent->type);
 		float size = i.size;
 
-		float x = ent->x + 1, y = ent->y;
-		int ix = ent->x + 1, iy = ent->y;
+		float x = ent->x, y = ent->y;
+		int ix = ent->x, iy = ent->y;
 		uint8_t h = e->gv.t.h_at(ix, iy);
 
-		ImVec2 tl(e->tilepos(x - 2, y - 1, left, top + e->th / 2, h));
-		ImVec2 tb(e->tilepos(x + 1, y - 1, left, top + e->th / 2, h));
-		ImVec2 tr(e->tilepos(x + 1, y + 1, left + e->tw / 2, top, h));
-		ImVec2 tt(e->tilepos(x - 1, y + 1, left, top - e->th / 2, h));
+		// outline the footprint
+		int span = std::max(1, (int)size);
+		int bx = ix - span / 2, by = iy - span / 2;
+
+		ImVec2 tl(e->mappos(bx, by, left, top, h));
+		ImVec2 tb(e->mappos(bx + span, by, left, top, h));
+		ImVec2 tr(e->mappos(bx + span, by + span, left, top, h));
+		ImVec2 tt(e->mappos(bx, by + span, left, top, h));
 
 		if (!is_building(ent->type)) {
 			float offx = left, offy = top;
 
-			tl = ImVec2(e->tilepos(x, y, offx - 2 * size, offy, h));
-			tb = ImVec2(e->tilepos(x, y, offx, offy + size, h));
-			tr = ImVec2(e->tilepos(x, y, offx + 2 * size, offy, h));
-			tt = ImVec2(e->tilepos(x, y, offx, offy - size, h));
+			tl = ImVec2(e->mappos(x, y, offx - 2 * size, offy, h));
+			tb = ImVec2(e->mappos(x, y, offx, offy + size, h));
+			tr = ImVec2(e->mappos(x, y, offx + 2 * size, offy, h));
+			tt = ImVec2(e->mappos(x, y, offx, offy - size, h));
 		}
 
 		lst->AddLine(tl, tb, IM_COL32_WHITE);
@@ -1020,6 +1036,17 @@ MenuButton singleplayerHostButtons[] = {
 	{MenuButtonLayoutType::relative, splCancel, "Cancel"},
 };
 
+const MenuButtonLayoutRelative splCivs[] = {
+	{346, 136 + 0 * 38, 200, 32},
+	{346, 136 + 1 * 38, 200, 32},
+	{346, 136 + 2 * 38, 200, 32},
+	{346, 136 + 3 * 38, 200, 32},
+	{346, 136 + 4 * 38, 200, 32},
+	{346, 136 + 5 * 38, 200, 32},
+	{346, 136 + 6 * 38, 200, 32},
+	{346, 136 + 7 * 38, 200, 32},
+};
+
 MenuButton singleplayerHostTeamButtons[max_legacy_players - 1] = {
 	{MenuButtonLayoutType::relative, splTeams[0], "-"},
 	{MenuButtonLayoutType::relative, splTeams[1], "-"},
@@ -1031,6 +1058,17 @@ MenuButton singleplayerHostTeamButtons[max_legacy_players - 1] = {
 	{MenuButtonLayoutType::relative, splTeams[7], "-"},
 };
 
+MenuButton singleplayerHostCivButtons[max_legacy_players - 1] = {
+	{MenuButtonLayoutType::relative, splCivs[0], "Egyptian"},
+	{MenuButtonLayoutType::relative, splCivs[1], "Greek"},
+	{MenuButtonLayoutType::relative, splCivs[2], "Babylonian"},
+	{MenuButtonLayoutType::relative, splCivs[3], "Assyrian"},
+	{MenuButtonLayoutType::relative, splCivs[4], "Minoan"},
+	{MenuButtonLayoutType::relative, splCivs[5], "Hittite"},
+	{MenuButtonLayoutType::relative, splCivs[6], "Phoenician"},
+	{MenuButtonLayoutType::relative, splCivs[7], "Sumerian"},
+};
+
 MenuButton singleplayerHostPlayerButtons[3] = {
 	{MenuButtonLayoutType::relative, splPlayers[0], "-"},
 	{MenuButtonLayoutType::relative, splPlayers[1], "+"},
@@ -1040,10 +1078,33 @@ MenuButton singleplayerHostPlayerButtons[3] = {
 MenuLabel singleplayerHostLabels[] = {
 	{{46, 94, 180, 48}, "Name", TextHalign::left},
 	{{346, 94, 180, 48}, "Civilization", TextHalign::left},
-	//{{536 - 120 / 2, 94, 120, 48}, "Player", TextHalign::center},
 	{{632 - 80 / 2, 94, 80, 48}, "Team", TextHalign::center},
 	{{46, 474, 180, 48}, "Number of Players", TextHalign::left},
 	{{46, 515, 180, 48}, "4", TextHalign::left, fnt.arial},
+	{{46, 136 + 0 * 38, 220, 32}, "You", TextHalign::left},
+	{{46, 136 + 0 * 38, 1, 1}, "", TextHalign::left},
+	{{46, 136 + 1 * 38, 220, 32}, "Computer", TextHalign::left},
+	{{46, 136 + 1 * 38, 1, 1}, "", TextHalign::left},
+	{{46, 136 + 2 * 38, 220, 32}, "Computer", TextHalign::left},
+	{{46, 136 + 2 * 38, 1, 1}, "", TextHalign::left},
+	{{46, 136 + 3 * 38, 220, 32}, "Computer", TextHalign::left},
+	{{46, 136 + 3 * 38, 1, 1}, "", TextHalign::left},
+	{{46, 136 + 4 * 38, 220, 32}, "", TextHalign::left},
+	{{46, 136 + 4 * 38, 1, 1}, "", TextHalign::left},
+	{{46, 136 + 5 * 38, 220, 32}, "", TextHalign::left},
+	{{46, 136 + 5 * 38, 1, 1}, "", TextHalign::left},
+	{{46, 136 + 6 * 38, 220, 32}, "", TextHalign::left},
+	{{46, 136 + 6 * 38, 1, 1}, "", TextHalign::left},
+	{{46, 136 + 7 * 38, 220, 32}, "", TextHalign::left},
+	{{46, 136 + 7 * 38, 1, 1}, "", TextHalign::left},
+	{{682, 160, 300, 32}, "Map Size: 48", TextHalign::left},
+	{{682, 196, 300, 32}, "Age: Default", TextHalign::left},
+	{{682, 232, 300, 32}, "Resources: Default", TextHalign::left},
+	{{682, 268, 300, 32}, "Difficulty: Easy", TextHalign::left},
+	{{682, 304, 300, 32}, "", TextHalign::left},
+	{{682, 340, 300, 32}, "", TextHalign::left},
+	{{682, 376, 300, 32}, "", TextHalign::left},
+	{{682, 412, 300, 32}, "", TextHalign::left},
 };
 
 OrthogonalGroup ogMain(mainMenuButtons, ARRAY_SIZE(mainMenuButtons), StartMenuButtonActivate);
@@ -1053,14 +1114,28 @@ OrthogonalGroup ogScenario(scenarioMenuButtons, ARRAY_SIZE(scenarioMenuButtons),
 OrthogonalGroup opSinglePlayerHost[] = {
 	{singleplayerHostButtons, ARRAY_SIZE(singleplayerHostButtons), SingleplayerHostButtonActivate},
 	{singleplayerHostTeamButtons, ARRAY_SIZE(singleplayerHostTeamButtons), SingleplayerHostTeamButtonActivate, (unsigned)-1},
+	{singleplayerHostCivButtons, ARRAY_SIZE(singleplayerHostCivButtons), SingleplayerHostCivButtonActivate, (unsigned)-1},
 	{singleplayerHostPlayerButtons, ARRAY_SIZE(singleplayerHostPlayerButtons), SingleplayerHostPlayerButtonActivate, (unsigned)-1, SingleplayerHostPlayerButtonCustom},
 };
+
+MenuButton singleplayerSettingsButtons[] = {
+	{188, "Map Size"},
+	{268, "Starting Age"},
+	{348, "Resources"},
+	{428, "Difficulty"},
+	{508, "Reveal Map"},
+	{588, "OK"},
+	{668, "Cancel"},
+};
+
+OrthogonalGroup ogSingleplayerSettings(singleplayerSettingsButtons, ARRAY_SIZE(singleplayerSettingsButtons), SingleplayerSettingsButtonActivate);
 
 FullscreenMenu mainMenu(MenuState::start, ogMain, "start", NULL);
 FullscreenMenu singleplayerMenu(MenuState::singleplayer_menu, ogSingleplayer, "singleplayer menu", "Single Player");
 FullscreenMenu scenarioMenu(MenuState::editor_menu, ogScenario, "editor menu", "Scenario Editor");
 
 FullscreenMenu singleplayerHostMenu(MenuState::singleplayer_host, opSinglePlayerHost, ARRAY_SIZE(opSinglePlayerHost), "singleplayer host", "Single Player Game", singleplayerHostLabels, ARRAY_SIZE(singleplayerHostLabels));
+FullscreenMenu singleplayerSettingsMenu(MenuState::singleplayer_settings, ogSingleplayerSettings, "singleplayer settings", "Game Settings");
 
 void DrawFullscreenMenu(FullscreenMenu &mm, Audio &sfx, Assets &ass)
 {

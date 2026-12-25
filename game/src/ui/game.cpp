@@ -1,5 +1,12 @@
 #include "../engine.hpp"
 
+#include "../legacy/limits.hpp"
+#include "../world/production.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
 namespace aoe {
 
 using namespace ui;
@@ -79,7 +86,9 @@ void UICache::show_world() {
 	show_terrain();
 	show_entities();
 	show_selections();
+	show_building_progress();
 	show_particles();
+	show_placement();
 }
 
 void UICache::show_particles() {
@@ -227,13 +236,20 @@ bool UICache::frame_btn(const BackgroundColors &col, const char *lbl, float x, f
 	if (held && io.MouseDown[0] && io.MouseDownDuration[0] <= 0.0f)
 		btnsel = lbl;
 
+	bool activate = false;
 	if (!io.MouseDown[0] && btnsel == lbl) {
 		btnsel.clear();
-		if (held)
-			return true;
+		activate = held;
 	}
 
-	return false;
+	// A press and release can both arrive before the next frame samples the down edge.
+	const ImVec2 &press = io.MouseClickedPos[0];
+	float btn_left = right - btn_w, btn_top = bottom - btn_h;
+	bool press_inside = press.x >= btn_left && press.x < right && press.y >= btn_top && press.y < bottom;
+	if (!activate && held && press_inside && ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+		activate = true;
+
+	return activate;
 }
 
 void UICache::show_multiplayer_game() {
@@ -271,8 +287,11 @@ void UICache::show_multiplayer_game() {
 	// TODO fetch from player view
 	PlayerView &p = e->gv.players.at(e->cv.playerindex);
 
-	// TODO use p.res.age
-	std::string age(e->txt(StrId::age_stone));
+	StrId age_id = StrId::age_stone;
+	if (p.age == 2) age_id = StrId::age_tool;
+	else if (p.age == 3) age_id = StrId::age_bronze;
+	else if (p.age >= 4) age_id = StrId::age_iron;
+	std::string age(e->txt(age_id));
 
 	lst->AddImage(e->tex1, ImVec2(menubar_left, vp->WorkPos.y), ImVec2(menubar_left + menubar_w, vp->WorkPos.y + menubar_h), ImVec2(rtop.s0, rtop.t0), ImVec2(rtop.s1, rtop.t1));
 
@@ -288,9 +307,41 @@ void UICache::show_multiplayer_game() {
 	strnum(ImVec2(menubar_left + 166 * scale, y), p.res.gold);
 	strnum(ImVec2(menubar_left + 234 * scale, y), p.res.stone);
 
-	ImVec2 sz(ImGui::CalcTextSize(age.c_str()));
-
-	str2(ImVec2(vp->WorkPos.x + (vp->WorkSize.x - sz.x) / 2, y), age.c_str());
+	// Check if the player is currently advancing to the next age so progress is always visible in the top bar.
+	unsigned advancing_id = 0, advancing_left = 0;
+	for (const Entity &ent : e->gv.entities) {
+		if (ent.playerid == e->cv.playerindex && ent.is_alive() && is_building(ent.type) && ent.built && age_tech(ent.research_id)) {
+			advancing_id = ent.research_id;
+			advancing_left = ent.research_left;
+			break;
+		}
+	}
+	if (advancing_id) {
+		const TechInfo *tech = tech_info(advancing_id);
+		unsigned total = (tech ? std::max(1u, tech->seconds) : 1u) * DEFAULT_TICKS_PER_SECOND;
+		float pct = std::clamp(1.0f - (float)advancing_left / (float)total, 0.0f, 1.0f);
+		unsigned secs = (advancing_left + DEFAULT_TICKS_PER_SECOND - 1) / DEFAULT_TICKS_PER_SECOND;
+		char abuf[96];
+		snprintf(abuf, sizeof abuf, "%s %u%% (%us)", tech ? tech->name : "Next Age", (unsigned)(pct * 100.0f), secs);
+		ImVec2 asz(ImGui::CalcTextSize(abuf));
+		float ax = vp->WorkPos.x + (vp->WorkSize.x - asz.x) / 2;
+		float ay = vp->WorkPos.y + 1 * scale;
+		float bar_w = std::max(110.0f * scale, asz.x + 12 * scale);
+		float bar_x = vp->WorkPos.x + (vp->WorkSize.x - bar_w) / 2;
+		float bar_y = ay + asz.y + 1 * scale;
+		float bar_h = 5 * scale;
+		float pulse = 0.6f + 0.4f * (float)std::sin(anim_seconds() * 6.0);
+		lst->AddRectFilled(ImVec2(bar_x, bar_y), ImVec2(bar_x + bar_w, bar_y + bar_h), IM_COL32(20, 16, 12, 230));
+		lst->AddRectFilled(ImVec2(bar_x + 1, bar_y + 1), ImVec2(bar_x + 1 + (bar_w - 2) * pct, bar_y + bar_h - 1), IM_COL32(236, 178, 36, 255));
+		lst->AddRect(ImVec2(bar_x, bar_y), ImVec2(bar_x + bar_w, bar_y + bar_h), IM_COL32(255, (int)(185 + 60 * pulse), 60, 255));
+		str2(ImVec2(ax, ay), abuf);
+	} else {
+		ImVec2 sz(ImGui::CalcTextSize(age.c_str()));
+		str2(ImVec2(vp->WorkPos.x + (vp->WorkSize.x - sz.x) / 2, y), age.c_str());
+	}
+	char pop[32];
+	snprintf(pop, sizeof pop, "%u/%u", p.pop, p.pop_cap);
+	str2(ImVec2(menubar_left + 280 * scale, y), pop);
 
 	// draw menu button
 	
@@ -373,6 +424,7 @@ void UICache::show_multiplayer_game() {
 	gmb_bottom.h = menubar_h;
 
 	show_hud_selection(menubar_left, top, menubar_h);
+	show_status_line(menubar_left, top);
 
 	if (e->m_show_achievements)
 		e->show_multiplayer_achievements();

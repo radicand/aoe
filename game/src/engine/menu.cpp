@@ -22,6 +22,7 @@ const MenuInfo menu_info[] = {
 	{ true, KeyboardMode::other, DrsId::bkg_victory },
 	{ true, KeyboardMode::fullscreen_menu, DrsId::bkg_editor_menu, &scenarioMenu }, // edit menu
 	{ false, KeyboardMode::other, (DrsId)0 }, // edit scn
+	{ true, KeyboardMode::fullscreen_menu, DrsId::bkg_singleplayer, &singleplayerSettingsMenu }, // sp settings
 };
 
 const MenuInfo &GetMenuInfo(MenuState state) {
@@ -101,33 +102,51 @@ void SingleplayerMenuButtonActivate(unsigned idx)
 
 	switch (btn) {
 	case SingleplayerMenuButtonIdx::random_map:
+		sp_death_match = false;
+		sp_setup_ready = false;
+		next_menu_state = MenuState::singleplayer_host;
+		break;
 	case SingleplayerMenuButtonIdx::death_match:
+		sp_death_match = true;
+		sp_setup_ready = false;
 		next_menu_state = MenuState::singleplayer_host;
 		break;
 	default:
-		next_menu_state = MenuState::start;
 		break;
 	}
 }
 
 void SingleplayerHostTeamButtonActivate(unsigned idx)
 {
-	if (idx >= sp_players.size()) {
+	unsigned player = idx + first_player_idx;
+	if (player >= sp_player_count) {
 		next_menu_state = MenuState::singleplayer_menu;
 		return;
 	}
 
-	PlayerSetting &ps = sp_players.at(idx);
+	PlayerSetting &ps = sp_players.at(player);
 	ui::MenuButton &btn = singleplayerHostTeamButtons[idx];
 
-	ps.team = (ps.team + 1) % max_legacy_players;
+	ps.team = ps.team >= 4 ? 0 : ps.team + 1;
 	btn.name = ps.team ? std::to_string(ps.team) : "-";
+}
+
+void SingleplayerHostCivButtonActivate(unsigned idx)
+{
+	unsigned player = idx + first_player_idx;
+	if (player >= sp_player_count)
+		return;
+
+	unsigned civs = std::max(1u, (unsigned)old_lang.civ_names.size());
+	PlayerSetting &ps = sp_players.at(player);
+	ps.civ = (ps.civ + 1) % (int)civs;
+	singleplayerHostCivButtons[idx].name = sp_civ_name(ps.civ);
 }
 
 static void set_player_count(unsigned count)
 {
-	if (count < 1)
-		count = 1;
+	if (count < 2)
+		count = 2;
 	else if (count >= max_legacy_players)
 		count = max_legacy_players - 1;
 
@@ -139,8 +158,40 @@ static void set_player_count(unsigned count)
 
 	ui::MenuButton *teams = singleplayerHostTeamButtons;
 
-	for (unsigned i = 0; i < max_legacy_players - first_player_idx; ++i)
+	for (unsigned i = 0; i < max_legacy_players - first_player_idx; ++i) {
 		teams[i].hide(i >= count);
+		singleplayerHostCivButtons[i].hide(i >= count);
+		singleplayerHostLabels[5 + i * 2].name = i < count ? sp_players[i + first_player_idx].name : "";
+		singleplayerHostLabels[6 + i * 2].name = "";
+	}
+}
+
+void sp_host_sync()
+{
+	set_player_count(sp_player_ui_count < 2 ? 4 : sp_player_ui_count);
+	for (unsigned i = 0; i < max_legacy_players - first_player_idx; ++i) {
+		bool used = i < sp_player_ui_count;
+		PlayerSetting &ps = sp_players[i + first_player_idx];
+		singleplayerHostLabels[5 + i * 2].name = used ? ps.name : "";
+		singleplayerHostCivButtons[i].name = used ? sp_civ_name(ps.civ) : "";
+		singleplayerHostCivButtons[i].hide(!used);
+		singleplayerHostTeamButtons[i].name = ps.team ? std::to_string(ps.team) : "-";
+		singleplayerHostTeamButtons[i].hide(!used);
+	}
+	singleplayerHostLabels[21].name = std::string("Map Size: ") + sp_map_size_name();
+	singleplayerHostLabels[22].name = std::string("Age: ") + sp_age_name();
+	singleplayerHostLabels[23].name = std::string("Resources: ") + sp_resource_name();
+	singleplayerHostLabels[24].name = std::string("Difficulty: ") + sp_difficulty_name();
+	sp_settings_sync();
+}
+
+void sp_settings_sync()
+{
+	singleplayerSettingsButtons[0].name = std::string("Map Size: ") + sp_map_size_name();
+	singleplayerSettingsButtons[1].name = std::string("Starting Age: ") + sp_age_name();
+	singleplayerSettingsButtons[2].name = std::string("Resources: ") + sp_resource_name();
+	singleplayerSettingsButtons[3].name = std::string("Difficulty: ") + sp_difficulty_name();
+	singleplayerSettingsButtons[4].name = sp_scn.explored ? "Reveal Map: On" : "Reveal Map: Off";
 }
 
 void SingleplayerHostPlayerButtonCustom(GameKey key)
@@ -162,12 +213,21 @@ void SingleplayerHostPlayerButtonActivate(unsigned idx)
 	switch ((SingleplayerHostPlayerButtonIdx)idx) {
 	case SingleplayerHostPlayerButtonIdx::remove_player:
 		set_player_count(sp_player_ui_count - 1);
+		sp_host_sync();
 		break;
 	case SingleplayerHostPlayerButtonIdx::add_player:
 		set_player_count(sp_player_ui_count + 1);
+		if (sp_player_ui_count >= 1) {
+			PlayerSetting &ps = sp_players[sp_player_ui_count];
+			if (ps.name.empty() || ps.name == "You")
+				ps.name = "Computer";
+			ps.type = PlayerType::cpu;
+		}
+		sp_host_sync();
 		break;
 	case SingleplayerHostPlayerButtonIdx::randomize:
-		// TODO randomize
+		sp_setup_singleplayer(true);
+		sp_host_sync();
 		break;
 	default:
 		next_menu_state = MenuState::singleplayer_menu;
@@ -181,12 +241,57 @@ void SingleplayerHostButtonActivate(unsigned idx)
 
 	switch (btn) {
 	case SingleplayerHostButtonIdx::settings:
+		next_menu_state = MenuState::singleplayer_settings;
+		break;
 	case SingleplayerHostButtonIdx::start_game:
+		sp_player_count = sp_player_ui_count + 1;
+		eng->start_singleplayer_game();
 		break;
 	default:
 		next_menu_state = MenuState::singleplayer_menu;
 		break;
 	}
+}
+
+void SingleplayerSettingsButtonActivate(unsigned idx)
+{
+	static const unsigned sizes[] = {72, 96, 120, 144, 200, 250};
+	switch (idx) {
+	case 0: {
+		unsigned cur = sp_scn.width;
+		unsigned next = sizes[0];
+		for (unsigned i = 0; i < 6; ++i) {
+			if (sizes[i] == cur || (i + 1 == 6)) {
+				next = sizes[(i + 1) % 6];
+				break;
+			}
+			if (sizes[i] < cur && sizes[i + 1] > cur) {
+				next = sizes[i + 1];
+				break;
+			}
+		}
+		sp_scn.width = sp_scn.height = next;
+		break;
+	}
+	case 1:
+		sp_age_choice = sp_age_choice < 0 ? 1 : sp_age_choice >= 4 ? -1 : sp_age_choice + 1;
+		break;
+	case 2:
+		if (!sp_death_match)
+			sp_resource_level = (sp_resource_level + 1) % 3;
+		sp_apply_resource_level();
+		break;
+	case 3:
+		sp_difficulty = (sp_difficulty + 1) % 5;
+		break;
+	case 4:
+		sp_scn.explored = !sp_scn.explored;
+		break;
+	default:
+		next_menu_state = MenuState::singleplayer_host;
+		return;
+	}
+	sp_host_sync();
 }
 
 void EditorMenuButtonActivate(unsigned idx)
