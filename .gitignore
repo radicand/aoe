@@ -1,4 +1,59 @@
+# Copyrighted original-game data. A legal install is required to run the game.
 lib/
-
-# game specific data
 empires.bmp
+
+# Out-of-source CMake builds, including playtest runs
+/build/
+/build-*/
+/cmake-build-*/
+/out/
+
+# In-source CMake leftovers
+/CMakeCache.txt
+/CMakeFiles/
+/cmake_install.cmake
+/CTestTestfile.cmake
+/Makefile
+/Testing/
+/compile_commands.json
+/.cache/
+
+# Game binaries
+/empires
+/empires.exe
+/testempires
+/testempires.exe
+
+# Compiler / linker output
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+*.pdb
+*.ilk
+*.d
+*.dSYM/
+
+# Runtime files written by the game
+/config.ini
+/imgui.ini
+
+# Python tools
+__pycache__/
+*.py[cod]
+
+# vcpkg
+/vcpkg_installed/
+
+# Editors and OS
+.DS_Store
+Thumbs.db
+*~
+*.swp
+/.idea/
+/.vs/
+/.vscode/

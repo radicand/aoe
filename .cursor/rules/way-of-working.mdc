@@ -1,0 +1,14 @@
+---
+description: Decomp tie-out and cursor-safe playtesting for this remake
+alwaysApply: true
+---
+
+# Way of Working
+
+Follow `WayOfWorking.md`.
+
+- Use `dcostap/aoe1-decomp` as the rules reference and behavior tie-out for any work done.
+- Use https://www.mobygames.com/game/384/age-of-empires/screenshots/ as visual evidence of how the original looks.
+- Playtest with `./playtest.sh`. Do not move the cursor, raise the game, or take focus.
+- Playtests mute audio.
+- Stop on the first playtest `error`. Use `expect` only when rejection is the intended result. Latest run files are in `build/playtest-latest`.
