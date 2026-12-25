@@ -32,6 +32,10 @@ void NetPkg::set_entity_update(const Entity &e) {
 	entity_add(EntityView(e), NetEntityControlType::update);
 }
 
+void NetPkg::set_entity_update(const EntityView &e) {
+	entity_add(e, NetEntityControlType::update);
+}
+
 void NetPkg::entity_add(const EntityView &e, NetEntityControlType type) {
 	static_assert(sizeof(float) <= sizeof(uint32_t));
 
@@ -46,6 +50,9 @@ void NetPkg::entity_add(const EntityView &e, NetEntityControlType type) {
 	writef("bbBHH",
 		(int8_t)(INT8_MAX * fmodf(e.x, 1)), (int8_t)(INT8_MAX * fmodf(e.y, 1)),
 		e.stats.attack, e.stats.hp, e.stats.maxhp);
+	writef("HHB", (uint16_t)e.train_left, (uint16_t)e.train_count, (uint8_t)e.train_type);
+	writef("HH", (uint16_t)e.research_left, (uint16_t)e.research_id);
+	writef("BI", (uint8_t)(e.built ? 1 : 0), (uint32_t)e.food_left);
 }
 
 void NetPkg::set_entity_kill(IdPoolRef ref) {
@@ -76,6 +83,30 @@ void NetPkg::entity_task(IdPoolRef r1, IdPoolRef r2, EntityTaskType type) {
 	writef("2H4I", NetEntityControlType::task, type, r1.first, r1.second, r2.first, r2.second);
 }
 
+void NetPkg::entity_place(IdPoolRef src, EntityType type, unsigned x, unsigned y) {
+	ZoneScoped;
+	refcheck(src);
+	PkgWriter out(*this, NetPkgType::entity_mod);
+
+	clear();
+	writef("2H2IH2I",
+		NetEntityControlType::task,
+		EntityTaskType::place_building,
+		src.first, src.second, type, x, y);
+}
+
+void NetPkg::entity_research(IdPoolRef src, unsigned tech) {
+	ZoneScoped;
+	refcheck(src);
+	PkgWriter out(*this, NetPkgType::entity_mod);
+
+	clear();
+	writef("2H2IH",
+		NetEntityControlType::task,
+		EntityTaskType::research,
+		src.first, src.second, tech);
+}
+
 void NetPkg::entity_train(IdPoolRef src, EntityType type) {
 	ZoneScoped;
 	refcheck(src);
@@ -100,7 +131,7 @@ NetEntityMod NetPkg::get_entity_mod() {
 		EntityView ev;
 		args.clear();
 
-		pos += read("H2I2FHHHBbbBHH", args, pos);
+		pos += read("H2I2FHHHBbbBHHHHBHHBI", args, pos);
 
 		ev.type = (EntityType)u16(0);
 		ev.ref.first = u32(1); ev.ref.second = u32(2);
@@ -121,6 +152,13 @@ NetEntityMod NetPkg::get_entity_mod() {
 		ev.stats.attack = u8(11);
 		ev.stats.hp     = u16(12);
 		ev.stats.maxhp  = u16(13);
+		ev.train_left   = u16(14);
+		ev.train_count  = u16(15);
+		ev.train_type   = (EntityType)u8(16);
+		ev.research_left = u16(17);
+		ev.research_id = u16(18);
+		ev.built = u8(19) != 0;
+		ev.food_left = u32(20);
 
 		return NetEntityMod(ev, type);
 	}
@@ -161,6 +199,25 @@ NetEntityMod NetPkg::get_entity_mod() {
 				EntityType train = (EntityType)u16(3);
 
 				return NetEntityMod(EntityTask(src, train));
+			}
+			case EntityTaskType::research: {
+				pos += read("2IH", args, pos);
+
+				IdPoolRef src;
+				src.first  = u32(1);
+				src.second = u32(2);
+
+				return NetEntityMod(EntityTask::research_task(src, u16(3)));
+			}
+			case EntityTaskType::place_building: {
+				pos += read("2IH2I", args, pos);
+
+				IdPoolRef src;
+				src.first  = u32(1);
+				src.second = u32(2);
+
+				EntityType building = (EntityType)u16(3);
+				return NetEntityMod(EntityTask(src, building, u32(4), u32(5)));
 			}
 			default:
 				break;

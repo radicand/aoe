@@ -41,12 +41,18 @@ void LocalClient::set_scn_vars(const ScenarioSettings &scn) {
 	g.resize(scn);
 }
 
+void LocalClient::broadcast_entity_updates(const std::vector<EntityView> &evs) {
+	g.entities_update_batch(evs);
+}
+
 void LocalClient::broadcast(NetPkg &pkg, bool include_host) {
 	switch (pkg.type()) {
 	case NetPkgType::start_game:
 		if (pkg.get_start_type() == NetStartGameType::now)
 		{
-			g.set_players(sp_scn.players); // FIXME players not set properly
+			g.set_players(w.scn.players.empty() ? sp_scn.players : w.scn.players);
+			playerindex = first_player_idx;
+			g.set_local_player(playerindex);
 			EngineView ev;
 			ev.goto_menu(MenuState::singleplayer_game);
 		}
@@ -54,6 +60,75 @@ void LocalClient::broadcast(NetPkg &pkg, bool include_host) {
 	case NetPkgType::set_scn_vars:
 		set_scn_vars(pkg.get_scn_vars());
 		break;
+	case NetPkgType::terrainmod: {
+		NetTerrainMod tm = pkg.get_terrain_mod();
+		g.terrain_set(tm.tiles, tm.hmap, tm.x, tm.y, tm.w, tm.h);
+		break;
+	}
+	case NetPkgType::entity_mod: {
+		NetEntityMod em = pkg.get_entity_mod();
+		switch (em.type) {
+		case NetEntityControlType::add:
+			g.entity_add(std::get<EntityView>(em.data));
+			break;
+		case NetEntityControlType::spawn:
+			g.entity_spawn(std::get<EntityView>(em.data));
+			break;
+		case NetEntityControlType::update:
+			g.entity_update(std::get<EntityView>(em.data));
+			break;
+		case NetEntityControlType::kill:
+			g.entity_kill(std::get<IdPoolRef>(em.data));
+			break;
+		default:
+			break;
+		}
+		break;
+	}
+	case NetPkgType::gameticks:
+		g.tick(pkg.get_gameticks());
+		break;
+	case NetPkgType::resmod:
+		{
+			PlayerView status = pkg.get_player_status();
+			g.set_player_status(status.index, status);
+		}
+		break;
+	case NetPkgType::particle_mod:
+		g.particle_spawn(pkg.get_particle());
+		break;
+	case NetPkgType::playermod: {
+		NetPlayerControl ctl = pkg.get_player_control();
+		switch (ctl.type) {
+		case NetPlayerControlType::died:
+			g.player_died(std::get<uint16_t>(ctl.data));
+			break;
+		case NetPlayerControlType::set_score: {
+			auto p = std::get<NetPlayerScore>(ctl.data);
+			g.set_player_score(p.playerid, p);
+			break;
+		}
+		default:
+			break;
+		}
+		break;
+	}
+	case NetPkgType::gameover: {
+		std::lock_guard<std::mutex> lk(m);
+		g.gameover(pkg.get_gameover());
+		auto maybe_pv = g.try_pv(playerindex);
+		if (maybe_pv.has_value())
+			victory = maybe_pv.value().init.team == g.winning_team();
+		else
+			victory = false;
+		gameover = true;
+		EngineView ev;
+		if (victory)
+			ev.play_sfx(SfxId::gameover_victory);
+		else
+			ev.play_sfx(SfxId::gameover_defeat);
+		break;
+	}
 	default:
 		break;
 	}
@@ -68,6 +143,7 @@ void LocalClient::event_loop(const ScenarioSettings &scn, UI_TaskInfo &info) {
 	ZoneScoped;
 	m_connected = true;
 
+	playerindex = first_player_idx;
 	w.load_sp_players();
 	w.load_scn(scn);
 	w.eventloop(*this, &info);
@@ -86,8 +162,7 @@ void LocalClient::send_gamespeed_control(NetGamespeedType type) {
 }
 
 void LocalClient::send_chat_text(const std::string &s) {
-	// TODO stub
-	puts(s.c_str());
+	w.add_event(invalid_ref, WorldEventType::chat, EventChat(playerindex, s));
 }
 
 void LocalClient::send_start_game() {
@@ -124,19 +199,39 @@ void LocalClient::send_username(const std::string &s) {
 }
 
 void LocalClient::entity_move(IdPoolRef ref, float x, float y) {
-	// TODO use this
+	w.add_event(invalid_ref, WorldEventType::entity_task, EntityTask(ref, (uint32_t)x, (uint32_t)y));
 }
 
 void LocalClient::entity_infer(IdPoolRef r1, IdPoolRef r2) {
-	// TODO use this
+	w.add_event(invalid_ref, WorldEventType::entity_task, EntityTask(EntityTaskType::infer, r1, r2));
 }
 
 void LocalClient::entity_train(IdPoolRef ref, EntityType type) {
-	// TODO use this
+	w.add_event(invalid_ref, WorldEventType::entity_task, EntityTask(ref, type));
+}
+
+void LocalClient::entity_place(IdPoolRef ref, EntityType type, unsigned x, unsigned y) {
+	w.add_event(invalid_ref, WorldEventType::entity_task, EntityTask(ref, type, x, y));
+}
+
+void LocalClient::entity_research(IdPoolRef ref, unsigned tech) {
+	w.add_event(invalid_ref, WorldEventType::entity_task, EntityTask::research_task(ref, tech));
+}
+
+void LocalClient::sandbox_seed(unsigned player, const Resources &res) {
+	w.add_event(invalid_ref, WorldEventType::sandbox, EventSandbox(SandboxKind::seed, player, res, false));
+}
+
+void LocalClient::sandbox_cheats(bool on) {
+	w.add_event(invalid_ref, WorldEventType::sandbox, EventSandbox(SandboxKind::cheats, 0, Resources(), on));
+}
+
+void LocalClient::sandbox_hurt(unsigned player) {
+	w.add_event(invalid_ref, WorldEventType::sandbox, EventSandbox(SandboxKind::hurt, player, Resources(), false));
 }
 
 void LocalClient::entity_kill(IdPoolRef ref) {
-	// TODO use this
+	w.add_event(invalid_ref, WorldEventType::entity_kill, ref);
 }
 
 Client::Client(const std::string &username)
@@ -249,6 +344,7 @@ void Client::mainloop() {
 
 void Client::gameticks(unsigned n) {
 	ZoneScoped;
+	g.set_local_player(playerindex);
 	g.tick(n);
 }
 
@@ -313,6 +409,22 @@ void Client::entity_train(IdPoolRef src, EntityType type) {
 	pkg.entity_train(src, type);
 	send(pkg);
 }
+
+void Client::entity_place(IdPoolRef src, EntityType type, unsigned x, unsigned y) {
+	NetPkg pkg;
+	pkg.entity_place(src, type, x, y);
+	send(pkg);
+}
+
+void Client::entity_research(IdPoolRef src, unsigned tech) {
+	NetPkg pkg;
+	pkg.entity_research(src, tech);
+	send(pkg);
+}
+
+void Client::sandbox_seed(unsigned, const Resources &) {}
+void Client::sandbox_cheats(bool) {}
+void Client::sandbox_hurt(unsigned) {}
 
 void Client::playermod(const NetPlayerControl &ctl) {
 	std::lock_guard<std::mutex> lk(m);

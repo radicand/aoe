@@ -86,6 +86,8 @@ public:
 	// TODO repurpose to playerview?
 	void set_resources(const Resources&);
 	Resources get_resources();
+	void set_player_status(const PlayerView&);
+	PlayerView get_player_status();
 
 	// add is used to create entity without sfx
 	void set_entity_add(const Entity&);
@@ -94,10 +96,13 @@ public:
 	void set_entity_spawn(const Entity&);
 	void set_entity_spawn(const EntityView&);
 	void set_entity_update(const Entity&);
+	void set_entity_update(const EntityView&);
 	void set_entity_kill(IdPoolRef);
 	void entity_move(IdPoolRef, float x, float y);
 	void entity_task(IdPoolRef, IdPoolRef, EntityTaskType type=EntityTaskType::infer);
 	void entity_train(IdPoolRef, EntityType);
+	void entity_place(IdPoolRef, EntityType, unsigned x, unsigned y);
+	void entity_research(IdPoolRef, unsigned tech);
 	NetEntityMod get_entity_mod();
 
 	void particle_spawn(const Particle &p);

@@ -54,7 +54,7 @@ class WorldEvent final {
 public:
 	IdPoolRef src; /** ref to peer that created this event. invalid_ref if from the server itself. */
 	WorldEventType type;
-	std::variant<std::nullopt_t, IdPoolRef, Entity, EventCameraMove, EntityTask, NetGamespeedControl> data;
+	std::variant<std::nullopt_t, IdPoolRef, Entity, EventCameraMove, EntityTask, NetGamespeedControl, EventChat, EventSandbox> data;
 
 	template<class... Args> WorldEvent(IdPoolRef src, WorldEventType type, Args&&... data) : src(src), type(type), data(data...) {}
 };
@@ -70,8 +70,25 @@ public:
 	Entity &at(IdPoolRef);
 	Entity *try_get(IdPoolRef);
 	Entity *try_get_alive(float x, float y, EntityType);
+	Entity *nearest_gather(float x, float y, EntityType, EntityType mover, float max_dist = 1.0e9f);
 	bool try_convert(Entity&, Entity &aggressor);
 	void collect(unsigned player, const Resources &res);
+	unsigned map_w() const;
+	unsigned map_h() const;
+	Terrain &terrain();
+	uint16_t tile_at(unsigned x, unsigned y);
+	bool building_at(int x, int y) const;
+	bool resource_at(int x, int y) const;
+	float move_speed(const Entity&) const;
+	void order(const EntityTask &task);
+	unsigned age_buildings(unsigned player, unsigned age) const;
+	bool owns_building(unsigned player, EntityType type) const;
+	bool placing_building(unsigned player, EntityType type) const;
+	bool unit_on(int x, int y, IdPoolRef ignore) const;
+	bool unit_marked(int x, int y, IdPoolRef ignore) const;
+	bool unit_claims(int x, int y, IdPoolRef ignore) const;
+	bool unit_space_free(float x, float y, EntityType mover, IdPoolRef ignore, bool include_targets = false) const;
+	bool find_free_spot(float x, float y, EntityType mover, IdPoolRef ignore, float &ox, float &oy) const;
 };
 
 class IServer;
@@ -81,6 +98,8 @@ class World final {
 	std::mutex m, m_events;
 	Terrain t;
 	IdPool<Entity> entities;
+	std::vector<uint8_t> unit_tiles;
+	std::vector<IdPoolRef> alive_units;
 	std::set<IdPoolRef> dirty_entities, spawned_entities, died_entities, killed_entities;
 	IdPool<Particle> particles;
 	std::set<IdPoolRef> spawned_particles;
@@ -117,6 +136,17 @@ public:
 
 	int non_gaia_players() const noexcept { return this->players.size() - first_player_idx; }
 
+	unsigned player_count() const noexcept { return (unsigned)players.size(); }
+	Player &player_at(unsigned i) { return players.at(i); }
+	void mark_resources(unsigned player) { resources_out.emplace(player); }
+	void cheat_win(unsigned player);
+	void cheat_resign(unsigned player);
+	void cheat_kill_enemies(unsigned player);
+	bool has_building(unsigned player, EntityType type) const;
+	unsigned age_building_count(unsigned player, unsigned age) const;
+	bool can_train_unit(const Player &p, EntityType building, EntityType unit) const;
+	std::optional<unsigned> ref2idx(IdPoolRef) const noexcept;
+
 	void create_terrain();
 	void create_players();
 	void create_entities();
@@ -125,7 +155,7 @@ private:
 	void send_initial_player_data(unsigned i, PlayerSetting &p);
 	void sanitize_player_settings(Server&);
 
-	void add_building(EntityType t, unsigned player, int x, int y);
+	IdPoolRef add_building(EntityType t, unsigned player, int x, int y, bool constructing=false);
 	void add_unit(EntityType t, unsigned player, float x, float y);
 	void add_unit(EntityType t, unsigned player, float x, float y, float angle, EntityState state=EntityState::alive);
 	void add_resource(EntityType t, float x, float y, unsigned subimage);
@@ -163,6 +193,11 @@ private:
 
 	void entity_kill(WorldEvent &ev);
 	void entity_task(WorldEvent &ev);
+	void chat_event(WorldEvent&);
+	void sandbox_event(WorldEvent&);
+	void refresh_player(unsigned player);
+	void refresh_techs(unsigned player);
+	bool spawn_beside(EntityType t, unsigned player, float x, float y);
 
 	void nuke_ref(IdPoolRef);
 
@@ -175,8 +210,6 @@ private:
 
 	void send_player(IdPoolRef ref, NetPkg &pkg);
 	void send_player(unsigned i, NetPkg &pkg);
-
-	std::optional<unsigned> ref2idx(IdPoolRef) const noexcept;
 };
 
 class IServer {
@@ -196,6 +229,13 @@ public:
 	virtual void close() =0;
 
 	virtual void broadcast(NetPkg &pkg, bool include_host=true) =0;
+	virtual void broadcast_entity_updates(const std::vector<EntityView> &evs) {
+		NetPkg pkg;
+		for (const EntityView &ev : evs) {
+			pkg.set_entity_update(ev);
+			broadcast(pkg);
+		}
+	}
 };
 
 class Server final : public ServerSocketController, public IServer {
@@ -313,6 +353,11 @@ public:
 	virtual void entity_move(IdPoolRef, float x, float y) =0;
 	virtual void entity_infer(IdPoolRef, IdPoolRef) =0;
 	virtual void entity_train(IdPoolRef, EntityType) =0;
+	virtual 	void entity_place(IdPoolRef, EntityType, unsigned x, unsigned y) =0;
+	virtual void entity_research(IdPoolRef, unsigned tech) =0;
+	virtual void sandbox_seed(unsigned player, const Resources &res) =0;
+	virtual void sandbox_cheats(bool on) =0;
+	virtual void sandbox_hurt(unsigned player) =0;
 	virtual void entity_kill(IdPoolRef) =0;
 };
 
@@ -325,6 +370,7 @@ public:
 	// IServer
 	void close() override;
 	void broadcast(NetPkg &pkg, bool include_host=true) override;
+	void broadcast_entity_updates(const std::vector<EntityView> &evs) override;
 
 	// IClient
 
@@ -351,6 +397,11 @@ public:
 	void entity_move(IdPoolRef, float x, float y) override;
 	void entity_infer(IdPoolRef, IdPoolRef) override;
 	void entity_train(IdPoolRef, EntityType) override;
+	void entity_place(IdPoolRef, EntityType, unsigned x, unsigned y) override;
+	void entity_research(IdPoolRef, unsigned tech) override;
+	void sandbox_seed(unsigned player, const Resources &res) override;
+	void sandbox_cheats(bool on) override;
+	void sandbox_hurt(unsigned player) override;
 
 	/** Try to destroy entity. */
 	void entity_kill(IdPoolRef) override;
@@ -431,6 +482,11 @@ public:
 	void entity_move(IdPoolRef, float x, float y) override;
 	void entity_infer(IdPoolRef, IdPoolRef) override;
 	void entity_train(IdPoolRef, EntityType) override;
+	void entity_place(IdPoolRef, EntityType, unsigned x, unsigned y) override;
+	void entity_research(IdPoolRef, unsigned tech) override;
+	void sandbox_seed(unsigned player, const Resources &res) override;
+	void sandbox_cheats(bool on) override;
+	void sandbox_hurt(unsigned player) override;
 
 	/** Try to destroy entity. */
 	void entity_kill(IdPoolRef) override;

@@ -27,9 +27,15 @@ bool Server::process(const Peer &p, NetPkg &pkg, std::deque<uint8_t> &out) {
 	switch (pkg.type()) {
 		case NetPkgType::set_protocol:
 			return chk_protocol(p, out, pkg);
-		case NetPkgType::chat_text:
+		case NetPkgType::chat_text: {
 			broadcast(pkg);
-			break;
+			auto chat = pkg.chat_text();
+			unsigned player = first_player_idx;
+			if (auto idx = w.ref2idx(peer2ref(p)))
+				player = idx.value();
+			w.add_event(peer2ref(p), WorldEventType::chat, EventChat(player, chat.second));
+			return true;
+		}
 		case NetPkgType::start_game:
 			start_game(p);
 			break;

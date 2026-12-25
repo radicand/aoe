@@ -34,6 +34,7 @@ void NetPkg::set_player_score(uint16_t idx, const PlayerAchievements &pa) {
 
 	if (pa.alive)
 		flags |= 1 << 0;
+	flags |= (pa.age & 7u) << 1;
 
 	clear();
 	writef("2HIlB",
@@ -82,6 +83,7 @@ NetPlayerControl NetPkg::get_player_control() {
 			flags = u8(4);
 
 			ps.alive = !!(flags & (1 << 0));
+			ps.age = (flags >> 1) & 7u;
 
 			return NetPlayerControl(ps);
 		}
