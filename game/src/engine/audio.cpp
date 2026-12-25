@@ -3,8 +3,11 @@
 #include <cctype>
 #include <cmath> // log, round
 #include <algorithm> // clamp
+#include <cstdio>
+#include <cstdlib>
 
 #include <array>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -30,6 +33,13 @@ static const std::map<SfxId, SfxPriority> prios = {
 	{SfxId::villager_spawn, SfxPriority::medium},
 	{SfxId::priest_attack_random, SfxPriority::medium},
 	{SfxId::villager_attack_random, SfxPriority::medium},
+	{SfxId::melee_attack_random, SfxPriority::medium},
+	{SfxId::archer_attack_random, SfxPriority::medium},
+	{SfxId::cavalry_attack_random, SfxPriority::medium},
+	{SfxId::elephant_attack, SfxPriority::medium},
+	{SfxId::siege_attack_random, SfxPriority::medium},
+	{SfxId::ship_attack, SfxPriority::medium},
+	{SfxId::player_resign, SfxPriority::high},
 	{SfxId::villager_die_random, SfxPriority::medium},
 	{SfxId::bld_die_random, SfxPriority::medium},
 };
@@ -50,7 +60,7 @@ static inline double linear_to_exponential(double y)
 Audio::Audio() : freq(0), channels(0), format(0), music(nullptr, Mix_FreeMusic)
 , enable_music(true), enable_sound(true)
 , music_vol(0.3f), sfx_vol(0.5f)
-, music_file()
+, music_file(), playlist(), playlist_i(0), playlist_on(false)
 , m_mix(), taunts(), sfx(), jukebox(), play_taunts(true)
 {
 }
@@ -77,6 +87,14 @@ void Audio::open(int freq, Uint16 format, int channels, int chunksz) {
 
 	if (Mix_OpenAudio(freq, format, channels, chunksz) == -1)
 		throw std::runtime_error(std::string("Mix: Could not initialize audio: ") + Mix_GetError());
+
+#ifdef __APPLE__
+	if (!std::getenv("SDL_SOUNDFONTS")) {
+		static const char *gm_dls = "/System/Library/Components/CoreAudio.component/Contents/Resources/gs_instruments.dls";
+		if (std::ifstream(gm_dls, std::ios::binary).good())
+			Mix_SetSoundFonts(gm_dls);
+	}
+#endif
 
 	if (Mix_QuerySpec(&freq, &format, &channels))
 		printf("freq=%d, channels=%d, format=0x%X\n", freq, channels, format);
@@ -149,6 +167,27 @@ void Audio::reset() {
 	sfx.clear();
 }
 
+static bool music_exists(const std::string &path) {
+	std::ifstream in(path, std::ios::binary);
+	return in.good();
+}
+
+static std::string music_dir(const std::string &path) {
+	size_t slash = path.find_last_of("/\\");
+	return slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
+}
+
+static std::string music_track_path(const std::string &dir, unsigned n) {
+	char upper[32], lower[32];
+	snprintf(upper, sizeof upper, "MUSIC%u.MID", n);
+	snprintf(lower, sizeof lower, "music%u.mid", n);
+	if (music_exists(dir + upper))
+		return dir + upper;
+	if (music_exists(dir + lower))
+		return dir + lower;
+	return {};
+}
+
 void Audio::play_music(const char *file, int loops) {
 	// file may be empty if not configured, just ignore
 	if (!file || !*file)
@@ -173,9 +212,58 @@ void Audio::play_music(MusicId id, int loops) {
 		return;
 	}
 
+	if (id == MusicId::game) {
+		playlist.clear();
+		std::string dir = music_dir(it->second);
+		for (unsigned n = 1; n <= 32; ++n) {
+			std::string path = music_track_path(dir, n);
+			if (path.empty())
+				break;
+			playlist.push_back(path);
+		}
+		if (playlist.empty())
+			playlist.push_back(it->second);
+		playlist_i = 0;
+		playlist_on = true;
+		play_music(playlist[playlist_i].c_str(), 0);
+		return;
+	}
+
+	playlist_on = false;
+	playlist.clear();
+	playlist_i = 0;
+
 	// ignore if already playing
 	if (it->second != music_file || !Mix_PlayingMusic())
 		play_music(it->second.c_str(), loops);
+}
+
+unsigned Audio::music_track() const noexcept {
+	return playlist_on ? playlist_i + 1 : 0;
+}
+
+unsigned Audio::music_track_count() const noexcept {
+	return playlist_on ? (unsigned)playlist.size() : 0;
+}
+
+void Audio::next_music_track() {
+	if (!playlist_on || playlist.empty())
+		return;
+	playlist_i = (playlist_i + 1) % (unsigned)playlist.size();
+	play_music(playlist[playlist_i].c_str(), 0);
+}
+
+void Audio::tick_music() {
+	if (!playlist_on || playlist.empty())
+		return;
+	if (!enable_music)
+		return;
+	if (Mix_PlayingMusic())
+		return;
+	// A missing soundfont leaves the track unloaded. Retrying every frame only spam logs.
+	if (!music.get())
+		return;
+	next_music_track();
 }
 
 void Audio::stop_music() {
@@ -190,8 +278,10 @@ void Audio::set_enable_music(bool enable) {
 			return;
 
 		enable_music = true;
-		// restart if music is loaded
-		if (music.get())
+		// resume the gameplay playlist, otherwise restart the loaded track once
+		if (playlist_on && !playlist.empty())
+			play_music(playlist[playlist_i].c_str(), 0);
+		else if (music.get())
 			Mix_PlayMusic(music.get(), 0);
 	} else {
 		if (enable_music)
@@ -373,7 +463,19 @@ void Audio::play_sfx(SfxId id, int loops) {
 		id = (SfxId)((unsigned)SfxId::villager_die1 + rand() % 10);
 		break;
 	case SfxId::villager_attack_random:
-		id = (SfxId)((unsigned)SfxId::villager_attack1 + rand() % 3);
+		id = (SfxId)((unsigned)SfxId::villager_attack1 + rand() % 4);
+		break;
+	case SfxId::melee_attack_random:
+		id = (SfxId)((unsigned)SfxId::melee_attack1 + rand() % 4);
+		break;
+	case SfxId::archer_attack_random:
+		id = (SfxId)((unsigned)SfxId::archer_attack1 + rand() % 4);
+		break;
+	case SfxId::cavalry_attack_random:
+		id = (SfxId)((unsigned)SfxId::cavalry_attack1 + rand() % 2);
+		break;
+	case SfxId::siege_attack_random:
+		id = (SfxId)((unsigned)SfxId::siege_attack1 + rand() % 3);
 		break;
 	case SfxId::priest_attack_random:
 		id = (SfxId)((unsigned)SfxId::priest_attack1 + rand() % 2);

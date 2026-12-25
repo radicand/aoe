@@ -93,11 +93,31 @@ enum class SfxId {
 	villager_attack1,
 	villager_attack2,
 	villager_attack3,
+	villager_attack4,
 	villager_spawn,
 	worker_wood_attack,
 	worker_miner_attack,
 	worker_berries_attack,
 	melee_spawn,
+	melee_attack_random,
+	melee_attack1,
+	melee_attack2,
+	melee_attack3,
+	melee_attack4,
+	archer_attack_random,
+	archer_attack1,
+	archer_attack2,
+	archer_attack3,
+	archer_attack4,
+	cavalry_attack_random,
+	cavalry_attack1,
+	cavalry_attack2,
+	elephant_attack,
+	siege_attack_random,
+	siege_attack1,
+	siege_attack2,
+	siege_attack3,
+	ship_attack,
 	priest,
 	priest_attack_random,
 	priest_attack1,
@@ -114,6 +134,9 @@ class Audio final {
 	bool enable_music, enable_sound;
 	float music_vol, sfx_vol;
 	std::string music_file;
+	std::vector<std::string> playlist;
+	unsigned playlist_i = 0;
+	bool playlist_on = false;
 
 	std::mutex m_mix;
 	std::map<TauntId, std::unique_ptr<Mix_Chunk, decltype(&Mix_FreeChunk)>> taunts;
@@ -140,6 +163,10 @@ public:
 
 	void play_music(const char *file, int loops=0);
 	void play_music(MusicId id, int loops=0);
+	void tick_music();
+	void next_music_track();
+	unsigned music_track() const noexcept;
+	unsigned music_track_count() const noexcept;
 
 	void stop_music();
 
