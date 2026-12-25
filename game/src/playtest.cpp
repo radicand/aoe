@@ -11,8 +11,8 @@
 
 #include <imgui.h>
 
-#include <SDL2/SDL.h>
-#include <SDL2/SDL_opengl.h>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_opengl.h>
 
 #include <chrono>
 #include <cstdio>
@@ -175,10 +175,10 @@ SDL_Keycode keycode_of(const std::string &name) {
 
 void push_key(SDL_Keycode key, bool down) {
 	SDL_Event ev{};
-	ev.type = down ? SDL_KEYDOWN : SDL_KEYUP;
-	ev.key.state = down ? SDL_PRESSED : SDL_RELEASED;
-	ev.key.keysym.sym = key;
-	ev.key.keysym.scancode = SDL_GetScancodeFromKey(key);
+	ev.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+	ev.key.down = down;
+	ev.key.key = key;
+	ev.key.scancode = SDL_GetScancodeFromKey(key, nullptr);
 	SDL_PushEvent(&ev);
 }
 
@@ -536,8 +536,11 @@ bool civ_has_unit(const PlayerView &pv, EntityType unit) {
 	if (pv.init.civ < 0)
 		return false;
 	for (const TrainRule &rule : train_rules())
-		if (rule.unit == unit)
-			return civ_allows(rule.civs, (unsigned)pv.init.civ);
+		if (rule.unit == unit) {
+			if (!civ_allows(rule.civs, (unsigned)pv.init.civ))
+				return false;
+			return rule.tech < 0 || civ_can_take_tech(pv, (unsigned)rule.tech);
+		}
 	return false;
 }
 
@@ -1206,7 +1209,7 @@ void run_cmd(Engine &e, const std::string &line) {
 						g.wait_ready = false;
 						g.wait_done = false;
 						g.watching = false;
-						g.wait_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(2500);
+						g.wait_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(5000);
 						return;
 					}
 				}
@@ -1239,7 +1242,7 @@ void run_cmd(Engine &e, const std::string &line) {
 				g.wait_ready = false;
 				g.wait_done = false;
 				g.watching = false;
-				g.wait_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(2500);
+				g.wait_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(5000);
 				return;
 			}
 			ok = false;
@@ -1656,7 +1659,7 @@ void run_cmd(Engine &e, const std::string &line) {
 	}
 	if (cmd == "quit") {
 		SDL_Event ev{};
-		ev.type = SDL_QUIT;
+		ev.type = SDL_EVENT_QUIT;
 		SDL_PushEvent(&ev);
 		ack("ok quit");
 		return;

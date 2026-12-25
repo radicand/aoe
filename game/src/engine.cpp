@@ -11,21 +11,13 @@
 #include "ui/fullscreenmenu.hpp"
 
 #include <imgui.h>
-#include <imgui_impl_sdl2.h>
+#include <imgui_impl_sdl3.h>
 #include <imgui_impl_opengl3.h>
 
-#if _WIN32 || defined(AOE_SDL_NO_PREFIX)
 #if defined(IMGUI_IMPL_OPENGL_ES2)
-#include <SDL_opengles2.h>
+#include <SDL3/SDL_opengles2.h>
 #else
-#include <SDL_opengl.h>
-#endif
-#else
-#if defined(IMGUI_IMPL_OPENGL_ES2)
-#include <SDL2/SDL_opengles2.h>
-#else
-#include <SDL2/SDL_opengl.h>
-#endif
+#include <SDL3/SDL_opengl.h>
 #endif
 
 #include "ui/imgui_user.hpp"
@@ -78,7 +70,7 @@ Engine::Engine()
 	, vbo(0), vsync_mode(0), vsync_idx(0)
 	, cam_x(0), cam_y(0), gv(), tw(0), th(0), cv()
 	, player_tbl_y(0), ui()
-	, texture1(0), tex1(nullptr)
+	, texture1(0), tex1(0)
 {
 	ZoneScoped;
 	std::lock_guard<std::mutex> lk(m_eng);
@@ -624,7 +616,7 @@ void Engine::set_game_data() {
 			sdl->cursors.erase(sdl->cursors.begin() + 1);
 
 		for (unsigned i = 0, n = a.gif_cursors.all_count; i < n; ++i) {
-			sdl->cursors.emplace_back(SDL_CreateColorCursor(a.gif_cursors.images[i].surface.get(), a.gif_cursors.images[i].hotspot_x, a.gif_cursors.images[i].hotspot_y), SDL_FreeCursor);
+			sdl->cursors.emplace_back(SDL_CreateColorCursor(a.gif_cursors.images[i].surface.get(), a.gif_cursors.images[i].hotspot_x, a.gif_cursors.images[i].hotspot_y), SDL_DestroyCursor);
 		}
 	}
 
@@ -940,7 +932,7 @@ static ImGuiIO &imgui_init(SDL &sdl) {
 	//ImGui::StyleColorsLight();
 
 	// Setup Platform/Renderer backends
-	ImGui_ImplSDL2_InitForOpenGL(sdl.window, sdl.gl_context);
+	ImGui_ImplSDL3_InitForOpenGL(sdl.window, sdl.gl_context);
 	ImGui_ImplOpenGL3_Init(sdl.guard.glsl_version);
 
 	return io;
@@ -960,8 +952,8 @@ void Engine::cfg_init() {
 		break;
 	}
 
-	music_volume = cfg.music_volume * 100.0f / SDL_MIX_MAXVOLUME;
-	sfx_volume = cfg.sfx_volume * 100.0f / SDL_MIX_MAXVOLUME;
+	music_volume = (float)cfg.music_volume * 100.0f;
+	sfx_volume = (float)cfg.sfx_volume * 100.0f;
 
 	if (!cfg.username.empty())
 		username = cfg.username;
@@ -1059,9 +1051,12 @@ int Engine::mainloop() {
 		eventloop(sdl, prog, vao);
 	}
 
+	// Close SDL3 audio before stack-allocated `SDL sdl;` runs SDL_Quit().
+	sfx.shutdown();
+
 	// Cleanup
 	ImGui_ImplOpenGL3_Shutdown();
-	ImGui_ImplSDL2_Shutdown();
+	ImGui_ImplSDL3_Shutdown();
 	ImGui::DestroyContext();
 
 	return 0;
@@ -1192,21 +1187,38 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 
 		while (SDL_PollEvent(&event)) {
 			switch (event.type) {
-			case SDL_QUIT:
+			case SDL_EVENT_QUIT:
 				done = true;
 				break;
-			case SDL_WINDOWEVENT:
+			case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
 				sdl.window.reclip();
-				ImGui_ImplSDL2_ProcessEvent(&event);
-				if (event.window.event == SDL_WINDOWEVENT_CLOSE && event.window.windowID == SDL_GetWindowID(sdl.window))
+				ImGui_ImplSDL3_ProcessEvent(&event);
+				if (event.window.windowID == SDL_GetWindowID(sdl.window))
 					done = true;
 				break;
-			case SDL_KEYUP:
-				ImGui_ImplSDL2_ProcessEvent(&event);
+			case SDL_EVENT_WINDOW_MOVED:
+			case SDL_EVENT_WINDOW_RESIZED:
+				sdl.window.reclip();
+				ImGui_ImplSDL3_ProcessEvent(&event);
+				break;
+			case SDL_EVENT_KEY_UP:
+				ImGui_ImplSDL3_ProcessEvent(&event);
 				key_tapped(sdl, keyctl.up(event.key));
 				break;
-			case SDL_KEYDOWN:
-				ImGui_ImplSDL2_ProcessEvent(&event);
+			case SDL_EVENT_KEY_DOWN:
+				ImGui_ImplSDL3_ProcessEvent(&event);
+
+				if (capture_keys() && !io.WantCaptureKeyboard && ui.build_menu_open()) {
+					if (event.key.key == SDLK_ESCAPE) {
+						ui.close_build_menu();
+						break;
+					}
+					if (event.key.key >= SDLK_A && event.key.key <= SDLK_Z) {
+						char ch = (char)('a' + (event.key.key - SDLK_A));
+						if (ui.try_build_hotkey(ch))
+							break;
+					}
+				}
 
 				if ((mi && mi->menu) || (capture_keys() && !io.WantCaptureKeyboard)) {
 					GameKey k = keyctl.down(event.key);
@@ -1217,23 +1229,23 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 					keyctl.down_hp(event.key);
 				}
 				break;
-			case SDL_MOUSEBUTTONDOWN:
-			case SDL_MOUSEBUTTONUP: {
-				bool munched = ImGui_ImplSDL2_ProcessEvent(&event);
+			case SDL_EVENT_MOUSE_BUTTON_DOWN:
+			case SDL_EVENT_MOUSE_BUTTON_UP: {
+				bool munched = ImGui_ImplSDL3_ProcessEvent(&event);
 
 				if (show_debug && munched)
 					break;
 
 				if (mi && mi->menu && event.button.button == SDL_BUTTON_LEFT) {
-					if (event.type == SDL_MOUSEBUTTONDOWN)
-						mi->menu->mouse_down(event.button.x, event.button.y, sfx);
+					if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+						mi->menu->mouse_down((int)event.button.x, (int)event.button.y, sfx);
 					else
-						mi->menu->mouse_up(event.button.x, event.button.y);
+						mi->menu->mouse_up((int)event.button.x, (int)event.button.y);
 				}
 				break;
 			}
 			default:
-				ImGui_ImplSDL2_ProcessEvent(&event);
+				ImGui_ImplSDL3_ProcessEvent(&event);
 				break;
 			}
 		}
@@ -1242,7 +1254,7 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 		playtest_before_frame(*this);
 
 		ImGui_ImplOpenGL3_NewFrame();
-		ImGui_ImplSDL2_NewFrame();
+		ImGui_ImplSDL3_NewFrame();
 		playtest_apply_mouse();
 		ImGui::NewFrame();
 

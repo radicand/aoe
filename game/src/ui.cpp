@@ -7,7 +7,7 @@
 #include <cmath>
 
 #include <imgui.h>
-#include <imgui_impl_sdl2.h>
+#include <imgui_impl_sdl3.h>
 #include <imgui_impl_opengl3.h>
 
 #include <minmax.hpp>
@@ -424,7 +424,7 @@ void Engine::show_chat_line(ui::Frame &f) {
 
 void Engine::show_mph_chat(ui::Frame &f) {
 	Child cf;
-	if (!cf.begin("ChatFrame", ImVec2(ImGui::GetWindowContentRegionWidth(), ImGui::GetWindowHeight() * (1 - player_height - frame_margin)), false, ImGuiWindowFlags_HorizontalScrollbar))
+	if (!cf.begin("ChatFrame", ImVec2(ImGui::GetContentRegionAvail().x, ImGui::GetWindowHeight() * (1 - player_height - frame_margin)), false, ImGuiWindowFlags_HorizontalScrollbar))
 		return;
 
 	if (multiplayer_ready) {
@@ -438,7 +438,7 @@ void Engine::show_mph_chat(ui::Frame &f) {
 	f.str("Chat");
 	{
 		Child ch;
-		if (ch.begin("ChatHistory", ImVec2(ImGui::GetWindowContentRegionWidth(), ImGui::GetWindowHeight() * 0.55f), true)) {
+		if (ch.begin("ChatHistory", ImVec2(ImGui::GetContentRegionAvail().x, ImGui::GetWindowHeight() * 0.55f), true)) {
 			for (std::string &s : chat)
 				f.str(s.c_str());
 
@@ -574,9 +574,9 @@ void Engine::show_multiplayer_host() {
 
 	{
 		Child lf;
-		if (lf.begin("LeftFrame", ImVec2(ImGui::GetWindowContentRegionWidth() * 0.7f, ImGui::GetWindowHeight() * frame_height))) {
+		if (lf.begin("LeftFrame", ImVec2(ImGui::GetContentRegionAvail().x * 0.7f, ImGui::GetWindowHeight() * frame_height))) {
 			Child pf;
-			if (pf.begin("PlayerFrame", ImVec2(ImGui::GetWindowContentRegionWidth(), ImGui::GetWindowHeight() * player_height), false, ImGuiWindowFlags_HorizontalScrollbar))
+			if (pf.begin("PlayerFrame", ImVec2(ImGui::GetContentRegionAvail().x, ImGui::GetWindowHeight() * player_height), false, ImGuiWindowFlags_HorizontalScrollbar))
 				ui.show_mph_tbl(f);
 		}
 		show_mph_chat(f);
@@ -609,7 +609,7 @@ void Engine::show_multiplayer_host() {
 	f.sl();
 	{
 		Child c;
-		if (c.begin("SettingsFrame", ImVec2(ImGui::GetWindowContentRegionWidth() * 0.3f, ImGui::GetWindowHeight() * frame_height), false, ImGuiWindowFlags_HorizontalScrollbar))
+		if (c.begin("SettingsFrame", ImVec2(ImGui::GetContentRegionAvail().x * 0.3f, ImGui::GetWindowHeight() * frame_height), false, ImGuiWindowFlags_HorizontalScrollbar))
 			show_mph_cfg(f);
 	}
 }
@@ -756,24 +756,29 @@ void UICache::collect(std::vector<IdPoolRef> &dst, float off_x, float off_y, boo
 
 		const gfx::ImageRef &r = a.at(v.imgref);
 
-		// ignore if out of range
-		if (y < 0 || y >= r.mask.size()) {
-			it = selected.erase(it);
-			continue;
-		}
-
-		auto row = r.mask.at(y);
-		int x = (int)(off_x - v.x);
-
-		// ignore if point not on line
-		if (v.xflip) {
-			if (x < v.w - row.second || x >= v.w - row.first) {
+		// Rectangular sprites intentionally clear `mask`; also allow bounding-box clicks on fish.
+		Entity *ent = e->gv.try_get(v.ref);
+		bool skip_mask = r.mask.empty() || (ent && is_fish(ent->type));
+		if (!skip_mask) {
+			// ignore if out of range
+			if (y < 0 || y >= (int)r.mask.size()) {
 				it = selected.erase(it);
 				continue;
 			}
-		} else if (x < row.first || x >= row.second) {
-			it = selected.erase(it);
-			continue;
+
+			auto row = r.mask.at(y);
+			int x = (int)(off_x - v.x);
+
+			// ignore if point not on line
+			if (v.xflip) {
+				if (x < v.w - row.second || x >= v.w - row.first) {
+					it = selected.erase(it);
+					continue;
+				}
+			} else if (x < row.first || x >= row.second) {
+				it = selected.erase(it);
+				continue;
+			}
 		}
 
 		// ignore if already added
@@ -1300,9 +1305,9 @@ void Engine::show_singleplayer_host() {
 
 	{
 		Child lf;
-		if (lf.begin("LeftFrame", ImVec2(GetWindowContentRegionWidth() * 0.7f, GetWindowHeight() * (frame_height - 0.05f)))) {
+		if (lf.begin("LeftFrame", ImVec2(GetContentRegionAvail().x * 0.7f, GetWindowHeight() * (frame_height - 0.05f)))) {
 			Child pf;
-			if (pf.begin("PlayerFrame", ImVec2(GetWindowContentRegionWidth(), GetWindowHeight() * player_height), false, ImGuiWindowFlags_HorizontalScrollbar))
+			if (pf.begin("PlayerFrame", ImVec2(GetContentRegionAvail().x, GetWindowHeight() * player_height), false, ImGuiWindowFlags_HorizontalScrollbar))
 				show_player_game_table(f);
 		}
 		SetRelY(515);
@@ -1321,7 +1326,7 @@ void Engine::show_singleplayer_host() {
 
 	{
 		Child c;
-		if (c.begin("SettingsFrame", ImVec2(GetWindowContentRegionWidth() * 0.3f, GetWindowHeight() * (frame_height - 0.05f)), false, ImGuiWindowFlags_HorizontalScrollbar))
+		if (c.begin("SettingsFrame", ImVec2(GetContentRegionAvail().x * 0.3f, GetWindowHeight() * (frame_height - 0.05f)), false, ImGuiWindowFlags_HorizontalScrollbar))
 			show_scenario_settings(f, sp_scn);
 	}
 
@@ -1397,6 +1402,7 @@ void Engine::show_multiplayer_menu() {
 		next_menu_state = MenuState::start;
 
 	ImGui::SetCursorPosX(old_x);
+	ImGui::Dummy(ImVec2(0, 0));
 }
 
 void FillRect(float x0, float y0, float x1, float y1, SDL_Color col)

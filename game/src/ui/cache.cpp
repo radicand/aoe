@@ -99,6 +99,17 @@ void UICache::mouse_left_process() {
 			EntityType type = (EntityType)placing;
 			std::optional<Entity> worker = first_selected_worker();
 			if (worker.has_value() && placement_valid(type, tx, ty)) {
+				pending_builders.clear();
+				for (IdPoolRef ref : selected) {
+					if (ref == worker->ref)
+						continue;
+					Entity *ent = e->gv.try_get(ref);
+					if (ent && ent->is_alive() && is_worker(ent->type) && ent->playerid == player_index())
+						pending_builders.push_back(ref);
+				}
+				pending_place_type = type;
+				pending_place_tx = tx;
+				pending_place_ty = ty;
 				e->client->entity_place(worker->ref, type, (unsigned)tx, (unsigned)ty);
 				placing = -1;
 				play_sfx(SfxId::hud_click);
@@ -353,7 +364,7 @@ bool UICache::placement_valid(EntityType type, int tx, int ty) {
 	int x0 = tx - span / 2, y0 = ty - span / 2;
 
 	for (const Entity &other : e->gv.entities) {
-		if (!other.is_alive())
+		if (!other.is_alive() || is_stump(other.type))
 			continue;
 
 		int ox = (int)other.x, oy = (int)other.y;

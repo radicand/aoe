@@ -269,8 +269,17 @@ void UICache::idle_game() {
 
 	bkg = ImGui::GetBackgroundDrawList();
 
-	if (e->gv.entities.empty())
+	if (e->gv.entities.empty()) {
 		cam_started = false;
+		last_age = 0;
+	}
+
+	if (e->cv.playerindex < e->gv.players.size()) {
+		unsigned cur_age = e->gv.players[e->cv.playerindex].age;
+		if (last_age > 0 && cur_age > last_age)
+			play_sfx(SfxId::gameover_victory);
+		last_age = cur_age;
+	}
 
 	if (!cam_started) {
 		for (const Entity &ent : e->gv.entities) {
@@ -291,6 +300,13 @@ void UICache::idle_game() {
 		const Entity &ent = *it;
 		if (ent.playerid != e->cv.playerindex)
 			continue;
+		if (!pending_builders.empty() && ent.type == pending_place_type
+			&& (int)ent.x == pending_place_tx && (int)ent.y == pending_place_ty) {
+			for (IdPoolRef bref : pending_builders)
+				e->client->entity_infer(bref, ent.ref);
+			pending_builders.clear();
+			pending_place_type = EntityType::max;
+		}
 		auto sfx = spawn_sfx.find(ent.type);
 		if (sfx == spawn_sfx.end()) {
 			if (!is_building(ent.type))
@@ -445,6 +461,70 @@ void UICache::try_open_build_menu() {
 	build_menu = 0;
 }
 
+bool UICache::try_build_hotkey(char key) {
+	if (build_menu < 0)
+		return false;
+
+	std::optional<Entity> ent = first_selected_worker();
+	if (!ent.has_value())
+		return false;
+
+	EntityType target = EntityType::max;
+	switch (key) {
+	case 'e': case 'E': target = EntityType::house; break;
+	case 'b': case 'B': target = EntityType::barracks; break;
+	case 'g': case 'G': target = EntityType::granary; break;
+	case 's': case 'S': target = EntityType::storage_pit; break;
+	case 'd': case 'D': target = EntityType::dock; break;
+	case 'm': case 'M': target = EntityType::market; break;
+	case 'a': case 'A': target = EntityType::archery_range; break;
+	case 'l': case 'L': target = EntityType::stable; break;
+	case 'c': case 'C': target = EntityType::academy; break;
+	case 'k': case 'K': target = EntityType::siege_workshop; break;
+	case 'p': case 'P': target = EntityType::temple; break;
+	case 'v': case 'V': target = EntityType::government_center; break;
+	case 't': case 'T': target = EntityType::watch_tower; break;
+	case 'w': case 'W': target = EntityType::wall; break;
+	case 'f': case 'F': target = EntityType::farm; break;
+	case 'n': case 'N': target = EntityType::town_center; break;
+	case 'o': case 'O': target = EntityType::wonder; break;
+	default: return false;
+	}
+
+	const PlayerView &pv = e->gv.players.at(ent->playerid);
+	bool required = true;
+	for (const BuildRule &rule : build_rules()) {
+		if (rule.building != target || rule.requires_building == EntityType::max)
+			continue;
+		required = false;
+		for (const Entity &other : e->gv.entities)
+			if (other.playerid == ent->playerid && other.type == rule.requires_building && other.is_alive() && other.built)
+				required = true;
+	}
+	// If the requested tower/wall tier is upgraded, select the highest unlocked tier.
+	if (target == EntityType::watch_tower) {
+		for (EntityType cand : {EntityType::ballista_tower, EntityType::guard_tower, EntityType::sentry_tower, EntityType::watch_tower})
+			if (!build_block(pv.init.civ, pv.age, pv.techs, cand, required)[0]) { target = cand; break; }
+	} else if (target == EntityType::wall) {
+		for (EntityType cand : {EntityType::fortified_wall, EntityType::stone_wall, EntityType::wall})
+			if (!build_block(pv.init.civ, pv.age, pv.techs, cand, required)[0]) { target = cand; break; }
+	}
+
+	const char *why = build_block(pv.init.civ, pv.age, pv.techs, target, required);
+	if (why[0])
+		return false;
+
+	const EntityInfo &binfo = entity_info.at((unsigned)target);
+	play_sfx(SfxId::hud_click);
+	if (!pv.res.can_afford(binfo.cost))
+		show_notice(shortage_text(pv.res, binfo.cost));
+	else {
+		placing = (int)target;
+		build_menu = -1;
+	}
+	return true;
+}
+
 void UICache::show_status_line(float menubar_left, float top) {
 	expire_notice();
 	const std::string &line = notice_line.empty() ? help_line : notice_line;
@@ -563,9 +643,9 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 	const float pulse = 0.6f + 0.4f * (float)std::sin(anim_t * 6.0);
 	const bool is_age_research = ent->research_id && age_tech(ent->research_id);
 	const float box_bar_x = menubar_left + 10 * scale;
-	const float box_bar_w = 118 * scale;
-	const float box_bar_h = 11 * scale;
-	const float box_bar_y = std::min(top + 116 * scale, top + menubar_h - 8 * scale - box_bar_h);
+	const float box_bar_w = 116 * scale;
+	const float box_bar_h = 14 * scale;
+	const float box_bar_y = std::min(top + 114 * scale, top + menubar_h - 6 * scale - box_bar_h);
 
 	float active_pct = 0.0f;
 	unsigned active_secs = 0;
@@ -590,8 +670,10 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 		snprintf(buf, sizeof buf, "x%u (%us)", ent->train_count, active_secs);
 		draw_work_bar(box_bar_x, box_bar_y, box_bar_w, box_bar_h, active_pct, IM_COL32(64, 184, 84, 255), buf);
 	} else if (ent->type == EntityType::farm && ent->built) {
-		float fpct = std::clamp((float)ent->food_left / (float)farm_base_food, 0.0f, 1.0f);
-		snprintf(buf, sizeof buf, "Food: %u/%u", ent->food_left, farm_base_food);
+		const uint32_t *pt = ent->playerid < e->gv.players.size() ? e->gv.players[ent->playerid].techs : nullptr;
+		unsigned max_food = std::max(ent->food_left, farm_max_food(pt));
+		float fpct = std::clamp((float)ent->food_left / (float)max_food, 0.0f, 1.0f);
+		snprintf(buf, sizeof buf, "Food: %u/%u", ent->food_left, max_food);
 		draw_work_bar(box_bar_x, box_bar_y, box_bar_w, box_bar_h, fpct, IM_COL32(212, 168, 56, 255), buf);
 	} else if (is_fish(ent->type)) {
 		float fpct = std::clamp((float)ent->food_left / (float)fish_base_food, 0.0f, 1.0f);
@@ -699,6 +781,10 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 				const gfx::ImageRef &img_tech = a.at(s_techs.try_at(ent->playerid, tech.icon));
 				float bw = img_tech.bnds.w * scale + 4, bh = img_tech.bnds.h * scale + 4;
 				std::string help = cost_help(research_command(tech), tech.cost);
+				if (const char *desc = tech_description(tech.id); desc && desc[0]) {
+					help += " - ";
+					help += desc;
+				}
 				if (age_tech(tech.id)) {
 					unsigned have_b = age_building_count_view(e->gv, ent->playerid, tech.age);
 					if (have_b < 2)
@@ -742,11 +828,11 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 			// Dedicated active research / training queue strip so progress and queue count are unmistakable.
 			if (ent->research_id || ent->train_count) {
 				float strip_x = slot > 5 ? x0 + 5 * 52 * scale + 12 * scale : x0;
-				float strip_y = slot > 5 ? y0 : y0 + 56 * scale;
+				float strip_y = slot > 5 ? y0 + 2 * scale : y0 + 62 * scale;
 				if (ent->research_id) {
 					const TechInfo *tech = tech_info(ent->research_id);
 					const gfx::ImageRef &it = a.at(s_techs.try_at(ent->playerid, tech ? tech->icon : 0));
-					float isz = 36 * scale;
+					float isz = 40 * scale;
 					ImU32 rcol = is_age_research ? IM_COL32(232, 170, 32, 255) : IM_COL32(60, 160, 232, 255);
 					bkg->AddRectFilled(ImVec2(strip_x - 2, strip_y - 2), ImVec2(strip_x + isz + 2, strip_y + isz + 2), IM_COL32(0, 0, 0, 210));
 					bkg->AddImage(e->tex1, ImVec2(strip_x, strip_y), ImVec2(strip_x + isz, strip_y + isz), ImVec2(it.s0, it.t0), ImVec2(it.s1, it.t1));
@@ -755,12 +841,12 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 					char title[96];
 					snprintf(title, sizeof title, "%s %s", prefix, tech ? tech->name : "Research");
 					ImVec2 tsz = ImGui::CalcTextSize(title);
-					float tx = strip_x + isz + 8 * scale, ty = strip_y + 1 * scale;
-					bkg->AddRectFilled(ImVec2(tx - 3, ty - 1), ImVec2(tx + tsz.x + 3, ty + tsz.y + 1), IM_COL32(18, 12, 6, 185));
+					float tx = strip_x + isz + 10 * scale, ty = strip_y + 1 * scale;
+					bkg->AddRectFilled(ImVec2(tx - 4, ty - 1), ImVec2(tx + tsz.x + 4, ty + tsz.y + 1), IM_COL32(18, 12, 6, 200));
 					bkg->AddText(ImVec2(tx, ty), IM_COL32_WHITE, title);
 					char pbuf[48];
 					snprintf(pbuf, sizeof pbuf, "%u%% - %us left", (unsigned)(active_pct * 100.0f), active_secs);
-					draw_work_bar(tx, strip_y + 19 * scale, 180 * scale, 14 * scale, active_pct, rcol, pbuf);
+					draw_work_bar(tx, strip_y + 20 * scale, 220 * scale, 18 * scale, active_pct, rcol, pbuf);
 				} else if (ent->train_count) {
 					const EntityInfo &trained = entity_info.at((unsigned)ent->train_type);
 					const gfx::ImageRef &iu = a.at(s_units.try_at(ent->playerid, trained.icon));

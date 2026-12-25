@@ -15,7 +15,7 @@
 #include "ui/fullscreenmenu.hpp"
 #include "ui/align.hpp"
 
-#include <SDL2/SDL_rect.h>
+#include <SDL3/SDL_rect.h>
 
 #include <cstdint>
 
@@ -255,6 +255,10 @@ class UICache final {
 	bool select_started, multi_select, btn_left;
 	int build_menu;
 	int placing;
+	unsigned last_age = 0;
+	std::vector<IdPoolRef> pending_builders;
+	EntityType pending_place_type = EntityType::max;
+	int pending_place_tx = 0, pending_place_ty = 0;
 	bool cam_started;
 	float start_x, start_y;
 	std::string help_line;
@@ -318,6 +322,9 @@ public:
 	void set_scn(io::Scenario&);
 
 	void try_open_build_menu();
+	bool try_build_hotkey(char key);
+	bool build_menu_open() const noexcept { return build_menu >= 0; }
+	void close_build_menu() noexcept { build_menu = -1; }
 	bool placement_valid(EntityType type, int tx, int ty);
 
 	void show_debug(bool &open);
