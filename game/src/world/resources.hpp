@@ -4,7 +4,7 @@
 
 namespace aoe {
 
-static constexpr int max_resource_value = 99999;
+static constexpr int max_resource_value = 1000000;
 
 struct Resources final {
 	int wood, food, gold, stone;

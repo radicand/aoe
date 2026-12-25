@@ -1,0 +1,350 @@
+#include "pathing.hpp"
+
+#include "../server.hpp"
+#include "terrain.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <queue>
+
+namespace aoe {
+
+float unit_radius(EntityType t) noexcept {
+	if (is_worker(t))
+		return 0.2f;
+	if (is_boat(t))
+		return 0.5f;
+	if (t >= EntityType::scout && t <= EntityType::heavy_catapult)
+		return 0.4f;
+	return 0.3f;
+}
+
+static bool water_tile(TileType t) {
+	return is_water(t) || t == TileType::water_desert;
+}
+
+bool tile_passable(Terrain &t, EntityType mover, int x, int y) {
+	if (x < 0 || y < 0 || (unsigned)x >= t.w || (unsigned)y >= t.h)
+		return false;
+
+	TileType tile = Terrain::tile_type(t.tile_at((unsigned)x, (unsigned)y));
+	bool water = water_tile(tile);
+	if (is_boat(mover)) {
+		if (!water)
+			return false;
+	} else if (water) {
+		return false;
+	}
+
+	if (t.occupied((unsigned)x, (unsigned)y))
+		return false;
+	if (t.resource_at((unsigned)x, (unsigned)y))
+		return false;
+	return true;
+}
+
+bool tile_passable(WorldView &wv, EntityType mover, int x, int y) {
+	return tile_passable(wv.terrain(), mover, x, y);
+}
+
+bool snap_goal(WorldView &wv, EntityType mover, float &x, float &y, IdPoolRef ignore) {
+	if (tile_passable(wv, mover, (int)std::floor(x), (int)std::floor(y)) && wv.unit_space_free(x, y, mover, ignore, false))
+		return true;
+
+	int gx = (int)std::floor(x), gy = (int)std::floor(y);
+	if (tile_passable(wv, mover, gx, gy)) {
+		float fx = x, fy = y;
+		if (wv.find_free_spot(gx + 0.5f, gy + 0.5f, mover, ignore, fx, fy)) {
+			x = fx;
+			y = fy;
+			return true;
+		}
+	}
+
+	int best = 1 << 30, bx = gx, by = gy;
+	int radius = 12;
+	for (int dy = -radius; dy <= radius; ++dy) {
+		for (int dx = -radius; dx <= radius; ++dx) {
+			int nx = gx + dx, ny = gy + dy;
+			if (!tile_passable(wv, mover, nx, ny))
+				continue;
+			int d = dx * dx + dy * dy;
+			if (d < best) {
+				float fx = nx + 0.5f, fy = ny + 0.5f;
+				if (wv.unit_space_free(fx, fy, mover, ignore, false)) {
+					best = d;
+					bx = nx;
+					by = ny;
+				}
+			}
+		}
+	}
+	if (best == (1 << 30))
+		return false;
+	x = bx + 0.5f;
+	y = by + 0.5f;
+	return true;
+}
+
+static bool snap_goal(Terrain &t, EntityType mover, float &x, float &y) {
+	int gx = (int)std::floor(x), gy = (int)std::floor(y);
+	if (tile_passable(t, mover, gx, gy)) {
+		x = gx + 0.5f;
+		y = gy + 0.5f;
+		return true;
+	}
+
+	int best = 1 << 30, bx = gx, by = gy;
+	int radius = 12;
+	for (int dy = -radius; dy <= radius; ++dy) {
+		for (int dx = -radius; dx <= radius; ++dx) {
+			int nx = gx + dx, ny = gy + dy;
+			if (!tile_passable(t, mover, nx, ny))
+				continue;
+			int d = dx * dx + dy * dy;
+			if (d < best) {
+				best = d;
+				bx = nx;
+				by = ny;
+			}
+		}
+	}
+	if (best == (1 << 30))
+		return false;
+	x = bx + 0.5f;
+	y = by + 0.5f;
+	return true;
+}
+
+bool find_tile_path(Terrain &t, EntityType mover, float sx, float sy, float gx, float gy, std::vector<std::pair<int, int>> &path) {
+	path.clear();
+	int x0 = (int)std::floor(sx), y0 = (int)std::floor(sy);
+	int x1 = (int)std::floor(gx), y1 = (int)std::floor(gy);
+	if (!tile_passable(t, mover, x1, y1))
+		return false;
+	if (!tile_passable(t, mover, x0, y0)) {
+		float px = sx, py = sy;
+		if (!snap_goal(t, mover, px, py))
+			return false;
+		x0 = (int)std::floor(px);
+		y0 = (int)std::floor(py);
+	}
+	if (x0 == x1 && y0 == y1) {
+		path.emplace_back(x1, y1);
+		return true;
+	}
+
+	// Fast stamped octile A* so 120x120 maps never allocate or flood-fill 14,400 tiles per call.
+	const int w = (int)t.w, h = (int)t.h;
+	const size_t total = (size_t)w * (size_t)h;
+	thread_local std::vector<int> prev_buf;
+	thread_local std::vector<int> g_buf;
+	thread_local std::vector<uint32_t> seen_stamp;
+	thread_local std::vector<uint32_t> closed_stamp;
+	thread_local uint32_t stamp = 0;
+
+	if (prev_buf.size() < total) {
+		prev_buf.resize(total);
+		g_buf.resize(total);
+		seen_stamp.assign(total, 0);
+		closed_stamp.assign(total, 0);
+		stamp = 0;
+	}
+	stamp++;
+	if (stamp == 0) {
+		std::fill(seen_stamp.begin(), seen_stamp.end(), 0);
+		std::fill(closed_stamp.begin(), closed_stamp.end(), 0);
+		stamp = 1;
+	}
+
+	auto idx = [w](int x, int y) { return y * w + x; };
+	auto heur = [x1, y1](int x, int y) {
+		int dx = std::abs(x - x1), dy = std::abs(y - y1);
+		int mn = std::min(dx, dy), mx = std::max(dx, dy);
+		return 10 * mx + 4 * mn;
+	};
+
+	struct Node { int f; int id; };
+	struct Cmp { bool operator()(const Node &a, const Node &b) const { return a.f > b.f; } };
+	std::priority_queue<Node, std::vector<Node>, Cmp> q;
+
+	const int start_id = idx(x0, y0);
+	const int goal_id = idx(x1, y1);
+	seen_stamp[(size_t)start_id] = stamp;
+	g_buf[(size_t)start_id] = 0;
+	prev_buf[(size_t)start_id] = -1;
+	q.push({heur(x0, y0), start_id});
+
+	static const int dirs[8][3] = {
+		{1,0,10},{-1,0,10},{0,1,10},{0,-1,10},
+		{1,1,14},{1,-1,14},{-1,1,14},{-1,-1,14}
+	};
+
+	bool found = false;
+	while (!q.empty()) {
+		int cur = q.top().id;
+		q.pop();
+		if (cur == goal_id) {
+			found = true;
+			break;
+		}
+		if (closed_stamp[(size_t)cur] == stamp)
+			continue;
+		closed_stamp[(size_t)cur] = stamp;
+
+		int x = cur % w, y = cur / w;
+		int cg = g_buf[(size_t)cur];
+		for (auto &d : dirs) {
+			int nx = x + d[0], ny = y + d[1];
+			if (!tile_passable(t, mover, nx, ny))
+				continue;
+			if (d[0] && d[1]) {
+				if (!tile_passable(t, mover, x + d[0], y) || !tile_passable(t, mover, x, y + d[1]))
+					continue;
+			}
+			int ni = idx(nx, ny);
+			if (closed_stamp[(size_t)ni] == stamp)
+				continue;
+			int ng = cg + d[2];
+			if (seen_stamp[(size_t)ni] != stamp || ng < g_buf[(size_t)ni]) {
+				seen_stamp[(size_t)ni] = stamp;
+				g_buf[(size_t)ni] = ng;
+				prev_buf[(size_t)ni] = cur;
+				q.push({ng + heur(nx, ny), ni});
+			}
+		}
+	}
+	if (!found)
+		return false;
+
+	std::vector<std::pair<int, int>> rev;
+	int cur = goal_id;
+	while (cur != start_id && cur >= 0) {
+		rev.emplace_back(cur % w, cur / w);
+		cur = prev_buf[(size_t)cur];
+	}
+	std::reverse(rev.begin(), rev.end());
+	path.swap(rev);
+	return !path.empty();
+}
+
+bool find_tile_path(WorldView &wv, EntityType mover, float sx, float sy, float gx, float gy, std::vector<std::pair<int, int>> &path, IdPoolRef ignore) {
+	(void)ignore;
+	// Moving units may pass through tiles containing other units; radius separation is enforced at the final stand.
+	return find_tile_path(wv.terrain(), mover, sx, sy, gx, gy, path);
+}
+
+bool stand_tile(const Terrain &t, int x, int y) {
+	if (x < 0 || y < 0 || x >= (int)t.w || y >= (int)t.h)
+		return false;
+	if (t.occupied((unsigned)x, (unsigned)y) || t.resource_at((unsigned)x, (unsigned)y))
+		return false;
+	TileType tile = Terrain::tile_type(const_cast<Terrain &>(t).tile_at((unsigned)x, (unsigned)y));
+	return tile == TileType::grass || tile == TileType::desert || tile == TileType::grass_desert;
+}
+
+bool reachable_stand(Terrain &t, EntityType mover, float vx, float vy, int bx, int by, int span, float &ox, float &oy) {
+	int x0 = bx - span / 2, y0 = by - span / 2;
+	struct Cand { float d; float x; float y; };
+	std::vector<Cand> cands;
+
+	for (int radius = 1; radius <= 3; ++radius) {
+		for (int iy = y0 - radius; iy < y0 + span + radius; ++iy) {
+			for (int ix = x0 - radius; ix < x0 + span + radius; ++ix) {
+				if (ix >= x0 && ix < x0 + span && iy >= y0 && iy < y0 + span)
+					continue;
+				if (!stand_tile(t, ix, iy))
+					continue;
+				float cx = ix + 0.5f, cy = iy + 0.5f;
+				float ex = std::clamp(cx, (float)x0, (float)(x0 + span));
+				float ey = std::clamp(cy, (float)y0, (float)(y0 + span));
+				float edx = cx - ex, edy = cy - ey;
+				if (edx * edx + edy * edy > 1.35f * 1.35f)
+					continue;
+				float dx = cx - vx, dy = cy - vy;
+				cands.push_back({dx * dx + dy * dy, cx, cy});
+			}
+		}
+	}
+
+	std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.d < b.d; });
+	std::vector<std::pair<int, int>> path;
+	for (const Cand &c : cands) {
+		if (!find_tile_path(t, mover, vx, vy, c.x, c.y, path))
+			continue;
+		ox = c.x;
+		oy = c.y;
+		return true;
+	}
+	return false;
+}
+
+bool gather_stand(Terrain &t, EntityType mover, float vx, float vy, float rx, float ry, float &ox, float &oy) {
+	int tx = (int)std::floor(rx), ty = (int)std::floor(ry);
+	struct Cand { float d; float x; float y; };
+	std::vector<Cand> cands;
+	static const int dirs[8][2] = {{1,0},{-1,0},{0,1},{0,-1},{1,1},{1,-1},{-1,1},{-1,-1}};
+
+	for (int radius = 1; radius <= 2; ++radius) {
+		for (auto &d : dirs) {
+			int nx = tx + d[0] * radius, ny = ty + d[1] * radius;
+			if (!tile_passable(t, mover, nx, ny))
+				continue;
+			float cx = nx + 0.5f, cy = ny + 0.5f;
+			float dx = cx - vx, dy = cy - vy;
+			cands.push_back({dx * dx + dy * dy, cx, cy});
+		}
+		if (!cands.empty())
+			break;
+	}
+
+	std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.d < b.d; });
+	std::vector<std::pair<int, int>> path;
+	for (const Cand &c : cands) {
+		if (!find_tile_path(t, mover, vx, vy, c.x, c.y, path))
+			continue;
+		ox = c.x;
+		oy = c.y;
+		return true;
+	}
+	return false;
+}
+
+bool gather_stand(WorldView &wv, EntityType mover, float vx, float vy, float rx, float ry, float &ox, float &oy, IdPoolRef ignore) {
+	struct Cand { float d; float x; float y; };
+	std::vector<Cand> cands;
+	Terrain &t = wv.terrain();
+
+	// Sample dense sub-tile rings inside gather range so 10+ villagers can mine one pile using dat radius spacing.
+	static const float radii[2] = {0.92f, 1.30f};
+	for (float r : radii) {
+		const int steps = r < 1.1f ? 16 : 24;
+		for (int i = 0; i < steps; ++i) {
+			float a = (2.0f * (float)M_PI * i) / steps;
+			float cx = rx + r * std::cos(a);
+			float cy = ry + r * std::sin(a);
+			int nx = (int)std::floor(cx), ny = (int)std::floor(cy);
+			if (!tile_passable(t, mover, nx, ny))
+				continue;
+			if (!wv.unit_space_free(cx, cy, mover, ignore, true))
+				continue;
+			float dx = cx - vx, dy = cy - vy;
+			cands.push_back({dx * dx + dy * dy, cx, cy});
+		}
+		if (!cands.empty())
+			break;
+	}
+
+	std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.d < b.d; });
+	std::vector<std::pair<int, int>> path;
+	for (const Cand &c : cands) {
+		if (!find_tile_path(t, mover, vx, vy, c.x, c.y, path))
+			continue;
+		ox = c.x;
+		oy = c.y;
+		return true;
+	}
+	return false;
+}
+
+}

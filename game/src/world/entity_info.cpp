@@ -1,18 +1,18 @@
 #include "entity_info.hpp"
 
+#include <stdexcept>
+
 namespace aoe {
 
 using namespace io;
 
-const std::vector<EntityBldInfo> entity_bld_info {
-	{EntityType::town_center, DrsId::bld_town_center, DrsId::bld_town_center_player, DrsId::bld_debris},
-	{EntityType::barracks, DrsId::bld_barracks, DrsId::bld_barracks, DrsId::bld_debris},
-};
+static DrsId sid(int id) { return (DrsId)id; }
+
+#define UNIT(type, alive, moving, stand, move) \
+	{EntityType::type, alive, alive, alive ? alive - 1 : 0, alive, alive, alive ? alive - 1 : 0, moving, moving, \
+	 sid(stand), sid(stand), sid(stand), sid(move), sid(move), sid(stand)}
 
 const std::vector<EntityImgInfo> entity_img_info {
-	// alive, dying, decaying, attack, attack_follow, moving
-	// alive, dying, ii_dying, decaying, ii_decaying, attack, ii_attack, attack_follow, moving
-	// dying, decaying, attack, attack_follow, moving, alive
 	{EntityType::bird1, 12, 12, 0, 12, 12, 0, 12, 12, DrsId::gif_bird1, DrsId::gif_bird1, DrsId::gif_bird1, DrsId::gif_bird1, DrsId::gif_bird1, DrsId::gif_bird1},
 	{EntityType::villager, 6, 10, 10-1, 6, 15, 15-1, 15, 15, DrsId::gif_villager_die1, DrsId::gif_villager_decay, DrsId::gif_villager_attack, DrsId::gif_villager_move, DrsId::gif_villager_move, DrsId::gif_villager_stand},
 	{EntityType::worker_wood1, 6, 10, 10-1, 6, 11, 11-1, 15, 15, DrsId::gif_worker_wood_die, DrsId::gif_worker_wood_decay, DrsId::gif_worker_wood_attack1, DrsId::gif_worker_wood_move, DrsId::gif_worker_wood_move, DrsId::gif_worker_wood_stand},
@@ -20,38 +20,133 @@ const std::vector<EntityImgInfo> entity_img_info {
 	{EntityType::worker_gold, 6, 10, 10-1, 6, 11, 11-1, 15, 15, DrsId::gif_worker_miner_die, DrsId::gif_worker_miner_decay, DrsId::gif_worker_miner_attack, DrsId::gif_worker_miner_move, DrsId::gif_worker_miner_move, DrsId::gif_worker_miner_stand},
 	{EntityType::worker_stone, 6, 10, 10-1, 6, 11, 11-1, 15, 15, DrsId::gif_worker_miner_die, DrsId::gif_worker_miner_decay, DrsId::gif_worker_miner_attack, DrsId::gif_worker_miner_move, DrsId::gif_worker_miner_move, DrsId::gif_worker_miner_stand},
 	{EntityType::worker_berries, 6, 10, 10-1, 6, 27, 19, 15, 15, DrsId::gif_villager_die1, DrsId::gif_villager_decay, DrsId::gif_worker_berries_attack, DrsId::gif_villager_move, DrsId::gif_villager_move, DrsId::gif_villager_stand},
+	{EntityType::worker_fish, 6, 10, 10-1, 6, 16, 10, 15, 15, DrsId::gif_worker_fish_die, DrsId::gif_worker_fish_decay, DrsId::gif_worker_fish_attack, DrsId::gif_worker_fish_move, DrsId::gif_worker_fish_move, DrsId::gif_worker_fish_stand},
 	{EntityType::melee1, 6, 10, 10-1, 6, 15, 15-1, 15, 15, DrsId::gif_melee1_die, DrsId::gif_melee1_decay, DrsId::gif_melee1_attack, DrsId::gif_melee1_move, DrsId::gif_melee1_move, DrsId::gif_melee1_stand},
+	UNIT(axeman, 8, 15, 415, 654),
+	UNIT(short_swordsman, 8, 10, 416, 655),
+	UNIT(broad_swordsman, 4, 10, 437, 678),
+	UNIT(long_swordsman, 8, 10, 436, 677),
+	UNIT(legion, 8, 10, 436, 677),
+	UNIT(bowman, 5, 10, 413, 652),
+	UNIT(improved_bowman, 5, 10, 414, 653),
+	UNIT(composite_bowman, 5, 10, 439, 681),
+	UNIT(chariot_archer, 13, 10, 412, 650),
+	UNIT(horse_archer, 8, 10, 422, 661),
+	UNIT(heavy_horse_archer, 8, 10, 422, 661),
+	UNIT(elephant_archer, 10, 8, 427, 666),
+	UNIT(scout, 9, 10, 445, 651),
+	UNIT(chariot, 13, 10, 426, 665),
+	UNIT(cavalry, 13, 10, 424, 663),
+	UNIT(heavy_cavalry, 13, 10, 423, 662),
+	UNIT(cataphract, 13, 10, 423, 662),
+	UNIT(war_elephant, 10, 8, 429, 669),
+	UNIT(hoplite, 5, 10, 442, 684),
+	UNIT(phalanx, 7, 10, 438, 679),
+	UNIT(centurion, 7, 10, 438, 679),
+	UNIT(ballista, 1, 4, 417, 656),
+	UNIT(helepolis, 1, 4, 417, 656),
+	UNIT(stone_thrower, 1, 4, 421, 660),
+	UNIT(catapult, 1, 4, 420, 659),
+	UNIT(heavy_catapult, 1, 4, 420, 659),
 	{EntityType::priest, 10, 10, 10-1, 6, 10, 10-1, 15, 15, DrsId::gif_priest_die, DrsId::gif_priest_decay, DrsId::gif_priest_attack, DrsId::gif_priest_move, DrsId::gif_priest_move, DrsId::gif_priest_stand},
+	UNIT(fishing_ship, 1, 1, 473, 473),
+	UNIT(trade_ship, 1, 1, 639, 639),
+	UNIT(transport_ship, 1, 1, 647, 647),
+	UNIT(scout_ship, 1, 1, 692, 692),
+	UNIT(war_galley, 1, 1, 691, 691),
+	UNIT(trireme, 1, 1, 693, 693),
 };
 
+#undef UNIT
+
 const std::vector<EntityInfo> entity_info {
-	{EntityType::town_center, 3, 600, 0, 0, (unsigned)BldIcon::towncenter1, "Town Center", Resources(200, 0, 0, 0)},
-	{EntityType::barracks, 3, 350, 0, 0, (unsigned)BldIcon::barracks1, "Barracks", Resources(150, 0, 0, 0)},
-	{EntityType::bird1, 5, 1, 0, 0, (unsigned)UnitIcon::villager, "Bird", Resources(0, 0, 0, 0)},
-	{EntityType::villager, 5, 25, 3, 1, (unsigned)UnitIcon::villager, "Villager", Resources(0, 50, 0, 0)},
-	{EntityType::worker_wood1, 5, 25, 3, 1, (unsigned)UnitIcon::villager, "Lumberjack", Resources(0, 50, 0, 0)}, // attacking tree
-	{EntityType::worker_wood2, 5, 25, 1, 1, (unsigned)UnitIcon::villager, "Lumberjack", Resources(0, 50, 0, 0)}, // gather wood
-	{EntityType::worker_gold, 5, 25, 1, 1, (unsigned)UnitIcon::villager, "Gold Miner", Resources(0, 50, 0, 0)}, // gather gold
-	{EntityType::worker_stone, 5, 25, 1, 1, (unsigned)UnitIcon::villager, "Stone Miner", Resources(0, 50, 0, 0)}, // gather stone
-	{EntityType::worker_stone, 5, 25, 1, 1, (unsigned)UnitIcon::villager, "Forager", Resources(0, 50, 0, 0)}, // gather stone
-	{EntityType::melee1, 5, 40, 4, 1, (unsigned)UnitIcon::melee1, "Clubman", Resources(0, 50, 0, 0)},
-	// a priest converts units and does not deal damage while converting
-	{EntityType::priest, 5, 25, 0, 0, (unsigned)UnitIcon::priest, "Priest", Resources(0, 0, 125, 0)},
-	// hp for berries refers to amount of food
-	{EntityType::berries, 8, 150, 0, 0, (unsigned)UnitIcon::food, "Berry Bush", Resources(0, 0, 0, 0)},
-	{EntityType::gold, 12, 400, 0, 0, (unsigned)UnitIcon::gold, "Gold", Resources(0, 0, 0, 0)},
-	{EntityType::stone, 12, 250, 0, 0, (unsigned)UnitIcon::stone, "Stone", Resources(0, 0, 0, 0)},
-	{EntityType::desert_tree1, 5, 25, 0, 0, (unsigned)UnitIcon::wood, "Tree - Palm", Resources(0, 0, 0, 0)},
-	{EntityType::desert_tree2, 5, 25, 0, 0, (unsigned)UnitIcon::wood, "Tree - Palm", Resources(0, 0, 0, 0)},
-	{EntityType::desert_tree3, 5, 25, 0, 0, (unsigned)UnitIcon::wood, "Tree - Palm", Resources(0, 0, 0, 0)},
-	{EntityType::desert_tree4, 5, 25, 0, 0, (unsigned)UnitIcon::wood, "Tree - Palm", Resources(0, 0, 0, 0)},
-	{EntityType::grass_tree1, 5, 25, 0, 0, (unsigned)UnitIcon::wood, "Tree - Forest", Resources(0, 0, 0, 0)},
-	{EntityType::grass_tree2, 5, 25, 0, 0, (unsigned)UnitIcon::wood, "Tree - Forest", Resources(0, 0, 0, 0)},
-	{EntityType::grass_tree3, 5, 25, 0, 0, (unsigned)UnitIcon::wood, "Tree - Forest", Resources(0, 0, 0, 0)},
-	{EntityType::grass_tree4, 5, 25, 0, 0, (unsigned)UnitIcon::wood, "Tree - Forest", Resources(0, 0, 0, 0)},
-	// hp for tree refers to amount of wood
-	{EntityType::dead_tree1, 5, 40, 0, 0, (unsigned)UnitIcon::wood, "Tree", Resources(0, 0, 0, 0)},
-	{EntityType::dead_tree2, 5, 40, 0, 0, (unsigned)UnitIcon::wood, "Tree", Resources(0, 0, 0, 0)},
+	{EntityType::town_center, 3, 600, 0, 0, (unsigned)BldIcon::towncenter1, "Town Center", Resources(200, 0, 0, 0), 60},
+	{EntityType::barracks, 3, 350, 0, 0, (unsigned)BldIcon::barracks1, "Barracks", Resources(125, 0, 0, 0), 30},
+	{EntityType::house, 2, 75, 0, 0, (unsigned)BldIcon::house1, "House", Resources(30, 0, 0, 0), 20},
+	{EntityType::granary, 3, 350, 0, 0, (unsigned)BldIcon::granary1, "Granary", Resources(120, 0, 0, 0), 30},
+	{EntityType::storage_pit, 3, 350, 0, 0, (unsigned)BldIcon::storage1, "Storage Pit", Resources(120, 0, 0, 0), 30},
+	{EntityType::dock, 3, 350, 0, 0, (unsigned)BldIcon::dock1, "Dock", Resources(100, 0, 0, 0), 50},
+	{EntityType::archery_range, 3, 350, 0, 0, (unsigned)BldIcon::archery1, "Archery Range", Resources(150, 0, 0, 0), 40},
+	{EntityType::stable, 3, 350, 0, 0, (unsigned)BldIcon::stable2, "Stable", Resources(150, 0, 0, 0), 40},
+	{EntityType::farm, 3, 50, 0, 0, (unsigned)BldIcon::farm, "Farm", Resources(75, 0, 0, 0), 30},
+	{EntityType::market, 3, 350, 0, 0, (unsigned)BldIcon::market1, "Market", Resources(150, 0, 0, 0), 40},
+	{EntityType::academy, 3, 350, 0, 0, (unsigned)BldIcon::academy, "Academy", Resources(200, 0, 0, 0), 60},
+	{EntityType::siege_workshop, 3, 350, 0, 0, (unsigned)BldIcon::siege_workshop, "Siege Workshop", Resources(200, 0, 0, 0), 60},
+	{EntityType::temple, 3, 350, 0, 0, (unsigned)BldIcon::temple1, "Temple", Resources(200, 0, 0, 0), 60},
+	{EntityType::government_center, 3, 350, 0, 0, (unsigned)BldIcon::government1, "Government Center", Resources(175, 0, 0, 0), 60},
+	{EntityType::watch_tower, 2, 100, 3, 3, (unsigned)BldIcon::tower1, "Watch Tower", Resources(0, 0, 0, 150), 80},
+	{EntityType::sentry_tower, 2, 150, 4, 4, (unsigned)BldIcon::tower2, "Sentry Tower", Resources(0, 0, 0, 150), 80},
+	{EntityType::guard_tower, 2, 200, 6, 6, (unsigned)BldIcon::tower3, "Guard Tower", Resources(0, 0, 0, 150), 80},
+	{EntityType::ballista_tower, 2, 200, 20, 20, (unsigned)BldIcon::tower4, "Ballista Tower", Resources(0, 0, 0, 150), 80},
+	{EntityType::wall, 1, 200, 0, 0, (unsigned)BldIcon::wall1, "Small Wall", Resources(0, 0, 0, 5), 7},
+	{EntityType::stone_wall, 1, 300, 0, 0, (unsigned)BldIcon::wall2, "Medium Wall", Resources(0, 0, 0, 5), 7},
+	{EntityType::fortified_wall, 1, 400, 0, 0, (unsigned)BldIcon::wall3, "Fortified Wall", Resources(0, 0, 0, 5), 7},
+	{EntityType::wonder, 5, 500, 0, 0, (unsigned)BldIcon::wonder, "Wonder", Resources(1000, 0, 1000, 1000), 8000},
+	{EntityType::bird1, 5, 1, 0, 0, (unsigned)UnitIcon::villager, "Bird", Resources(0, 0, 0, 0), 0},
+	{EntityType::villager, 5, 25, 3, 1, (unsigned)UnitIcon::villager, "Villager", Resources(0, 50, 0, 0), 20},
+	{EntityType::worker_wood1, 5, 25, 3, 1, (unsigned)UnitIcon::villager, "Lumberjack", Resources(0, 50, 0, 0), 0},
+	{EntityType::worker_wood2, 5, 25, 1, 1, (unsigned)UnitIcon::villager, "Lumberjack", Resources(0, 50, 0, 0), 0},
+	{EntityType::worker_gold, 5, 25, 1, 1, (unsigned)UnitIcon::villager, "Gold Miner", Resources(0, 50, 0, 0), 0},
+	{EntityType::worker_stone, 5, 25, 1, 1, (unsigned)UnitIcon::villager, "Stone Miner", Resources(0, 50, 0, 0), 0},
+	{EntityType::worker_berries, 5, 25, 1, 1, (unsigned)UnitIcon::villager, "Forager", Resources(0, 50, 0, 0), 0},
+	{EntityType::worker_fish, 5, 25, 1, 1, (unsigned)UnitIcon::villager, "Fisherman", Resources(0, 50, 0, 0), 0},
+	{EntityType::melee1, 5, 40, 3, 1, (unsigned)UnitIcon::melee1, "Clubman", Resources(0, 50, 0, 0), 26},
+	{EntityType::axeman, 5, 50, 5, 1, (unsigned)UnitIcon::melee2, "Axeman", Resources(0, 50, 0, 0), 26},
+	{EntityType::short_swordsman, 5, 60, 7, 2, (unsigned)UnitIcon::melee3, "Short Swordsman", Resources(0, 35, 15, 0), 26},
+	{EntityType::broad_swordsman, 5, 70, 9, 2, (unsigned)UnitIcon::melee4, "Broad Swordsman", Resources(0, 35, 15, 0), 26},
+	{EntityType::long_swordsman, 5, 80, 11, 3, (unsigned)UnitIcon::melee5, "Long Swordsman", Resources(0, 35, 15, 0), 26},
+	{EntityType::legion, 5, 160, 13, 3, (unsigned)UnitIcon::melee6, "Legion", Resources(0, 35, 15, 0), 26},
+	{EntityType::bowman, 5, 35, 3, 1, (unsigned)UnitIcon::archer1, "Bowman", Resources(20, 40, 0, 0), 30},
+	{EntityType::improved_bowman, 5, 40, 4, 1, (unsigned)UnitIcon::archer2, "Improved Bowman", Resources(0, 40, 20, 0), 30},
+	{EntityType::composite_bowman, 5, 45, 5, 1, (unsigned)UnitIcon::archer3, "Composite Bowman", Resources(0, 40, 20, 0), 30},
+	{EntityType::chariot_archer, 5, 70, 4, 1, (unsigned)UnitIcon::archer4, "Chariot Archer", Resources(70, 40, 0, 0), 40},
+	{EntityType::horse_archer, 5, 60, 7, 1, (unsigned)UnitIcon::archer5, "Horse Archer", Resources(0, 50, 70, 0), 40},
+	{EntityType::heavy_horse_archer, 5, 90, 8, 1, (unsigned)UnitIcon::archer6, "Heavy Horse Archer", Resources(0, 50, 70, 0), 40},
+	{EntityType::elephant_archer, 5, 600, 5, 2, (unsigned)UnitIcon::heavy_archer, "Elephant Archer", Resources(0, 180, 60, 0), 50},
+	{EntityType::scout, 5, 60, 3, 1, (unsigned)UnitIcon::cavalry1, "Scout", Resources(0, 100, 0, 0), 30},
+	{EntityType::chariot, 5, 100, 7, 2, (unsigned)UnitIcon::chariot, "Chariot", Resources(60, 40, 0, 0), 40},
+	{EntityType::cavalry, 5, 150, 8, 2, (unsigned)UnitIcon::horse, "Cavalry", Resources(0, 70, 80, 0), 40},
+	{EntityType::heavy_cavalry, 5, 150, 10, 2, (unsigned)UnitIcon::cavalry2, "Heavy Cavalry", Resources(0, 70, 80, 0), 40},
+	{EntityType::cataphract, 5, 180, 12, 3, (unsigned)UnitIcon::cavalry3, "Cataphract", Resources(0, 70, 80, 0), 40},
+	{EntityType::war_elephant, 5, 600, 15, 4, (unsigned)UnitIcon::elephant, "War Elephant", Resources(0, 170, 40, 0), 50},
+	{EntityType::hoplite, 5, 120, 17, 2, (unsigned)UnitIcon::heavy_melee1, "Hoplite", Resources(0, 60, 40, 0), 36},
+	{EntityType::phalanx, 5, 120, 20, 2, (unsigned)UnitIcon::heavy_melee2, "Phalanx", Resources(0, 60, 40, 0), 36},
+	{EntityType::centurion, 5, 160, 30, 3, (unsigned)UnitIcon::heavy_melee3, "Centurion", Resources(0, 60, 40, 0), 36},
+	{EntityType::ballista, 5, 55, 40, 40, (unsigned)UnitIcon::siege1, "Ballista", Resources(100, 0, 80, 0), 50},
+	{EntityType::helepolis, 5, 55, 40, 40, (unsigned)UnitIcon::siege4, "Helepolis", Resources(100, 0, 80, 0), 50},
+	{EntityType::stone_thrower, 5, 75, 50, 50, (unsigned)UnitIcon::siege2, "Stone Thrower", Resources(180, 0, 80, 0), 60},
+	{EntityType::catapult, 5, 75, 60, 60, (unsigned)UnitIcon::siege3, "Catapult", Resources(180, 0, 80, 0), 60},
+	{EntityType::heavy_catapult, 5, 150, 60, 60, (unsigned)UnitIcon::siege5, "Heavy Catapult", Resources(180, 0, 80, 0), 60},
+	{EntityType::priest, 5, 25, 0, 0, (unsigned)UnitIcon::priest, "Priest", Resources(0, 0, 125, 0), 50},
+	{EntityType::fishing_ship, 5, 45, 0, 0, (unsigned)UnitIcon::fisher1, "Fishing Ship", Resources(50, 0, 0, 0), 40},
+	{EntityType::trade_ship, 5, 200, 0, 0, (unsigned)UnitIcon::tradeboat1, "Trade Ship", Resources(100, 0, 0, 0), 50},
+	{EntityType::transport_ship, 5, 150, 0, 0, (unsigned)UnitIcon::transport1, "Transport", Resources(150, 0, 0, 0), 75},
+	{EntityType::scout_ship, 5, 120, 5, 5, (unsigned)UnitIcon::warship1, "Scout Ship", Resources(135, 0, 0, 0), 60},
+	{EntityType::war_galley, 5, 160, 8, 8, (unsigned)UnitIcon::warship2, "War Galley", Resources(135, 0, 0, 0), 60},
+	{EntityType::trireme, 5, 120, 0, 0, (unsigned)UnitIcon::warship4, "Trireme", Resources(135, 0, 75, 0), 90},
+	{EntityType::berries, 8, 150, 0, 0, (unsigned)UnitIcon::food, "Berry Bush", Resources(0, 0, 0, 0), 0},
+	{EntityType::gold, 12, 400, 0, 0, (unsigned)UnitIcon::gold, "Gold", Resources(0, 0, 0, 0), 0},
+	{EntityType::stone, 12, 250, 0, 0, (unsigned)UnitIcon::stone, "Stone", Resources(0, 0, 0, 0), 0},
+	{EntityType::desert_tree1, 5, 75, 0, 0, (unsigned)UnitIcon::wood, "Tree - Palm", Resources(0, 0, 0, 0), 0},
+	{EntityType::desert_tree2, 5, 75, 0, 0, (unsigned)UnitIcon::wood, "Tree - Palm", Resources(0, 0, 0, 0), 0},
+	{EntityType::desert_tree3, 5, 75, 0, 0, (unsigned)UnitIcon::wood, "Tree - Palm", Resources(0, 0, 0, 0), 0},
+	{EntityType::desert_tree4, 5, 75, 0, 0, (unsigned)UnitIcon::wood, "Tree - Palm", Resources(0, 0, 0, 0), 0},
+	{EntityType::grass_tree1, 5, 40, 0, 0, (unsigned)UnitIcon::wood, "Tree - Forest", Resources(0, 0, 0, 0), 0},
+	{EntityType::grass_tree2, 5, 40, 0, 0, (unsigned)UnitIcon::wood, "Tree - Forest", Resources(0, 0, 0, 0), 0},
+	{EntityType::grass_tree3, 5, 40, 0, 0, (unsigned)UnitIcon::wood, "Tree - Forest", Resources(0, 0, 0, 0), 0},
+	{EntityType::grass_tree4, 5, 40, 0, 0, (unsigned)UnitIcon::wood, "Tree - Forest", Resources(0, 0, 0, 0), 0},
+	{EntityType::dead_tree1, 5, 30, 0, 0, (unsigned)UnitIcon::wood, "Tree", Resources(0, 0, 0, 0), 0},
+	{EntityType::dead_tree2, 5, 30, 0, 0, (unsigned)UnitIcon::wood, "Tree", Resources(0, 0, 0, 0), 0},
+	{EntityType::fish_shore, 8, fish_base_food, 0, 0, (unsigned)UnitIcon::fish, "Shore Fish", Resources(0, 0, 0, 0), 0},
+	{EntityType::fish_tuna, 8, fish_base_food, 0, 0, (unsigned)UnitIcon::fish, "Fish - Tuna", Resources(0, 0, 0, 0), 0},
+	{EntityType::fish_salmon, 8, fish_base_food, 0, 0, (unsigned)UnitIcon::fish, "Fish - Salmon", Resources(0, 0, 0, 0), 0},
 };
+
+const EntityInfo &info_of(EntityType t) {
+	unsigned i = (unsigned)t;
+	if (i >= entity_info.size() || entity_info[i].type != t)
+		throw std::runtime_error("entity info mismatch");
+	return entity_info[i];
+}
 
 }

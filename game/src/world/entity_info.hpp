@@ -11,6 +11,26 @@ namespace aoe {
 enum class EntityType {
 	town_center,
 	barracks,
+	house,
+	granary,
+	storage_pit,
+	dock,
+	archery_range,
+	stable,
+	farm,
+	market,
+	academy,
+	siege_workshop,
+	temple,
+	government_center,
+	watch_tower,
+	sentry_tower,
+	guard_tower,
+	ballista_tower,
+	wall,
+	stone_wall,
+	fortified_wall,
+	wonder,
 	bird1,
 	villager,
 	worker_wood1,
@@ -18,8 +38,41 @@ enum class EntityType {
 	worker_gold,
 	worker_stone,
 	worker_berries,
+	worker_fish,
 	melee1,
+	axeman,
+	short_swordsman,
+	broad_swordsman,
+	long_swordsman,
+	legion,
+	bowman,
+	improved_bowman,
+	composite_bowman,
+	chariot_archer,
+	horse_archer,
+	heavy_horse_archer,
+	elephant_archer,
+	scout,
+	chariot,
+	cavalry,
+	heavy_cavalry,
+	cataphract,
+	war_elephant,
+	hoplite,
+	phalanx,
+	centurion,
+	ballista,
+	helepolis,
+	stone_thrower,
+	catapult,
+	heavy_catapult,
 	priest,
+	fishing_ship,
+	trade_ship,
+	transport_ship,
+	scout_ship,
+	war_galley,
+	trireme,
 	berries,
 	gold,
 	stone,
@@ -33,8 +86,14 @@ enum class EntityType {
 	grass_tree4,
 	dead_tree1,
 	dead_tree2,
+	fish_shore,
+	fish_tuna,
+	fish_salmon,
 	max,
 };
+
+constexpr unsigned farm_base_food = 250;
+constexpr unsigned fish_base_food = 250;
 
 static inline EntityType desert_tree(unsigned pos) {
 	return (EntityType)((unsigned)EntityType::desert_tree1 + pos % 4);
@@ -45,22 +104,48 @@ static inline EntityType grass_tree(unsigned pos) {
 }
 
 static bool constexpr is_building(EntityType t) {
-	return t >= EntityType::town_center && t <= EntityType::barracks;
+	return t >= EntityType::town_center && t <= EntityType::wonder;
+}
+
+static bool constexpr is_placeable(EntityType t) {
+	return t >= EntityType::town_center && t <= EntityType::wonder;
+}
+
+static bool constexpr is_fish(EntityType t) {
+	return t >= EntityType::fish_shore && t <= EntityType::fish_salmon;
 }
 
 static bool constexpr is_resource(EntityType t) {
-	return t >= EntityType::berries && t <= EntityType::dead_tree2;
+	return t >= EntityType::berries && t <= EntityType::fish_salmon;
 }
 
 static bool constexpr is_worker(EntityType t) {
-	return t >= EntityType::villager && t <= EntityType::worker_berries;
+	return t >= EntityType::villager && t <= EntityType::worker_fish;
 }
 
 static bool constexpr is_tree(EntityType t) {
 	return t >= EntityType::desert_tree1 && t <= EntityType::dead_tree2;
 }
 
-// TODO add is_unit (when needed?)
+static bool constexpr is_stump(EntityType t) {
+	return t == EntityType::dead_tree1 || t == EntityType::dead_tree2;
+}
+
+static bool constexpr is_boat(EntityType t) {
+	return t >= EntityType::fishing_ship && t <= EntityType::trireme;
+}
+
+static bool constexpr is_unit(EntityType t) {
+	return t >= EntityType::bird1 && t <= EntityType::trireme;
+}
+
+static bool constexpr is_tower(EntityType t) {
+	return t >= EntityType::watch_tower && t <= EntityType::ballista_tower;
+}
+
+static bool constexpr is_wall(EntityType t) {
+	return t >= EntityType::wall && t <= EntityType::fortified_wall;
+}
 
 enum class EntityIconType {
 	building,
@@ -68,14 +153,8 @@ enum class EntityIconType {
 	resource,
 };
 
-struct EntityBldInfo final {
-	EntityType type;
-	io::DrsId slp_base, slp_player, slp_die;
-};
-
 struct EntityImgInfo final {
 	EntityType type;
-	// ii = Image of Impact
 	unsigned alive, dying, ii_dying, decaying;
 	unsigned attack, ii_attack, attack_follow, moving;
 	io::DrsId slp_die, slp_decay, slp_attack, slp_attack_follow, slp_moving, slp_alive;
@@ -86,11 +165,10 @@ struct EntityInfo final {
 	float size;
 	unsigned hp;
 	unsigned atk, atk_bld;
-	unsigned icon; // unsigned as it can have different types
+	unsigned icon;
 	std::string name;
 	Resources cost;
-
-	// TODO add upgrade function that copies everything except hp
+	unsigned build_time;
 };
 
 struct EntityStats final {
@@ -103,6 +181,7 @@ struct EntityStats final {
 
 extern const std::vector<EntityInfo> entity_info;
 extern const std::vector<EntityImgInfo> entity_img_info;
-extern const std::vector<EntityBldInfo> entity_bld_info;
+
+const EntityInfo &info_of(EntityType t);
 
 }
