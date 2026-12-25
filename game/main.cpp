@@ -14,7 +14,7 @@ static void show_error(const char *title, const char *message)
 	MessageBox(NULL, message, title, MB_ICONERROR | MB_OK);
 }
 #else
-#include <SDL2/SDL_messagebox.h>
+#include <SDL3/SDL_messagebox.h>
 
 static void show_error(const char *title, const char *message)
 {

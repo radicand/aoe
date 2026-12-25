@@ -20,7 +20,7 @@ ln -sfn "$DIR" "$BUILD/playtest-latest"
 echo "PLAYTEST_DIR=$DIR"
 
 export AOE_PLAYTEST_DIR="$DIR"
-export SDL_AUDIODRIVER=dummy
+export SDL_AUDIO_DRIVER=dummy
 unset SDL_SOUNDFONTS
 
 cd "$BUILD"

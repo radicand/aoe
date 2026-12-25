@@ -116,14 +116,14 @@ Tileset ImagePacker::collect(int w, int h) {
 
 	{
 		ZoneScopedN("copy");
-		ts.surf.reset(SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_RGBA32));
+		ts.surf.reset(SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32));
 
-		std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)> tmp(nullptr, SDL_FreeSurface);
+		std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> tmp(nullptr, SDL_DestroySurface);
 
 		// traverse again to copy data to big surface
 		for (const ImageRef &r : ts.imgs) {
 			SDL_Surface *surf = images.at(r.ref).surf;
-			tmp.reset(SDL_ConvertSurfaceFormat(surf, SDL_PIXELFORMAT_RGBA32, 0));
+			tmp.reset(SDL_ConvertSurface(surf, SDL_PIXELFORMAT_RGBA32));
 			if (!tmp)
 				throw std::runtime_error("cannot convert image");
 

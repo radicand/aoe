@@ -44,7 +44,7 @@ public:
 	Uint32 flags;
 
 	SDL_guard(Uint32 flags = SDL_INIT_VIDEO) : flags(flags) {
-		if (SDL_Init(flags))
+		if (!SDL_Init(flags))
 			throw std::runtime_error(std::string("SDL_Init failed: ") + SDL_GetError());
 	}
 
@@ -75,7 +75,9 @@ TEST_F(SDLFixture, QuitBeforeInit) {
 
 TEST_F(SDLFixture, Init) {
 	SDL_guard g(0);
-	SDL_GetNumVideoDisplays();
+	int count = 0;
+	SDL_DisplayID *displays = SDL_GetDisplays(&count);
+	SDL_free(displays);
 
 	if (!is_error())
 		FAIL() << "main not ready, but init works";
@@ -96,7 +98,7 @@ TEST_F(SDLFixture, InitCheckStall) {
 
 	clock_gettime(CLOCK_MONOTONIC, &before);
 	{
-		SDL_guard g(SDL_INIT_VIDEO | SDL_INIT_TIMER | SDL_INIT_GAMECONTROLLER);
+		SDL_guard g(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD);
 		chkerr();
 	}
 	clock_gettime(CLOCK_MONOTONIC, &after);
@@ -106,16 +108,17 @@ TEST_F(SDLFixture, InitCheckStall) {
 
 	if (dt > 10 && slowdown > 3) {
 		FAIL() << "dt_ref=" << std::fixed << std::setprecision(2) << dt_ref << " sec, dt=" << dt << " sec (slowdown of " << slowdown << ")" << std::defaultfloat;
-		//fprintf(stderr, "%s: compiled for SDL %d.%d.%d\n", __func__, SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_PATCHLEVEL);
 	}
 }
 
 TEST_F(SDLFixture, QueryDisplays) {
 	SDL_guard sdl;
 
-	int count = SDL_GetNumVideoDisplays();
+	int count = 0;
+	SDL_DisplayID *displays = SDL_GetDisplays(&count);
 	chkerr();
-	if (count < 1) {
+	if (count < 1 || !displays) {
+		SDL_free(displays);
 		FAIL() << "expected positive count, but got " << count;
 		return;
 	}
@@ -125,7 +128,7 @@ TEST_F(SDLFixture, QueryDisplays) {
 	for (int i = 0; i < count; ++i) {
 		SDL_Rect bnds;
 
-		if (SDL_GetDisplayBounds(i, &bnds)) {
+		if (!SDL_GetDisplayBounds(displays[i], &bnds)) {
 			ADD_FAILURE() << "unknown bounds for display " << i << ": " << SDL_GetError();
 			SDL_ClearError();
 			continue;
@@ -135,10 +138,11 @@ TEST_F(SDLFixture, QueryDisplays) {
 	}
 
 	for (int i = 0; i < count; ++i) {
+		SDL_DisplayID did = displays[i];
 		SDL_Rect bnds, bnds2;
 
-		SDL_GetDisplayBounds(i, &bnds);
-		SDL_GetDisplayUsableBounds(i, &bnds2);
+		SDL_GetDisplayBounds(did, &bnds);
+		SDL_GetDisplayUsableBounds(did, &bnds2);
 
 		putchar('\n');
 		printf("display %d:\n", i);
@@ -162,28 +166,18 @@ TEST_F(SDLFixture, QueryDisplays) {
 
 		printf("  aspect ratio: %s (%.2f)\n", fmt, aspect);
 
-		int modes = SDL_GetNumDisplayModes(i);
-		if (modes < 0) {
+		int modes = 0;
+		SDL_DisplayMode **mode_list = SDL_GetFullscreenDisplayModes(did, &modes);
+		if (!mode_list || modes < 0) {
 			fprintf(stderr, "%s: no modes found for display %d\n", __func__, i);
+			SDL_free(mode_list);
 			continue;
 		}
 
 		printf("  display modes: %d\n", modes);
-
-#if 0
-		for (int j = 0; j < modes; ++j) {
-			SDL_DisplayMode m;
-
-			if (SDL_GetDisplayMode(i, j, &m)) {
-				fprintf(stderr, "%s: bad mode %d for display %d: %s\n", __func__, j, i, SDL_GetError());
-				continue;
-			}
-
-			printf("\n  mode %d:\n", j);
-			printf("    resolution: %4dx%4d\n", m.w, m.h);
-		}
-#endif
+		SDL_free(mode_list);
 	}
+	SDL_free(displays);
 
 	chkerr();
 }

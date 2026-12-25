@@ -4,12 +4,7 @@
 #pragma warning(disable: 26812)
 #pragma warning(disable: 26819)
 
-// SDL2 is installed differently per OS
-#if _WIN32 || defined(AOE_SDL_NO_PREFIX)
-#include <SDL.h>
-#else
-#include <SDL2/SDL.h>
-#endif
+#include <SDL3/SDL.h>
 
 #pragma warning(pop)
 
@@ -82,12 +77,12 @@ public:
 	Window window;
 	GLctx gl_context;
 
-	std::vector<std::unique_ptr<SDL_Cursor, decltype(&SDL_FreeCursor)>> cursors;
+	std::vector<std::unique_ptr<SDL_Cursor, decltype(&SDL_DestroyCursor)>> cursors;
 
 	static float fnt_scale;
 	static int max_h;
 
-	SDL(Uint32 flags=SDL_INIT_VIDEO | SDL_INIT_TIMER);
+	SDL(Uint32 flags=SDL_INIT_VIDEO | SDL_INIT_AUDIO);
 	SDL(const SDL&) = delete;
 	SDL(SDL&&) = delete;
 

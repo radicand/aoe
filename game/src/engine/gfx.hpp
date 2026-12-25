@@ -26,7 +26,7 @@ struct BkgVertex {
 extern BkgVertex bkg_vertices[4];
 extern unsigned bkg_indices[6];
 
-typedef std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)> Surface;
+typedef std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> Surface;
 
 void glchk(const char *file, const char *func, int lno);
 
@@ -36,7 +36,7 @@ public:
 	int hotspot_x, hotspot_y;
 	std::vector<std::pair<int,int>> mask;
 
-	Image() : surface(nullptr, SDL_FreeSurface), hotspot_x(0), hotspot_y(0), mask() {}
+	Image() : surface(nullptr, SDL_DestroySurface), hotspot_x(0), hotspot_y(0), mask() {}
 	Image(const Image&) = delete;
 	Image(Image&&) = default;
 

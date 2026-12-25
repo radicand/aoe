@@ -45,18 +45,18 @@ bool Image::load(const SDL_Palette *pal, const Slp &slp, unsigned index, unsigne
 	hotspot_x = frame.hotspot_x;
 	hotspot_y = frame.hotspot_y;
 
-	surface.reset(SDL_CreateRGBSurface(0, frame.w, frame.h, 8, 0, 0, 0, 0));
+	surface.reset(SDL_CreateSurface(frame.w, frame.h, SDL_PIXELFORMAT_INDEX8));
 	if (!surface.get())
 		throw std::runtime_error(std::string("Could not create Slp surface: ") + SDL_GetError());
 
 	// load pixel data
 	unsigned char *pixels = (unsigned char*)surface->pixels;
 
-	if (SDL_SetSurfacePalette(surface.get(), (SDL_Palette*)pal))
+	if (!SDL_SetSurfacePalette(surface.get(), (SDL_Palette*)pal))
 		throw std::runtime_error(std::string("Could not set Slp palette: ") + SDL_GetError());
 
-	if (surface->format->format != SDL_PIXELFORMAT_INDEX8)
-		throw std::runtime_error(std::string("Unexpected image format: ") + SDL_GetPixelFormatName(surface->format->format));
+	if (surface->format != SDL_PIXELFORMAT_INDEX8)
+		throw std::runtime_error(std::string("Unexpected image format: ") + SDL_GetPixelFormatName(surface->format));
 
 	uint32_t cmdpos = 0;
 	const std::vector<uint8_t> &cmd = frame.cmd;
@@ -200,8 +200,25 @@ bool Image::load(const SDL_Palette *pal, const Slp &slp, unsigned index, unsigne
 	if (rectangular)
 		mask.clear();
 
-	if (SDL_SetColorKey(surface.get(), SDL_TRUE, 0))
+	if (!SDL_SetSurfaceColorKey(surface.get(), true, 0))
 		fprintf(stderr, "Could not set transparency: %s\n", SDL_GetError());
+
+	// Retail INTERFAC.DRS stores 12 frames of SLP 50729 (gif_tech_icons) on 800x600 canvases
+	// with the actual 50x50 icon in the top-left corner and panel/garbage pixels elsewhere.
+	if (id == io::DrsId::gif_tech_icons && (surface->w > 50 || surface->h > 50)) {
+		const int cw = std::min(surface->w, 50);
+		const int ch = std::min(surface->h, 50);
+		std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> cropped(SDL_CreateSurface(cw, ch, SDL_PIXELFORMAT_INDEX8), SDL_DestroySurface);
+		if (cropped && SDL_SetSurfacePalette(cropped.get(), (SDL_Palette*)pal)) {
+			SDL_Rect src{ 0, 0, cw, ch };
+			SDL_Rect dst{ 0, 0, cw, ch };
+			if (SDL_BlitSurface(surface.get(), &src, cropped.get(), &dst)) {
+				SDL_SetSurfaceColorKey(cropped.get(), true, 0);
+				surface.reset(cropped.release());
+				mask.clear();
+			}
+		}
+	}
 
 	// TODO patch weird images
 	switch (id) {

@@ -7,7 +7,7 @@
 namespace aoe {
 namespace gfx {
 
-Tileset::Tileset() : imgs(), surf(nullptr, SDL_FreeSurface), w(0), h(0) {}
+Tileset::Tileset() : imgs(), surf(nullptr, SDL_DestroySurface), w(0), h(0) {}
 
 void Tileset::write(GLuint tex) {
 	ZoneScoped;

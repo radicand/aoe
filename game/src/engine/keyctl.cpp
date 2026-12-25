@@ -33,10 +33,10 @@ KeyboardController::KeyboardController()
 	// NOTE in theory, you can have multiple keys mapped to the same GameKey, but this can lead to unreliable results with key down state.
 	keys[SDLK_UP] = GameKey::ui_prev;
 	keys[SDLK_DOWN] = GameKey::ui_next;
-	keys[SDLK_a] = GameKey::key_left;
-	keys[SDLK_d] = GameKey::key_right;
-	keys[SDLK_w] = GameKey::key_up;
-	keys[SDLK_s] = GameKey::key_down;
+	keys[SDLK_A] = GameKey::key_left;
+	keys[SDLK_D] = GameKey::key_right;
+	keys[SDLK_W] = GameKey::key_up;
+	keys[SDLK_S] = GameKey::key_down;
 	keys[SDLK_DELETE] = GameKey::kill_entity;
 	keys[SDLK_RETURN] = GameKey::toggle_chat;
 	keys[SDLK_RETURN2] = GameKey::toggle_chat;
@@ -45,7 +45,7 @@ KeyboardController::KeyboardController()
 	keys[SDLK_KP_MINUS] = GameKey::gamespeed_decrease;
 	keys[SDLK_F11] = GameKey::toggle_fullscreen;
 	keys[SDLK_F1] = GameKey::open_help;
-	keys[SDLK_BACKQUOTE] = GameKey::toggle_debug_window;
+	keys[SDLK_GRAVE] = GameKey::toggle_debug_window;
 	keys['b'] = keys['B'] = GameKey::open_buildmenu;
 	keys['c'] = keys['C'] = GameKey::train_villager;
 	keys['h'] = keys['H'] = GameKey::focus_towncenter;
@@ -91,18 +91,18 @@ template<typename T> GameKey RegisterKey(const T t, std::map<T, GameKey> &kbmap,
 }
 
 GameKey KeyboardController::down_hp(const SDL_KeyboardEvent &e) {
-	return RegisterKey(e.keysym.scancode, scan_keys, state, state_tapped);
+	return RegisterKey(e.scancode, scan_keys, state, state_tapped);
 }
 
 GameKey KeyboardController::down(const SDL_KeyboardEvent &e) {
 	if (mode == KeyboardMode::fullscreen_menu)
-		return RegisterKey(e.keysym.scancode, scan_keys, state, state_tapped);
+		return RegisterKey(e.scancode, scan_keys, state, state_tapped);
 
-	return RegisterKey(e.keysym.sym, keys, state, state_tapped);
+	return RegisterKey(e.key, keys, state, state_tapped);
 }
 
 GameKey KeyboardController::up(const SDL_KeyboardEvent &e) {
-	auto it0 = scan_keys.find(e.keysym.scancode);
+	auto it0 = scan_keys.find(e.scancode);
 
 	if (mode == KeyboardMode::fullscreen_menu || (it0 != scan_keys.end() && is_hp(it0->second))) {
 		if (it0 == scan_keys.end())
@@ -120,7 +120,7 @@ GameKey KeyboardController::up(const SDL_KeyboardEvent &e) {
 		return k;
 	}
 
-	auto it = keys.find(e.keysym.sym);
+	auto it = keys.find(e.key);
 
 	if (it == keys.end())
 		return GameKey::max;

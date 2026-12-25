@@ -34,16 +34,16 @@ endif()
 
 include(FetchContent)
 
-find_package(SDL2 REQUIRED)
+find_package(SDL3 REQUIRED)
 if (UNIX)
 	find_package(PkgConfig)
-	pkg_check_modules(SDL2_MIXER REQUIRED SDL2_mixer)
+	pkg_check_modules(FLUIDSYNTH REQUIRED fluidsynth)
 	# macOS has no epoll(7); use kqueue-backed epoll-shim (brew install epoll-shim)
 	if (APPLE)
 		pkg_check_modules(EPOLL_SHIM REQUIRED epoll-shim)
 	endif()
 else()
-	find_package(SDL2_mixer CONFIG REQUIRED)
+	find_package(FluidSynth CONFIG REQUIRED)
 endif()
 find_package(OpenGL REQUIRED)
 
@@ -59,18 +59,18 @@ endif()
 
 if (WIN32)
 	set(GAME_LIBRARIES
-		${SDL2_LIBRARIES}
-		$<IF:$<TARGET_EXISTS:SDL2_mixer::SDL2_mixer>,SDL2_mixer::SDL2_mixer,SDL2_mixer::SDL2_mixer-static>
+		SDL3::SDL3
+		FluidSynth::libfluidsynth
 		${OPENGL_LIBRARIES}
 	)
 else()
 	set(GAME_LIBRARIES
-		${SDL2_LIBRARIES}
-		${SDL2_MIXER_LIBRARIES}
+		SDL3::SDL3
+		${FLUIDSYNTH_LIBRARIES}
 		${EPOLL_SHIM_LIBRARIES}
 		${OPENGL_LIBRARIES}
 	)
-	link_directories(${SDL2_MIXER_LIBRARY_DIRS} ${EPOLL_SHIM_LIBRARY_DIRS})
+	link_directories(${FLUIDSYNTH_LIBRARY_DIRS} ${EPOLL_SHIM_LIBRARY_DIRS})
 endif()
 
 # source tree config
@@ -83,7 +83,7 @@ file(GLOB_RECURSE GAME_SOURCES ${GAME_SRCDIR}/*.cpp ${GAME_SRCDIR}/*.c)
 
 set(IMGUI_DIR ${PROJECT_SRCDIR}/imgui)
 set(IMGUI_BACKENDS_DIR ${IMGUI_DIR}/backends)
-file(GLOB IMGUI_SRC ${IMGUI_DIR}/*.cpp ${IMGUI_BACKENDS_DIR}/imgui_impl_opengl3.cpp ${IMGUI_BACKENDS_DIR}/imgui_impl_sdl2.cpp)
+file(GLOB IMGUI_SRC ${IMGUI_DIR}/*.cpp ${IMGUI_BACKENDS_DIR}/imgui_impl_opengl3.cpp ${IMGUI_BACKENDS_DIR}/imgui_impl_sdl3.cpp)
 
 if(BUILD_TESTS)
 set(TEST_DIR ${GAME_DIR}/tests)
@@ -118,8 +118,7 @@ endif()
 # configure header and linker info
 
 target_include_directories(${GAME_TARGET} PRIVATE
-	${SDL2_INCLUDE_DIRS}
-	${SDL2_MIXER_INCLUDE_DIRS}
+	${FLUIDSYNTH_INCLUDE_DIRS}
 	${EPOLL_SHIM_INCLUDE_DIRS}
 	${OPENGL_INCLUDE_DIR}
 	${LOCAL_INCLUDE_DIRS}
@@ -134,8 +133,7 @@ endif()
 
 if(BUILD_TESTS)
 target_include_directories(${TEST_TARGET} PRIVATE
-	${SDL2_INCLUDE_DIRS}
-	${SDL2_MIXER_INCLUDE_DIRS}
+	${FLUIDSYNTH_INCLUDE_DIRS}
 	${EPOLL_SHIM_INCLUDE_DIRS}
 	${OPENGL_INCLUDE_DIR}
 	${LOCAL_INCLUDE_DIRS}
@@ -173,8 +171,7 @@ set(APP_PARENT_DIR "$<TARGET_FILE_DIR:${GAME_TARGET}>")
 # copy DLLs
 
 if(WIN32)
-	foreach(DLL ${SDL2_DLLS})
-		add_custom_command(TARGET ${GAME_TARGET} POST_BUILD
-			COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DLL} ${APP_PARENT_DIR})
-	endforeach()
+	add_custom_command(TARGET ${GAME_TARGET} POST_BUILD
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:${GAME_TARGET}> ${APP_PARENT_DIR}
+		COMMAND_EXPAND_LISTS)
 endif()

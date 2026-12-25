@@ -34,24 +34,26 @@ void Debug::show_texture_map() {
 void Debug::show_display_info(Frame &f) {
 	ZoneScoped;
 
-	int displays = SDL_GetNumVideoDisplays();
-	f.fmt("Display count: %d", displays);
+	int count = 0;
+	SDL_DisplayID *displays = SDL_GetDisplays(&count);
+	f.fmt("Display count: %d", count);
 
-	for (int i = 0; i < displays; ++i) {
+	for (int i = 0; i < count; ++i) {
+		SDL_DisplayID did = displays[i];
 		std::string lbl(std::string("Display ") + std::to_string(i));
 
 		if (ImGui::TreeNode(lbl.c_str())) {
 			SDL_Rect bnds{ 0 }, bnds2{ 0 };
 
-			SDL_GetDisplayBounds(i, &bnds);
+			SDL_GetDisplayBounds(did, &bnds);
 			f.fmt("%4dx%4d at %4d,%4d", bnds.w, bnds.h, bnds.x, bnds.y);
 
-			SDL_GetDisplayUsableBounds(i, &bnds2);
+			SDL_GetDisplayUsableBounds(did, &bnds2);
 			f.fmt("%4dx%4d at %4d,%4d usable", bnds2.w, bnds2.h, bnds2.x, bnds2.y);
 
-			SDL_DisplayMode mode;
-			SDL_GetCurrentDisplayMode(i, &mode);
-			f.fmt("%4dx%4d @%dHz format %s (%08X)", mode.w, mode.h, mode.refresh_rate, SDL_GetPixelFormatName(mode.format), mode.format);
+			const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(did);
+			if (mode)
+				f.fmt("%4dx%4d @%.1fHz format %s (%08X)", mode->w, mode->h, mode->refresh_rate, SDL_GetPixelFormatName(mode->format), (unsigned)mode->format);
 
 			double aspect = (double)bnds.w / bnds.h;
 
@@ -70,19 +72,25 @@ void Debug::show_display_info(Frame &f) {
 
 			f.fmt("aspect ratio: %s (%.2f)\n", fmt, aspect);
 
-			int modes = SDL_GetNumDisplayModes(i);
+			int modes = 0;
+			SDL_DisplayMode **mode_list = SDL_GetFullscreenDisplayModes(did, &modes);
 			f.fmt("modes: %d", modes);
+			SDL_free(mode_list);
 
 			ImGui::TreePop();
 		}
 	}
+	SDL_free(displays);
 
 	Engine &e = *eng;
-	SDL_DisplayMode mode;
-	SDL_GetWindowDisplayMode(e.sdl->window, &mode);
+	SDL_DisplayID wdisp = SDL_GetDisplayForWindow(e.sdl->window);
+	const SDL_DisplayMode *mode = SDL_GetWindowFullscreenMode(e.sdl->window);
+	if (!mode)
+		mode = SDL_GetCurrentDisplayMode(wdisp);
 
-	f.fmt("using display %d", SDL_GetWindowDisplayIndex(e.sdl->window));
-	f.fmt("%4dx%4d @%dHz format %s (%08X)", mode.w, mode.h, mode.refresh_rate, SDL_GetPixelFormatName(mode.format), mode.format);
+	f.fmt("using display %u", (unsigned)wdisp);
+	if (mode)
+		f.fmt("%4dx%4d @%.1fHz format %s (%08X)", mode->w, mode->h, mode->refresh_rate, SDL_GetPixelFormatName(mode->format), (unsigned)mode->format);
 }
 
 void Debug::show(bool &open) {

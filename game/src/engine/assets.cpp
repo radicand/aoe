@@ -24,7 +24,7 @@ LanguageData old_lang;
 class Background final {
 public:
 	io::DrsBkg drs;
-	std::unique_ptr<SDL_Palette, decltype(&SDL_FreePalette)> pal;
+	std::unique_ptr<SDL_Palette, decltype(&SDL_DestroyPalette)> pal;
 	gfx::Image img;
 	BackgroundColors cols;
 
@@ -35,7 +35,7 @@ public:
 	operator SDL_Surface*() { return img.surface.get(); }
 };
 
-Background::Background() : drs(), pal(nullptr, SDL_FreePalette), img(), cols() {}
+Background::Background() : drs(), pal(nullptr, SDL_DestroyPalette), img(), cols() {}
 
 void Background::load(DRS &drs, DrsId id) {
 	this->drs = DrsBkg(drs.open_bkg(id));

@@ -15,9 +15,9 @@ static const char JASC_PAL[] = {
 	"256\r\n"
 };
 
-std::unique_ptr<SDL_Palette, decltype(&SDL_FreePalette)> DRS::open_pal(DrsId k) {
+std::unique_ptr<SDL_Palette, decltype(&SDL_DestroyPalette)> DRS::open_pal(DrsId k) {
 	ZoneScoped;
-	std::unique_ptr<SDL_Palette, decltype(&SDL_FreePalette)> p(nullptr, SDL_FreePalette);
+	std::unique_ptr<SDL_Palette, decltype(&SDL_DestroyPalette)> p(nullptr, SDL_DestroyPalette);
 
 	uint32_t id = (uint32_t)k;
 	DrsItem key{ id, 0, 0 };
@@ -40,7 +40,7 @@ std::unique_ptr<SDL_Palette, decltype(&SDL_FreePalette)> DRS::open_pal(DrsId k) 
 	// NOTE we implicitly assume data is '\0' terminated, which it is by default as c++ strings are '\0' terminated.
 
 	unsigned lines = 256;
-	p.reset(SDL_AllocPalette(lines));
+	p.reset(SDL_CreatePalette(lines));
 
 	for (unsigned i = 0; i < lines; ++i) {
 		unsigned rgb[3];

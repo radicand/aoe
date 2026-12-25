@@ -9,8 +9,8 @@
 
 #include <minmax.hpp>
 
-#include <SDL2/SDL_pixels.h>
-#include <SDL2/SDL_surface.h>
+#include <SDL3/SDL_pixels.h>
+#include <SDL3/SDL_surface.h>
 
 #include "limits.hpp"
 #include "strings.hpp"
@@ -388,7 +388,7 @@ public:
 	DrsBkg open_bkg(DrsId id);
 	Slp open_slp(DrsId id);
 	std::vector<uint8_t> open_wav(DrsId id);
-	std::unique_ptr<SDL_Palette, decltype(&SDL_FreePalette)> open_pal(DrsId id);
+	std::unique_ptr<SDL_Palette, decltype(&SDL_DestroyPalette)> open_pal(DrsId id);
 };
 
 enum class PE_Type {

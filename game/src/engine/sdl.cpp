@@ -8,8 +8,6 @@
 
 #include "../legacy/legacy.hpp"
 
-#include <SDL2/SDL_syswm.h>
-
 #include "../debug.hpp"
 #include "../ui/fullscreenmenu.hpp"
 
@@ -28,7 +26,7 @@ SDLguard::SDLguard(Uint32 flags) : flags(flags)
 	if (const char *playtest = std::getenv("AOE_PLAYTEST_DIR"); playtest && playtest[0])
 		SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
 
-	if (SDL_Init(flags))
+	if (!SDL_Init(flags))
 		throw std::runtime_error(std::string("SDL_Init failed: ") + SDL_GetError());
 
 	// Decide GL+GLSL versions
@@ -75,20 +73,21 @@ SDL::SDL(Uint32 flags) : guard(flags)
 	gl_context.enable(window);
 	gl_context.set_vsync(1);
 
-	cursors.emplace_back(SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW), SDL_FreeCursor);
+	cursors.emplace_back(SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT), SDL_DestroyCursor);
 
 	SDL_SetCursor(cursors.front().get());
 
 	// find tallest display
-	int count = SDL_GetNumVideoDisplays();
+	int count = 0;
+	SDL_DisplayID *displays = SDL_GetDisplays(&count);
 	int hmax = href;
 
 	for (int i = 0; i < count; ++i) {
 		SDL_Rect bnds;
-		SDL_GetDisplayBounds(i, &bnds);
-
-		hmax = std::max(hmax, bnds.h);
+		if (SDL_GetDisplayBounds(displays[i], &bnds))
+			hmax = std::max(hmax, bnds.h);
 	}
+	SDL_free(displays);
 
 	fnt_scale = (float)hmax / href;
 	max_h = hmax;
@@ -104,17 +103,20 @@ Window::Window(const char *title, int x, int y, int w, int h)
 	: flags((SDL_WindowFlags)(SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE
 		| ((std::getenv("AOE_PLAYTEST_DIR") && std::getenv("AOE_PLAYTEST_DIR")[0]) ? SDL_WINDOW_HIDDEN : 0)))
 #pragma warning(default: 26812)
-	, win(SDL_CreateWindow(title, x, y, w, h, flags), SDL_DestroyWindow)
+	, win(SDL_CreateWindow(title, w, h, flags), SDL_DestroyWindow)
 	, mode_def{ 0 }, mode_full{ 0 }, pos_def{ 0 }, pos_full{ 0 }, disp_full(-1)
 #if _WIN32
 	, old_clip(), is_clipped(false)
 #endif
-	{}
+	{
+	if (win)
+		SDL_SetWindowPosition(win.get(), x, y);
+}
 
 GLctx::GLctx(SDL_Window *win) : gl_context(SDL_GL_CreateContext(win)) {}
 
 GLctx::~GLctx() {
-	SDL_GL_DeleteContext(gl_context);
+	SDL_GL_DestroyContext(gl_context);
 }
 
 void GLctx::enable(SDL_Window *win) {
@@ -126,7 +128,9 @@ void GLctx::set_vsync(int mode) {
 }
 
 int GLctx::get_vsync() {
-	return SDL_GL_GetSwapInterval();
+	int interval = 0;
+	SDL_GL_GetSwapInterval(&interval);
+	return interval;
 }
 
 bool Window::is_fullscreen() {
@@ -136,10 +140,9 @@ bool Window::is_fullscreen() {
 #if _WIN32
 static bool getWindowRect(SDL_Window *win, RECT &rect)
 {
-	SDL_SysWMinfo wmInfo;
-	SDL_VERSION(&wmInfo.version);
-	SDL_GetWindowWMInfo(win, &wmInfo);
-	HWND hwnd = wmInfo.info.win.window;
+	HWND hwnd = (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(win), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+	if (!hwnd)
+		return false;
 
 	return GetWindowRect(hwnd, &rect);
 }
@@ -158,22 +161,30 @@ void Window::set_fullscreen(bool v) {
 	SDL_Window *w = win.get();
 
 	if (v) {
-		disp_full = SDL_GetWindowDisplayIndex(w);
+		SDL_DisplayID disp = SDL_GetDisplayForWindow(w);
+		disp_full = (int)disp;
 
-		SDL_GetWindowDisplayMode(w, &mode_def);
-		SDL_GetCurrentDisplayMode(disp_full, &mode_full);
+		const SDL_DisplayMode *cur = SDL_GetWindowFullscreenMode(w);
+		if (cur)
+			mode_def = *cur;
+		else
+			mode_def = {};
+
+		const SDL_DisplayMode *full = SDL_GetCurrentDisplayMode(disp);
+		if (full)
+			mode_full = *full;
 
 		SDL_GetWindowPosition(w, &pos_def.x, &pos_def.y);
 		SDL_GetWindowSize(w, &pos_def.w, &pos_def.h);
-		SDL_GetDisplayBounds(disp_full, &pos_full);
+		SDL_GetDisplayBounds(disp, &pos_full);
 
 		SDL_SetWindowPosition(w, pos_full.x, pos_full.y);
 		SDL_SetWindowSize(w, pos_full.w, pos_full.h);
 
-		SDL_SetWindowDisplayMode(w, &mode_full);
-		SDL_SetWindowFullscreen(w, SDL_WINDOW_FULLSCREEN);
+		SDL_SetWindowFullscreenMode(w, full);
+		SDL_SetWindowFullscreen(w, true);
 	} else {
-		SDL_SetWindowFullscreen(w, 0);
+		SDL_SetWindowFullscreen(w, false);
 		SDL_SetWindowSize(w, pos_def.w, pos_def.h);
 		SDL_SetWindowPosition(w, pos_def.x, pos_def.y);
 	}
