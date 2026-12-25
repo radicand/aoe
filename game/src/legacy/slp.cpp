@@ -110,7 +110,7 @@ Slp DRS::open_slp(DrsId k) {
 		// since the size is not specified, we will have to guess
 		// assume that the next outline_table_offset or cmd_table_offset ends it
 		// as it's not possible to have overlapping frame info
-		uint32_t size = 2u * f.width * f.height;
+		uint32_t size = std::max<uint32_t>(16u, 2u * f.width * f.height);
 
 		auto it_edge_next = std::lower_bound(edge_offset.begin(), edge_offset.end(), f.outline_table_offset + 1);
 		if (it_edge_next != edge_offset.end())

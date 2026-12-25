@@ -4,8 +4,13 @@
 
 #include "../legacy/legacy.hpp"
 #include "../legacy/strings.hpp"
+#include "../ui/building_gfx.hpp"
 
 #include <algorithm>
+#include <iterator>
+#include <set>
+#include <utility>
+#include <vector>
 
 #pragma clang diagnostic ignored "-Wmacro-redefined"
 
@@ -62,28 +67,36 @@ IdPoolRef ImageSet::try_at(unsigned color, unsigned index) const {
 	return imgs[((color % MAX_PLAYERS) * image_count + index % image_count) % imgs.size()];
 }
 
+unsigned ImageSet::count() const {
+	return (unsigned)(dynamic ? imgs.size() / MAX_PLAYERS : imgs.size());
+}
+
 void Animation::load(io::DRS &drs, const SDL_Palette *pal, io::DrsId id) {
-	Slp slp(drs.open_slp((DrsId)id));
+	try {
+		Slp slp(drs.open_slp((DrsId)id));
 
-	images.reset(new Image[all_count = image_count = slp.frames.size()]);
-	dynamic = false;
+		images.reset(new Image[all_count = image_count = slp.frames.size()]);
+		dynamic = false;
 
-	for (unsigned i = 0; i < image_count; ++i) {
-		if (images[i].load(pal, slp, i, 0, id)) {
-			dynamic = true;
-			break;
+		for (unsigned i = 0; i < image_count; ++i) {
+			if (images[i].load(pal, slp, i, 0, id)) {
+				dynamic = true;
+				break;
+			}
 		}
+
+		if (!dynamic)
+			return;
+
+		// restart parsing as we need one for every player
+		images.reset(new Image[all_count = image_count * MAX_PLAYERS]);
+
+		for (unsigned p = 0; p < MAX_PLAYERS; ++p)
+			for (unsigned i = 0; i < image_count; ++i)
+				images[p * image_count + i].load(pal, slp, i, p, id);
+	} catch (const std::exception &ex) {
+		throw std::runtime_error(std::string("SLP ") + std::to_string((unsigned)id) + ": " + ex.what());
 	}
-
-	if (!dynamic)
-		return;
-
-	// restart parsing as we need one for every player
-	images.reset(new Image[all_count = image_count * MAX_PLAYERS]);
-
-	for (unsigned p = 0; p < MAX_PLAYERS; ++p)
-		for (unsigned i = 0; i < image_count; ++i)
-			images[p * image_count + i].load(pal, slp, i, p, id);
 }
 
 Image &Animation::subimage(unsigned index, unsigned player) {
@@ -134,7 +147,7 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		drs_ids[DrsId::bkg_achievements] = p.add_img(0, 0, bkg_achievements);
 	}
 
-	Animation gif_menu_btn_small0, gif_menu_btn_medium0, gif_menubar0, gif_building_icons, gif_task_icons, gif_unit_icons, gif_hpbar;
+	Animation gif_menu_btn_small0, gif_menu_btn_medium0, gif_menubar0, gif_building_icons[4], gif_task_icons, gif_tech_icons, gif_unit_icons, gif_hpbar;
 	Animation gif_moveto, gif_explode1, gif_explode2;
 	Image img_dialog0, img_dialog_editor;
 	auto pal = drs_ui.open_pal(DrsId::pal_default);
@@ -151,8 +164,10 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		img_dialog_editor.load(pal.get(), slp, 0, 0, DrsId::img_editor);
 
 #define load_gif(id) id.load(drs_ui, pal.get(), DrsId::id)
-		load_gif(gif_building_icons);
+		for (int culture = 0; culture < 4; ++culture)
+			gif_building_icons[culture].load(drs_ui, pal.get(), (DrsId)(50704 + culture));
 		load_gif(gif_task_icons);
+		load_gif(gif_tech_icons);
 		load_gif(gif_unit_icons);
 		load_gif(gif_hpbar);
 		load_gif(gif_moveto);
@@ -179,31 +194,27 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		trn_deepwater.load(drs_terrain, pal.get(), DrsId::trn_deepwater);
 	}
 
-	Animation bld_town_center, bld_town_center_player, bld_barracks, bld_barracks_player;
 	Animation gif_bld_fire1, gif_bld_fire2, gif_bld_fire3;
 	Animation gif_bird1, gif_bird1_shadow, gif_bird1_glide, gif_bird1_glide_shadow;
 	Animation gif_bird2, gif_bird2_shadow, gif_bird2_glide, gif_bird2_glide_shadow;
-	Animation gif_villager_stand, gif_villager_move, gif_villager_attack, gif_villager_die1, gif_villager_die2, gif_villager_decay;
+	Animation gif_villager_stand, gif_villager_build_stand, gif_villager_build, gif_villager_build_move, gif_villager_move, gif_villager_attack, gif_villager_die1, gif_villager_die2, gif_villager_decay;
 	Animation gif_worker_wood_stand, gif_worker_wood_move, gif_worker_wood_attack1, gif_worker_wood_attack2, gif_worker_wood_die, gif_worker_wood_decay;
 	Animation gif_worker_miner_stand, gif_worker_miner_move, gif_worker_miner_attack, gif_worker_miner_die, gif_worker_miner_decay;
 	Animation gif_worker_berries_attack;
+	Animation gif_worker_fish_stand, gif_worker_fish_move, gif_worker_fish_attack, gif_worker_fish_die, gif_worker_fish_decay;
 	Animation gif_melee1_stand, gif_melee1_move, gif_melee1_attack, gif_melee1_die, gif_melee1_decay;
 	Animation gif_priest_stand, gif_priest_move, gif_priest_attack, gif_priest_die, gif_priest_decay;
 	Image img_berries, img_desert_tree1, img_desert_tree2, img_desert_tree3, img_desert_tree4;
 	Image img_grass_tree1, img_grass_tree2, img_grass_tree3, img_grass_tree4, img_dead_tree1, img_dead_tree2, img_decay_tree;
-	Animation gif_gold, gif_stone;
+	Animation gif_gold, gif_stone, gif_fish, gif_fish_shore;
 	Image img_bld_debris;
+	std::vector<std::pair<int, Animation>> extra_anims;
 
 	info.next("Loading game entities data");
 	{
 		ZoneScopedN("Loading game entities data");
 
 		DRS drs_graphics(path + "/data/graphics.drs"); // NOTE official installer uses lowercase g in graphics
-
-		bld_town_center.load(drs_graphics, pal.get(), DrsId::bld_town_center);
-		bld_town_center_player.load(drs_graphics, pal.get(), DrsId::bld_town_center_player);
-
-		bld_barracks.load(drs_graphics, pal.get(), DrsId::bld_barracks);
 
 #define load_gif(id) id.load(drs_graphics, pal.get(), DrsId::id)
 		load_gif(gif_bld_fire1);
@@ -222,6 +233,9 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		//load_gif(gif_bird2_glide_shadow);
 
 		load_gif(gif_villager_stand);
+		load_gif(gif_villager_build_stand);
+		load_gif(gif_villager_build);
+		load_gif(gif_villager_build_move);
 		load_gif(gif_villager_move);
 		load_gif(gif_villager_attack);
 		load_gif(gif_villager_die1);
@@ -243,6 +257,12 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 
 		load_gif(gif_worker_berries_attack);
 
+		load_gif(gif_worker_fish_stand);
+		load_gif(gif_worker_fish_move);
+		load_gif(gif_worker_fish_attack);
+		load_gif(gif_worker_fish_die);
+		load_gif(gif_worker_fish_decay);
+
 		load_gif(gif_melee1_stand);
 		load_gif(gif_melee1_move);
 		load_gif(gif_melee1_attack);
@@ -255,6 +275,20 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		load_gif(gif_priest_die);
 		load_gif(gif_priest_decay);
 
+		static const int extra_ids[] = {
+			241, // berry shadow
+			412, 413, 414, 415, 416, 417, 420, 421, 422, 423, 424, 426, 427, 429,
+			436, 437, 438, 439, 442, 445, 473, 583, 584,
+			639, 647, 650, 651, 652, 653, 654, 655, 656, 659, 660,
+			661, 662, 663, 665, 666, 669, 677, 678, 679, 681, 684, 691, 692, 693, 694
+		};
+		std::set<int> ids(building_slps());
+		ids.insert(std::begin(extra_ids), std::end(extra_ids));
+		for (int id : ids) {
+			extra_anims.emplace_back(id, Animation());
+			extra_anims.back().second.load(drs_graphics, pal.get(), (DrsId)id);
+		}
+
 		load_gif(gif_explode1);
 		load_gif(gif_explode2);
 
@@ -264,6 +298,8 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 
 		load_gif(gif_gold);
 		load_gif(gif_stone);
+		load_gif(gif_fish);
+		load_gif(gif_fish_shore);
 
 #define load_img(id) img_ ##id.load(pal.get(), drs_graphics.open_slp(DrsId::ent_ ##id), 0, 0, DrsId::ent_ ##id)
 
@@ -297,8 +333,10 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		add_gifs(p, gif_menu_btn_small0, DrsId::gif_menu_btn_small0);
 		add_gifs(p, gif_menu_btn_medium0, DrsId::gif_menu_btn_medium0);
 		add_gifs(p, gif_menubar0, DrsId::gif_menubar0);
-		gif(gif_building_icons);
+		for (int culture = 0; culture < 4; ++culture)
+			add_gifs(p, gif_building_icons[culture], (DrsId)(50704 + culture));
 		gif(gif_task_icons);
+		gif(gif_tech_icons);
 		gif(gif_unit_icons);
 		gif(gif_hpbar);
 
@@ -311,11 +349,6 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		add_gifs(p, trn_water, DrsId::trn_water);
 		add_gifs(p, trn_deepwater, DrsId::trn_deepwater);
 
-		add_gifs(p, bld_town_center, DrsId::bld_town_center);
-		add_gifs(p, bld_town_center_player, DrsId::bld_town_center_player);
-
-		add_gifs(p, bld_barracks, DrsId::bld_barracks);
-
 		gif(gif_bld_fire1);
 		gif(gif_bld_fire2);
 		gif(gif_bld_fire3);
@@ -326,6 +359,9 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		add_gifs(p, gif_bird2_glide, DrsId::gif_bird2_glide);
 
 		add_gifs(p, gif_villager_stand, DrsId::gif_villager_stand);
+		add_gifs(p, gif_villager_build_stand, DrsId::gif_villager_build_stand);
+		add_gifs(p, gif_villager_build, DrsId::gif_villager_build);
+		add_gifs(p, gif_villager_build_move, DrsId::gif_villager_build_move);
 		add_gifs(p, gif_villager_move, DrsId::gif_villager_move);
 		add_gifs(p, gif_villager_attack, DrsId::gif_villager_attack);
 		add_gifs(p, gif_villager_die1, DrsId::gif_villager_die1);
@@ -347,6 +383,12 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 
 		gif(gif_worker_berries_attack);
 
+		gif(gif_worker_fish_stand);
+		gif(gif_worker_fish_move);
+		gif(gif_worker_fish_attack);
+		gif(gif_worker_fish_die);
+		gif(gif_worker_fish_decay);
+
 		add_gifs(p, gif_melee1_stand, DrsId::gif_melee1_stand);
 		add_gifs(p, gif_melee1_move, DrsId::gif_melee1_move);
 		add_gifs(p, gif_melee1_attack, DrsId::gif_melee1_attack);
@@ -358,6 +400,8 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		add_gifs(p, gif_priest_attack, DrsId::gif_priest_attack);
 		add_gifs(p, gif_priest_die, DrsId::gif_priest_die);
 		add_gifs(p, gif_priest_decay, DrsId::gif_priest_decay);
+		for (auto &kv : extra_anims)
+			add_gifs(p, kv.second, (DrsId)kv.first);
 
 		gif(gif_moveto);
 		gif(gif_explode1);
@@ -370,6 +414,8 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 
 		gif(gif_gold);
 		gif(gif_stone);
+		gif(gif_fish);
+		gif(gif_fish_shore);
 
 		img(desert_tree1);
 		img(desert_tree2);
@@ -387,7 +433,7 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 #undef gif
 
 		// pack images
-		GLint size = std::min(5120, eng.gl().max_texture_size);
+		GLint size = std::min(16384, eng.gl().max_texture_size);
 		ts_ui = p.collect(size, size);
 	}
 
@@ -395,7 +441,6 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 	sfx(ui_click);
 	sfx(hud_click);
 	sfx(chat);
-	sfx(player_resign);
 	sfx(gameover_victory);
 	sfx(gameover_defeat);
 	sfx(queue_error);
@@ -470,12 +515,34 @@ void Assets::load_audio(Engine &eng, UI_TaskInfo &info) {
 	sfx(villager_attack1);
 	sfx(villager_attack2);
 	sfx(villager_attack3);
+	sfx(villager_attack4);
 	sfx(villager_spawn);
 	sfx(worker_wood_attack);
 	sfx(worker_miner_attack);
 	sfx(worker_berries_attack);
 
 	sfx(melee_spawn);
+	sfx(melee_attack1);
+	sfx(melee_attack2);
+	sfx(melee_attack3);
+	sfx(melee_attack4);
+
+	sfx(archer_attack1);
+	sfx(archer_attack2);
+	sfx(archer_attack3);
+	sfx(archer_attack4);
+
+	sfx(cavalry_attack1);
+	sfx(cavalry_attack2);
+	sfx(elephant_attack);
+
+	sfx(siege_attack1);
+	sfx(siege_attack2);
+	sfx(siege_attack3);
+
+	sfx(ship_attack);
+
+	sfx(player_resign);
 
 	sfx(priest);
 	sfx(priest_attack1);

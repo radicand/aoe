@@ -169,6 +169,9 @@ enum class DrsId {
 	gif_bird2_glide_shadow = 520,
 
 	gif_villager_stand = 418,
+	gif_villager_build_stand = 419,
+	gif_villager_build = 628,
+	gif_villager_build_move = 658,
 	gif_villager_move = 657,
 	gif_villager_attack = 224,
 	gif_villager_die1 = 314,
@@ -190,6 +193,12 @@ enum class DrsId {
 
 	gif_worker_berries_attack = 632,
 
+	gif_worker_fish_stand = 431,
+	gif_worker_fish_move = 671,
+	gif_worker_fish_attack = 631,
+	gif_worker_fish_die = 327,
+	gif_worker_fish_decay = 389,
+
 	gif_melee1_stand = 425,
 	gif_melee1_move = 664,
 	gif_melee1_attack = 212,
@@ -204,6 +213,7 @@ enum class DrsId {
 
 	gif_building_icons = 50704,
 	gif_task_icons = 50721,
+	gif_tech_icons = 50729,
 	gif_unit_icons = 50730,
 	gif_moveto = 50405,
 	gif_explode1 = 409,
@@ -212,6 +222,18 @@ enum class DrsId {
 	bld_town_center = 280,
 	bld_town_center_player = 230,
 	bld_barracks = 254,
+	bld_barracks_player = 229,
+	bld_house = 218,
+	bld_house_player = 233,
+	bld_house_build = 489,
+	bld_granary = 20,
+	bld_granary_player = 39,
+	bld_storage = 527,
+	bld_storage_player = 235,
+	bld_dock = 355,
+	bld_dock_player = 231,
+	bld_dock_build = 356,
+	bld_foundation_3x3 = 261,
 	bld_debris = 155,
 
 	gif_bld_fire1 = 2,
@@ -221,6 +243,8 @@ enum class DrsId {
 	ent_berries = 240,
 	gif_gold = 481,
 	gif_stone = 622,
+	gif_fish = 458,
+	gif_fish_shore = 594,
 	ent_desert_tree1 = 463,
 	ent_desert_tree2 = 464,
 	ent_desert_tree3 = 465,
@@ -268,18 +292,38 @@ enum class DrsId {
 	sfx_villager_attack1 = 5138,
 	sfx_villager_attack2 = 5139,
 	sfx_villager_attack3 = 5140,
+	sfx_villager_attack4 = 5105,
 	sfx_villager_spawn = 5166,
 	sfx_worker_wood_attack = 5048,
 	sfx_worker_miner_attack = 5159,
 	sfx_worker_berries_attack = 5085,
 
 	sfx_melee_spawn = 5144,
+	sfx_melee_attack1 = 5191,
+	sfx_melee_attack2 = 5190,
+	sfx_melee_attack3 = 5193,
+	sfx_melee_attack4 = 5116,
+
+	sfx_archer_attack1 = 5009,
+	sfx_archer_attack2 = 5010,
+	sfx_archer_attack3 = 5011,
+	sfx_archer_attack4 = 5012,
+
+	sfx_cavalry_attack1 = 5111,
+	sfx_cavalry_attack2 = 5112,
+	sfx_elephant_attack = 5070,
+
+	sfx_siege_attack1 = 5018,
+	sfx_siege_attack2 = 5019,
+	sfx_siege_attack3 = 5021,
+
+	sfx_ship_attack = 5028,
 
 	sfx_priest = 5165,
 	sfx_priest_attack1 = 5050,
 	sfx_priest_attack2 = 5051,
 
-	sfx_player_resign = 50306,
+	sfx_player_resign = 5193, // sound 6 (sword4.wav) in SOUNDS.DRS
 	sfx_gameover_victory = 50320,
 	sfx_gameover_defeat = 50321,
 	sfx_queue_error = 50303,
@@ -425,6 +469,7 @@ public:
 	std::string find(StrId);
 	/** Try to localise text given by \a id or return \a def when not found. */
 	std::string find(StrId id, const std::string &def);
+	std::string find_id(unsigned id, const std::string &def);
 private:
 	void civ_add(PE &dll, res_id&, StrId);
 };

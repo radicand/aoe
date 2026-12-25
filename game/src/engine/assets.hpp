@@ -28,6 +28,9 @@ public:
 	IdPoolRef at(unsigned color, unsigned idx) const;
 	IdPoolRef try_at(unsigned color, unsigned idx) const;
 	IdPoolRef try_at(unsigned idx) const;
+
+	/** Number of images per player. */
+	unsigned count() const;
 };
 
 class Animation final {

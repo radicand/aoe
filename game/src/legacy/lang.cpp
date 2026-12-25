@@ -56,6 +56,19 @@ void LanguageData::load(PE &dll) {
 
 	loadstr(StrId::btn_cancel);
 
+	for (unsigned id : {
+		3001u, 3002u, 3003u, 3004u, 3005u, 3013u, 3014u, 4202u, 4203u, 4204u, 4301u, 4302u, 4303u, 4304u,
+		6002u, 6008u, 6010u, 6012u, 6013u, 6015u, 6016u, 6017u,
+		6083u, 6088u, 6106u, 6107u, 6117u, 6119u, 6131u, 6132u, 6153u, 6154u,
+		6160u, 6162u, 6170u, 6171u, 6172u, 6173u, 6174u, 6175u, 6176u, 6177u, 6178u, 6179u,
+		6180u, 6181u, 6182u, 6183u, 6184u, 6185u, 6186u, 6187u, 6188u, 6189u, 6190u, 6192u, 6193u, 6195u,
+		6255u, 6297u, 6298u, 6299u, 6300u, 6334u, 6335u, 6337u, 6338u, 6339u, 6340u, 6341u, 6342u,
+		8009u, 8010u, 8015u, 8048u, 8055u, 8063u, 8064u, 8065u,
+		39465u, 39472u, 39547u, 39552u, 39569u, 39570u, 39581u, 39583u, 39596u, 39607u, 39618u,
+		39624u, 39626u, 39656u, 39657u, 39659u, 39719u, 39761u, 39762u, 39763u, 39764u, 39798u
+	})
+		tbl[(StrId)id] = dll.load_string(id);
+
 	// ages
 	age_names.emplace_back(loadstr(StrId::age_nomad));
 	age_names.emplace_back(loadstr(StrId::age_stone));
@@ -91,6 +104,13 @@ std::string LanguageData::find(StrId id) {
 std::string LanguageData::find(StrId id, const std::string &def) {
 	auto it = tbl.find(id);
 	return it == tbl.end() ? def : it->second;
+}
+
+std::string LanguageData::find_id(unsigned id, const std::string &def) {
+	auto it = tbl.find((StrId)id);
+	if (it == tbl.end() || it->second.empty() || it->second == "???")
+		return def;
+	return it->second;
 }
 
 }

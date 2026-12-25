@@ -135,9 +135,16 @@ bool Image::load(const SDL_Palette *pal, const Slp &slp, unsigned index, unsigne
 					pixels[y * p + x++] = cmd.at(++cmdpos);
 
 				break;
+				// shadow: ASMDraw_Sprite blackens every other pixel
+			case 0x0b:
+				count = cmd_or_next(cmd, cmdpos, 4);
+
+				for (; count; --count, ++x)
+					pixels[y * p + x] = (x + y) & 1 ? 246 : 0;
+
+				break;
 				// block skip
 			case 0x0d:
-			case 0x0b:
 			case 0x09:
 			case 0x05:
 			case 0x01:
