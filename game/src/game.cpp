@@ -13,14 +13,19 @@ std::map<EntityType, SfxId> spawn_sfx{
 	{EntityType::melee1, SfxId::melee_spawn} };
 
 Game::Game()
-	: m(), t(), players(), entities(), entities_spawned(), entities_killed()
+	: m(), t(), players(), entities(), active_refs(), dirty_refs(), killed_refs()
+	, entities_full_sync(true), entities_spawned(), entities_killed()
 	, particles(), particles_spawned()
-	, modflags((unsigned)-1), ticks(0), team_won(0), running(false) {}
+	, modflags((unsigned)-1), ticks(0), team_won(0), local_player(0), running(false) {}
 
 void Game::resize(const ScenarioSettings &scn) {
 	std::lock_guard<std::mutex> lk(m);
 	// nuke entities
 	entities.clear();
+	active_refs.clear();
+	dirty_refs.clear();
+	killed_refs.clear();
+	entities_full_sync = true;
 	entities_spawned.clear();
 	entities_killed.clear();
 
@@ -69,18 +74,30 @@ PlayerView Game::pv(unsigned idx) {
 
 void Game::imgtick(unsigned n) {
 	ZoneScoped;
-	for (const Entity &e : entities) {
-		Entity &ent = const_cast<Entity&>(e);
-		if (!ent.imgtick(n)) {
+	unsigned lp = local_player.load(std::memory_order_relaxed);
+	for (auto it = active_refs.begin(); it != active_refs.end();) {
+		auto eit = entities.find(*it);
+		if (eit == entities.end()) {
+			it = active_refs.erase(it);
+			continue;
+		}
+		Entity &ent = const_cast<Entity&>(*eit);
+		uint16_t old_sub = ent.subimage;
+		bool old_flip = ent.xflip;
+		bool done = ent.imgtick(n);
+		if (ent.subimage != old_sub || ent.xflip != old_flip) {
+			dirty_refs.emplace(ent.ref);
+			modflags |= (unsigned)GameMod::entities;
+		}
+		if (!done && ent.playerid == lp) {
 			std::optional<SfxId> sfx(ent.sfxtick());
 			if (sfx.has_value()) {
 				EngineView ev;
 				ev.play_sfx(sfx.value());
 			}
 		}
+		++it;
 	}
-
-	modflags |= (unsigned)GameMod::entities;
 
 	bool changed = !particles.empty();
 
@@ -111,6 +128,15 @@ void Game::terrain_set(const std::vector<uint16_t> &tiles, const std::vector<uin
 void Game::entities_set(std::set<Entity> &&ent) {
 	lock lk(m);
 	entities = ent;
+	active_refs.clear();
+	for (const Entity &e : entities) {
+		if (!is_resource(e.type))
+			active_refs.emplace(e.ref);
+	}
+	dirty_refs.clear();
+	killed_refs.clear();
+	entities_full_sync = true;
+	modflags |= (unsigned)GameMod::entities;
 }
 
 void Game::set_players(const std::vector<PlayerSetting> &lst) {
@@ -132,6 +158,8 @@ void Game::set_player_score(unsigned idx, const NetPlayerScore &ps) {
 
 		p.score = ps.score;
 		p.military = ps.military;
+		if (ps.age)
+			p.age = ps.age;
 		p.alive = ps.alive;
 	}
 
@@ -147,6 +175,23 @@ void Game::set_player_resources(unsigned idx, const Resources &res) {
 	modflags |= (unsigned)GameMod::players;
 }
 
+void Game::set_player_status(unsigned idx, const PlayerView &status) {
+	std::lock_guard<std::mutex> lk(m);
+
+	PlayerView &p = players.at(idx);
+	p.res = status.res;
+	p.age = status.age;
+	p.pop = status.pop;
+	p.pop_cap = status.pop_cap;
+	for (unsigned i = 0; i < 4; ++i)
+		p.techs[i] = status.techs[i];
+	p.steroids = status.steroids;
+	p.explored = status.explored;
+	p.no_fog = status.no_fog;
+
+	modflags |= (unsigned)GameMod::players;
+}
+
 void Game::player_died(unsigned pos) {
 	std::lock_guard<std::mutex> lk(m);
 
@@ -158,6 +203,10 @@ void Game::entity_add(const EntityView &ev) {
 	std::lock_guard<std::mutex> lk(m);
 
 	entities.emplace(ev);
+	if (!is_resource(ev.type))
+		active_refs.emplace(ev.ref);
+	killed_refs.erase(ev.ref);
+	dirty_refs.emplace(ev.ref);
 	modflags |= (unsigned)GameMod::entities;
 }
 
@@ -165,6 +214,10 @@ void Game::entity_spawn(const EntityView &ev) {
 	std::lock_guard<std::mutex> lk(m);
 
 	entities.emplace(ev);
+	if (!is_resource(ev.type))
+		active_refs.emplace(ev.ref);
+	killed_refs.erase(ev.ref);
+	dirty_refs.emplace(ev.ref);
 	entities_spawned.emplace(ev.ref);
 	modflags |= (unsigned)GameMod::entities;
 }
@@ -177,9 +230,8 @@ void Game::particle_spawn(const Particle &p) {
 	modflags |= (unsigned)GameMod::particles;
 }
 
-void Game::entity_update(const EntityView &ev) {
+void Game::entity_update_locked(const EntityView &ev) {
 	EntityView v(ev);
-	std::lock_guard<std::mutex> lk(m);
 
 	bool statechange = false;
 	auto it = entities.find(v);
@@ -212,7 +264,26 @@ void Game::entity_update(const EntityView &ev) {
 	// if the entity's state changed, its subimage is zero, which is usually wrong. force recomputing fixes that
 	const_cast<Entity&>(*p.first).imgtick(0);
 
+	if (!is_resource(v.type))
+		active_refs.emplace(v.ref);
+	else
+		active_refs.erase(v.ref);
+	killed_refs.erase(v.ref);
+	dirty_refs.emplace(v.ref);
 	modflags |= (unsigned)GameMod::entities;
+}
+
+void Game::entity_update(const EntityView &ev) {
+	std::lock_guard<std::mutex> lk(m);
+	entity_update_locked(ev);
+}
+
+void Game::entities_update_batch(const std::vector<EntityView> &evs) {
+	if (evs.empty())
+		return;
+	std::lock_guard<std::mutex> lk(m);
+	for (const EntityView &ev : evs)
+		entity_update_locked(ev);
 }
 
 bool Game::entity_kill(IdPoolRef ref) {
@@ -224,6 +295,9 @@ bool Game::entity_kill(IdPoolRef ref) {
 
 	//entities_killed.emplace_back(*it);
 	entities.erase(it);
+	active_refs.erase(ref);
+	dirty_refs.erase(ref);
+	killed_refs.emplace(ref);
 
 	modflags |= (unsigned)GameMod::entities;
 
@@ -233,7 +307,7 @@ bool Game::entity_kill(IdPoolRef ref) {
 GameView::GameView()
 	: t(), entities(), entities_spawned(), entities_killed()
 	, particles(), particles_spawned()
-	, players(), players_died() {}
+	, players(), players_died(), ticks(0) {}
 
 bool GameView::try_read(Game &g, bool reset) {
 	ZoneScoped;
@@ -255,9 +329,10 @@ bool GameView::try_read(Game &g, bool reset) {
 		players_alive.emplace_back(pv.alive);
 
 	players = g.players;
+	ticks = g.ticks;
 
 	for (unsigned i = 0; i < std::min(size, g.players.size()); ++i) {
-		if (players_alive[i] != g.players[i].alive)
+		if (players_alive[i] && !g.players[i].alive)
 			players_died.emplace_back(i);
 
 		players[i].alive = g.players[i].alive;
@@ -268,11 +343,28 @@ bool GameView::try_read(Game &g, bool reset) {
 	// end todo
 
 	if (g.modflags & (unsigned)GameMod::entities) {
-		entities = g.entities;
+		if (g.entities_full_sync) {
+			entities = g.entities;
+			if (reset)
+				g.entities_full_sync = false;
+		} else {
+			for (IdPoolRef ref : g.killed_refs)
+				entities.erase(ref);
+			for (IdPoolRef ref : g.dirty_refs) {
+				auto src = g.entities.find(ref);
+				auto dst = entities.find(ref);
+				if (dst != entities.end())
+					entities.erase(dst);
+				if (src != g.entities.end())
+					entities.emplace(*src);
+			}
+		}
 		entities_spawned = g.entities_spawned;
 		entities_killed = g.entities_killed;
 
 		if (reset) {
+			g.killed_refs.clear();
+			g.dirty_refs.clear();
 			g.entities_spawned.clear();
 			g.entities_killed.clear();
 		}
