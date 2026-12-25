@@ -38,7 +38,7 @@ void Config::reset() {
 	path.clear();
 	game_dir.clear();
 	autostart = false;
-	music_volume = sfx_volume = SDL_MIX_MAXVOLUME;
+	music_volume = sfx_volume = 1.0;
 }
 
 ipStatus Config::load(const std::string &path) {

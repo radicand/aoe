@@ -1,10 +1,13 @@
 #include "audio.hpp"
 
+#include <fluidsynth.h>
+
 #include <cctype>
 #include <cmath> // log, round
 #include <algorithm> // clamp
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 #include <array>
 #include <fstream>
@@ -17,13 +20,13 @@
 
 #define SAMPLING_FREQ 48000
 #define NUM_CHANNELS 2
+#define NUM_SFX_CHANNELS 24
 
 #pragma clang diagnostic ignored "-Wswitch"
 
 namespace aoe {
 
 static const double exp_base = 5.0;
-static const double scale = SDL_MIX_MAXVOLUME;
 
 static const std::map<SfxId, SfxPriority> prios = {
 	{SfxId::gameover_defeat, SfxPriority::high},
@@ -44,93 +47,275 @@ static const std::map<SfxId, SfxPriority> prios = {
 	{SfxId::bld_die_random, SfxPriority::medium},
 };
 
-static inline int exponential_to_linear(double y)
+static inline float exponential_to_gain(double y)
 {
 	y = std::clamp(0.0, y, 1.0);
 	double x = log(y * (exp_base - 1.0) + 1.0) / log(exp_base);
-	return std::clamp(0, (int)round(x * scale), SDL_MIX_MAXVOLUME);
+	return (float)std::clamp(0.0, x, 1.0);
 }
 
-static inline double linear_to_exponential(double y)
-{
-	double x = std::clamp<double>(0, y, scale) / scale;
-	return (pow(exp_base, x) - 1.0) / (exp_base - 1.0);
+static bool ends_with_ci(const std::string &s, const char *suffix) {
+	size_t n = strlen(suffix);
+	if (s.size() < n)
+		return false;
+	for (size_t i = 0; i < n; ++i) {
+		if (std::tolower((unsigned char)s[s.size() - n + i]) != std::tolower((unsigned char)suffix[i]))
+			return false;
+	}
+	return true;
 }
 
-Audio::Audio() : freq(0), channels(0), format(0), music(nullptr, Mix_FreeMusic)
-, enable_music(true), enable_sound(true)
-, music_vol(0.3f), sfx_vol(0.5f)
-, music_file(), playlist(), playlist_i(0), playlist_on(false)
-, m_mix(), taunts(), sfx(), jukebox(), play_taunts(true)
+static bool load_wav_from_memory(const void *data, size_t size, WavClip &out, std::string &err) {
+	SDL_IOStream *io = SDL_IOFromConstMem(data, size);
+	if (!io) {
+		err = SDL_GetError();
+		return false;
+	}
+	SDL_AudioSpec spec{};
+	Uint8 *buf = nullptr;
+	Uint32 len = 0;
+	if (!SDL_LoadWAV_IO(io, true, &spec, &buf, &len)) {
+		err = SDL_GetError();
+		return false;
+	}
+	out.spec = spec;
+	out.pcm.assign(buf, buf + len);
+	SDL_free(buf);
+	return true;
+}
+
+static bool load_wav_from_file(const char *path, WavClip &out, std::string &err) {
+	SDL_AudioSpec spec{};
+	Uint8 *buf = nullptr;
+	Uint32 len = 0;
+	if (!SDL_LoadWAV(path, &spec, &buf, &len)) {
+		err = SDL_GetError();
+		return false;
+	}
+	out.spec = spec;
+	out.pcm.assign(buf, buf + len);
+	SDL_free(buf);
+	return true;
+}
+
+Audio::Audio()
+	: freq(0), channels(0), format(SDL_AUDIO_UNKNOWN), device(0)
+	, m_music(), music_stream(nullptr)
+	, fluid_settings(nullptr), fluid_synth(nullptr), fluid_player(nullptr)
+	, music_loaded(false), music_playing(false), music_is_wav(false)
+	, music_wav(), music_wav_pos(0), music_loops(0), soundfont_path()
+	, enable_music(true), enable_sound(true)
+	, music_vol(0.3f), sfx_vol(0.5f)
+	, music_file(), playlist(), playlist_i(0), playlist_on(false)
+	, m_mix(), sfx_channels(), play_seq(0), taunts(), sfx(), jukebox(), play_taunts(true)
 {
 }
 
 Audio::~Audio() {
-	close();
+	shutdown();
 }
 
 void Audio::open(int chunksz) {
-	open(SAMPLING_FREQ, MIX_DEFAULT_FORMAT, NUM_CHANNELS, chunksz);
+	open(SAMPLING_FREQ, SDL_AUDIO_F32, NUM_CHANNELS, chunksz);
 }
 
-void Audio::open(int freq, Uint16 format, int channels, int chunksz) {
-	int flags = MIX_INIT_MP3;
-	int ret;
+void Audio::open(int freq, SDL_AudioFormat format, int channels, int /*chunksz*/) {
+	if (!SDL_InitSubSystem(SDL_INIT_AUDIO))
+		throw std::runtime_error(std::string("SDL audio init failed: ") + SDL_GetError());
 
-	if (((ret = Mix_Init(flags)) & flags) != flags) {
-		const char *msg = Mix_GetError();
-		if (msg)
-			throw std::runtime_error(std::string("Mix: Could not initialize audio: ") + msg);
-		else
-			throw std::runtime_error("Mix: Could not initialize audio: unknown error");
+	SDL_AudioSpec spec{};
+	spec.freq = freq;
+	spec.format = format;
+	spec.channels = channels;
+
+	device = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec);
+	if (!device)
+		throw std::runtime_error(std::string("SDL_OpenAudioDevice failed: ") + SDL_GetError());
+
+	SDL_AudioSpec dev_spec{};
+	int sample_frames = 0;
+	if (SDL_GetAudioDeviceFormat(device, &dev_spec, &sample_frames)) {
+		this->freq = dev_spec.freq;
+		this->channels = dev_spec.channels;
+		this->format = dev_spec.format;
+		printf("freq=%d, channels=%d, format=0x%X\n", dev_spec.freq, dev_spec.channels, (unsigned)dev_spec.format);
+	} else {
+		this->freq = freq;
+		this->channels = channels;
+		this->format = format;
 	}
 
-	if (Mix_OpenAudio(freq, format, channels, chunksz) == -1)
-		throw std::runtime_error(std::string("Mix: Could not initialize audio: ") + Mix_GetError());
-
+	// SoundFont discovery (used for MIDI music)
+	if (const char *env_sf = std::getenv("SDL_SOUNDFONTS"); env_sf && env_sf[0]) {
+		soundfont_path = env_sf;
+	} else {
 #ifdef __APPLE__
-	if (!std::getenv("SDL_SOUNDFONTS")) {
 		static const char *gm_dls = "/System/Library/Components/CoreAudio.component/Contents/Resources/gs_instruments.dls";
 		if (std::ifstream(gm_dls, std::ios::binary).good())
-			Mix_SetSoundFonts(gm_dls);
-	}
+			soundfont_path = gm_dls;
 #endif
+	}
 
-	if (Mix_QuerySpec(&freq, &format, &channels))
-		printf("freq=%d, channels=%d, format=0x%X\n", freq, channels, format);
+	// Create FluidSynth instance if a soundfont is available
+	if (!soundfont_path.empty()) {
+		fluid_settings = new_fluid_settings();
+		if (fluid_settings) {
+			fluid_settings_setnum(fluid_settings, "synth.sample-rate", (double)SAMPLING_FREQ);
+			fluid_settings_setint(fluid_settings, "synth.cpu-cores", 1);
+			fluid_synth = new_fluid_synth(fluid_settings);
+			if (fluid_synth) {
+				if (fluid_synth_sfload(fluid_synth, soundfont_path.c_str(), 1) == FLUID_FAILED) {
+					fprintf(stderr, "Audio: failed to load soundfont: %s\n", soundfont_path.c_str());
+					delete_fluid_synth(fluid_synth);
+					fluid_synth = nullptr;
+				}
+			}
+		}
+	}
 
-	// TODO subject to change: make config setting
-	if (channels < 24)
-		channels = 24;
+	// Music stream (stereo float32 at SAMPLING_FREQ)
+	SDL_AudioSpec music_spec{ SDL_AUDIO_F32, NUM_CHANNELS, SAMPLING_FREQ };
+	music_stream = SDL_CreateAudioStream(&music_spec, &dev_spec);
+	if (music_stream) {
+		SDL_SetAudioStreamGain(music_stream, exponential_to_gain(music_vol));
+		SDL_SetAudioStreamGetCallback(music_stream, &Audio::music_callback, this);
+		SDL_BindAudioStream(device, music_stream);
+	}
 
-	Mix_AllocateChannels(channels);
+	// Allocate SFX channel pool with priority groups
+	int n_ch = std::max(NUM_SFX_CHANNELS, channels);
+	int high_end = (int)(n_ch * 0.2);
+	int med_end = (int)(n_ch * 0.75);
+	sfx_channels.resize((size_t)n_ch);
+	float gain = exponential_to_gain(sfx_vol);
+	for (int i = 0; i < n_ch; ++i) {
+		SfxChannel &ch = sfx_channels[(size_t)i];
+		if (i < high_end)
+			ch.prio = SfxPriority::high;
+		else if (i < med_end)
+			ch.prio = SfxPriority::medium;
+		else
+			ch.prio = SfxPriority::low;
 
-	// NOTE 'to' channel is inclusive
-	int from = 0, to = (int)(channels * 0.2);
-	Mix_GroupChannels(from, to, (int)SfxPriority::high);
-	from = to; to = (int)(channels * 0.75);
-	Mix_GroupChannels(from, to, (int)SfxPriority::medium);
-	from = to; to = channels;
-	Mix_GroupChannels(from, to, (int)SfxPriority::low);
+		ch.stream = SDL_CreateAudioStream(&music_spec, &dev_spec);
+		if (ch.stream) {
+			SDL_SetAudioStreamGain(ch.stream, gain);
+			SDL_BindAudioStream(device, ch.stream);
+		}
+	}
 
-	this->channels = channels;
-	this->format = format;
-	this->freq = freq;
+	SDL_ResumeAudioDevice(device);
 }
 
-void Audio::close() {
-	if (is_open()) {
-		music.reset();
-		Mix_Quit();
-		freq = 0;
+void Audio::shutdown() {
+	if (!is_open())
+		return;
+
+	{
+		std::lock_guard<std::mutex> lk(m_music);
+		stop_music_locked();
+		if (music_stream) {
+			SDL_SetAudioStreamGetCallback(music_stream, nullptr, nullptr);
+			SDL_DestroyAudioStream(music_stream);
+			music_stream = nullptr;
+		}
+		if (fluid_player) {
+			delete_fluid_player(fluid_player);
+			fluid_player = nullptr;
+		}
+		if (fluid_synth) {
+			delete_fluid_synth(fluid_synth);
+			fluid_synth = nullptr;
+		}
+		if (fluid_settings) {
+			delete_fluid_settings(fluid_settings);
+			fluid_settings = nullptr;
+		}
+	}
+
+	{
+		std::lock_guard<std::mutex> lk(m_mix);
+		for (SfxChannel &ch : sfx_channels) {
+			if (ch.stream) {
+				SDL_DestroyAudioStream(ch.stream);
+				ch.stream = nullptr;
+			}
+		}
+		sfx_channels.clear();
+		taunts.clear();
+		sfx.clear();
+	}
+
+	SDL_CloseAudioDevice(device);
+	device = 0;
+	freq = 0;
+	channels = 0;
+	format = SDL_AUDIO_UNKNOWN;
+	SDL_QuitSubSystem(SDL_INIT_AUDIO);
+}
+
+void SDLCALL Audio::music_callback(void *userdata, SDL_AudioStream *stream, int additional_amount, int /*total_amount*/) {
+	if (!userdata || additional_amount <= 0)
+		return;
+	static_cast<Audio*>(userdata)->fill_music(stream, additional_amount);
+}
+
+void Audio::fill_music(SDL_AudioStream *stream, int additional_amount) {
+	std::unique_lock<std::mutex> lk(m_music, std::try_to_lock);
+	if (!lk.owns_lock() || !music_playing || !enable_music)
+		return;
+
+	if (music_is_wav) {
+		const size_t total = music_wav.pcm.size();
+		if (total == 0) {
+			music_playing = false;
+			return;
+		}
+		int needed = additional_amount;
+		while (needed > 0 && music_playing) {
+			if (music_wav_pos >= total) {
+				if (music_loops < 0) {
+					music_wav_pos = 0;
+				} else if (music_loops > 0) {
+					--music_loops;
+					music_wav_pos = 0;
+				} else {
+					music_playing = false;
+					break;
+				}
+			}
+			size_t avail = total - music_wav_pos;
+			size_t chunk = std::min<size_t>((size_t)needed, avail);
+			SDL_PutAudioStreamData(stream, music_wav.pcm.data() + music_wav_pos, (int)chunk);
+			music_wav_pos += chunk;
+			needed -= (int)chunk;
+		}
+		return;
+	}
+
+	if (!fluid_synth || !fluid_player)
+		return;
+
+	const int bytes_per_frame = (int)(sizeof(float) * NUM_CHANNELS);
+	int frames = (additional_amount + bytes_per_frame - 1) / bytes_per_frame;
+	if (frames <= 0)
+		return;
+
+	std::vector<float> buf((size_t)frames * NUM_CHANNELS, 0.0f);
+	if (fluid_synth_write_float(fluid_synth, frames, buf.data(), 0, 2, buf.data(), 1, 2) == FLUID_OK) {
+		SDL_PutAudioStreamData(stream, buf.data(), frames * bytes_per_frame);
+	}
+
+	if (fluid_player_get_status(fluid_player) == FLUID_PLAYER_DONE) {
+		music_playing = false;
 	}
 }
 
 void Audio::load(IniParser &ini) {
 	const char *section = "audio";
 
-	music_vol = std::clamp(0.0, ini.get_or_default(section, "music_volume", 0.3), 1.0);
-	sfx_vol = std::clamp(0.0, ini.get_or_default(section, "sounds_volume", 0.5), 1.0);
+	music_vol = (float)std::clamp(0.0, ini.get_or_default(section, "music_volume", 0.3), 1.0);
+	sfx_vol = (float)std::clamp(0.0, ini.get_or_default(section, "sounds_volume", 0.5), 1.0);
 
 	set_music_volume(music_vol);
 	set_sound_volume(sfx_vol);
@@ -143,26 +328,35 @@ void Audio::load(IniParser &ini) {
 }
 
 void Audio::set_music_volume(double v) {
-	music_vol = v;
-	int vol = exponential_to_linear(v);
-	Mix_VolumeMusic(vol);
+	music_vol = (float)std::clamp(0.0, v, 1.0);
+	float gain = exponential_to_gain(music_vol);
+	std::lock_guard<std::mutex> lk(m_music);
+	if (music_stream)
+		SDL_SetAudioStreamGain(music_stream, gain);
 }
 
 void Audio::set_sound_volume(double v) {
-	sfx_vol = v;
-	int vol = exponential_to_linear(sfx_vol);
-	Mix_Volume(-1, vol);
+	sfx_vol = (float)std::clamp(0.0, v, 1.0);
+	float gain = exponential_to_gain(sfx_vol);
+	std::lock_guard<std::mutex> lk(m_mix);
+	for (SfxChannel &ch : sfx_channels) {
+		if (ch.stream)
+			SDL_SetAudioStreamGain(ch.stream, gain);
+	}
 }
 
 void Audio::panic() {
+	stop_music();
 	std::lock_guard<std::mutex> lk(m_mix);
-	Mix_HaltMusic();
-	Mix_HaltChannel(-1);
+	for (SfxChannel &ch : sfx_channels) {
+		if (ch.stream)
+			SDL_ClearAudioStream(ch.stream);
+	}
 }
 
 void Audio::reset() {
 	panic();
-
+	std::lock_guard<std::mutex> lk(m_mix);
 	taunts.clear();
 	sfx.clear();
 }
@@ -188,27 +382,94 @@ static std::string music_track_path(const std::string &dir, unsigned n) {
 	return {};
 }
 
+void Audio::stop_music_locked() {
+	music_playing = false;
+	if (fluid_player) {
+		fluid_player_stop(fluid_player);
+		delete_fluid_player(fluid_player);
+		fluid_player = nullptr;
+	}
+	if (fluid_synth)
+		fluid_synth_all_notes_off(fluid_synth, -1);
+	if (music_stream)
+		SDL_ClearAudioStream(music_stream);
+}
+
+bool Audio::start_midi_locked(const char *file, int loops) {
+	if (!fluid_synth)
+		return false;
+
+	stop_music_locked();
+
+	fluid_player = new_fluid_player(fluid_synth);
+	if (!fluid_player)
+		return false;
+
+	if (fluid_player_add(fluid_player, file) != FLUID_OK) {
+		fprintf(stderr, "%s: could not load MIDI: %s\n", __func__, file);
+		delete_fluid_player(fluid_player);
+		fluid_player = nullptr;
+		return false;
+	}
+
+	fluid_player_set_loop(fluid_player, loops < 0 ? -1 : loops + 1);
+	if (fluid_player_play(fluid_player) != FLUID_OK) {
+		delete_fluid_player(fluid_player);
+		fluid_player = nullptr;
+		return false;
+	}
+
+	music_is_wav = false;
+	music_loaded = true;
+	music_playing = true;
+	return true;
+}
+
 void Audio::play_music(const char *file, int loops) {
-	// file may be empty if not configured, just ignore
 	if (!file || !*file)
 		return;
 
-	// always load music even if muted. so when we unmute, it should just work
-	music.reset(Mix_LoadMUS(file));
-	if (!music.get()) {
-		fprintf(stderr, "%s: could not load music: %s\n", __func__, Mix_GetError());
+	std::lock_guard<std::mutex> lk(m_music);
+	music_file = file;
+	music_loops = loops;
+
+	if (!enable_music) {
+		// Remember track so unmuting can start it.
+		music_loaded = true;
+		music_playing = false;
 		return;
 	}
-	music_file = file;
 
-	if (enable_music)
-		Mix_PlayMusic(music.get(), loops);
+	if (ends_with_ci(music_file, ".wav")) {
+		stop_music_locked();
+		std::string err;
+		if (!load_wav_from_file(file, music_wav, err)) {
+			fprintf(stderr, "%s: could not load music wav: %s\n", __func__, err.c_str());
+			music_loaded = false;
+			return;
+		}
+		if (music_stream)
+			SDL_SetAudioStreamFormat(music_stream, &music_wav.spec, nullptr);
+		music_wav_pos = 0;
+		music_is_wav = true;
+		music_loaded = true;
+		music_playing = true;
+		return;
+	}
+
+	if (music_stream) {
+		SDL_AudioSpec music_spec{ SDL_AUDIO_F32, NUM_CHANNELS, SAMPLING_FREQ };
+		SDL_SetAudioStreamFormat(music_stream, &music_spec, nullptr);
+	}
+	if (!start_midi_locked(file, loops)) {
+		music_loaded = false;
+	}
 }
 
 void Audio::play_music(MusicId id, int loops) {
 	auto it = jukebox.find(id);
 	if (it == jukebox.end()) {
-		fprintf(stderr, "%s: cannot play music id %u: not found\n", __func__, id);
+		fprintf(stderr, "%s: cannot play music id %u: not found\n", __func__, (unsigned)id);
 		return;
 	}
 
@@ -233,8 +494,7 @@ void Audio::play_music(MusicId id, int loops) {
 	playlist.clear();
 	playlist_i = 0;
 
-	// ignore if already playing
-	if (it->second != music_file || !Mix_PlayingMusic())
+	if (it->second != music_file || !music_playing)
 		play_music(it->second.c_str(), loops);
 }
 
@@ -258,79 +518,135 @@ void Audio::tick_music() {
 		return;
 	if (!enable_music)
 		return;
-	if (Mix_PlayingMusic())
+	bool playing = false;
+	bool loaded = false;
+	{
+		std::lock_guard<std::mutex> lk(m_music);
+		playing = music_playing;
+		loaded = music_loaded;
+	}
+	if (playing)
 		return;
-	// A missing soundfont leaves the track unloaded. Retrying every frame only spam logs.
-	if (!music.get())
+	if (!loaded)
 		return;
 	next_music_track();
 }
 
 void Audio::stop_music() {
-	Mix_HaltMusic();
+	std::lock_guard<std::mutex> lk(m_music);
+	stop_music_locked();
 }
 
 void Audio::set_enable_music(bool enable) {
-	std::lock_guard<std::mutex> lk(m_mix);
-
 	if (enable) {
-		if (enable_music)
-			return;
-
-		enable_music = true;
-		// resume the gameplay playlist, otherwise restart the loaded track once
-		if (playlist_on && !playlist.empty())
-			play_music(playlist[playlist_i].c_str(), 0);
-		else if (music.get())
-			Mix_PlayMusic(music.get(), 0);
+		std::string to_play;
+		{
+			std::lock_guard<std::mutex> lk(m_music);
+			if (enable_music)
+				return;
+			enable_music = true;
+			if (playlist_on && !playlist.empty())
+				to_play = playlist[playlist_i];
+			else if (!music_file.empty())
+				to_play = music_file;
+		}
+		if (!to_play.empty())
+			play_music(to_play.c_str(), 0);
 	} else {
+		std::lock_guard<std::mutex> lk(m_music);
 		if (enable_music)
-			stop_music();
-
+			stop_music_locked();
 		enable_music = false;
 	}
 }
 
 void Audio::set_enable_sound(bool enable) {
 	std::lock_guard<std::mutex> lk(m_mix);
-
 	if (enable) {
 		enable_sound = true;
 	} else {
 		if (!enable_sound)
 			return;
-
-		Mix_HaltChannel(-1);
+		for (SfxChannel &ch : sfx_channels) {
+			if (ch.stream)
+				SDL_ClearAudioStream(ch.stream);
+		}
 		enable_sound = false;
 	}
+}
+
+void Audio::play_clip_locked(const WavClip &clip, SfxPriority prio, int loops) {
+	if (sfx_channels.empty() || clip.pcm.empty())
+		return;
+
+	auto find_free = [&](SfxPriority p) -> int {
+		for (size_t i = 0; i < sfx_channels.size(); ++i) {
+			SfxChannel &ch = sfx_channels[i];
+			if (ch.prio == p && ch.stream && SDL_GetAudioStreamQueued(ch.stream) == 0)
+				return (int)i;
+		}
+		return -1;
+	};
+
+	auto find_oldest = [&](SfxPriority p) -> int {
+		int best = -1;
+		Uint64 best_seq = UINT64_MAX;
+		for (size_t i = 0; i < sfx_channels.size(); ++i) {
+			SfxChannel &ch = sfx_channels[i];
+			if (ch.prio == p && ch.stream && ch.last_used < best_seq) {
+				best_seq = ch.last_used;
+				best = (int)i;
+			}
+		}
+		return best;
+	};
+
+	int idx = find_free(prio);
+	if (idx == -1) {
+		if (prio == SfxPriority::high) {
+			idx = find_oldest(prio);
+		} else if (prio == SfxPriority::medium) {
+			idx = find_free(SfxPriority::low);
+			if (idx == -1)
+				idx = find_oldest(prio);
+		} else {
+			return;
+		}
+	}
+	if (idx < 0)
+		return;
+
+	SfxChannel &ch = sfx_channels[(size_t)idx];
+	SDL_ClearAudioStream(ch.stream);
+	SDL_SetAudioStreamFormat(ch.stream, &clip.spec, nullptr);
+	int count = loops < 0 ? 1 : (loops + 1);
+	for (int i = 0; i < count; ++i)
+		SDL_PutAudioStreamData(ch.stream, clip.pcm.data(), (int)clip.pcm.size());
+	ch.last_used = ++play_seq;
 }
 
 void Audio::load_taunt(TauntId id, const char *file) {
 	ZoneScoped;
 
-	CI_fstream cf(file);
-	SDL_RWops *rw = SDL_RWFromFP(fdopen(cf.cf.fd, "rb"), SDL_TRUE);
-	if (rw)
-		cf.cf.fd = -1; // FIXME hack to make sure we don't double free
+	WavClip clip;
+	std::string err;
+	if (!load_wav_from_file(file, clip, err))
+		throw std::runtime_error(std::string("cannot load ") + file + ": " + err);
 
 	std::lock_guard<std::mutex> lk(m_mix);
-
-	std::unique_ptr<Mix_Chunk, decltype(&Mix_FreeChunk)> sfx(Mix_LoadWAV_RW(rw, 1), Mix_FreeChunk);
-	if (!rw || !sfx.get())
-		throw std::runtime_error(std::string("cannot load ") + file + ": " + Mix_GetError());
-
-	taunts.emplace(std::piecewise_construct, std::forward_as_tuple(id), std::forward_as_tuple(sfx.release(), Mix_FreeChunk));
+	taunts.insert_or_assign(id, std::move(clip));
 }
 
 void Audio::load_taunt(TauntId id, const std::vector<uint8_t> &data) {
 	ZoneScoped;
+
+	WavClip clip;
+	std::string err;
+	if (!load_wav_from_memory(data.data(), data.size(), clip, err))
+		throw std::runtime_error(std::string("cannot load taunt ID ") + std::to_string((unsigned)id) + ": " + err);
+
 	std::lock_guard<std::mutex> lk(m_mix);
-
-	std::unique_ptr<Mix_Chunk, decltype(&Mix_FreeChunk)> sfx(Mix_LoadWAV_RW(SDL_RWFromConstMem(data.data(), data.size()), 1), Mix_FreeChunk);
-	if (!sfx.get())
-		throw std::runtime_error(std::string("cannot load taunt ID ") + std::to_string((unsigned)id) + ": " + Mix_GetError());
-
-	taunts.emplace(std::piecewise_construct, std::forward_as_tuple(id), std::forward_as_tuple(sfx.release(), Mix_FreeChunk));
+	taunts.insert_or_assign(id, std::move(clip));
 }
 
 void Audio::play_taunt(TauntId id) {
@@ -343,11 +659,11 @@ void Audio::play_taunt(TauntId id) {
 
 	auto it = taunts.find(id);
 	if (it == taunts.end()) {
-		fprintf(stderr, "%s: cannot play taunt id %u: not found\n", __func__, id);
+		fprintf(stderr, "%s: cannot play taunt id %u: not found\n", __func__, (unsigned)id);
 		return;
 	}
 
-	Mix_PlayChannel(-1, it->second.get(), 0);
+	play_clip_locked(it->second, SfxPriority::high, 0);
 }
 
 static const std::unordered_map<std::string, TauntId> str_taunts{
@@ -399,22 +715,19 @@ static const std::unordered_map<std::string, TauntId> str_taunts{
 };
 
 std::optional<TauntId> Audio::is_taunt(const std::string &s) {
-	// filter s
 	std::string filtered;
 
-	// TODO make UTF8 friendly
 	for (char v : s) {
 		unsigned char ch = (unsigned char)(int)v;
 
 		if (isalpha(ch) || isspace(ch))
-			filtered += tolower(ch);
+			filtered += (char)tolower(ch);
 	}
 
 	auto it = str_taunts.find(filtered);
 	if (it != str_taunts.end())
 		return it->second;
 
-	// no exact match, see if it's a number
 	int v;
 	if (sscanf(s.data(), "%d", &v) == 1) {
 		unsigned idx = (unsigned)std::abs(v);
@@ -423,21 +736,19 @@ std::optional<TauntId> Audio::is_taunt(const std::string &s) {
 			return (TauntId)(idx - 1);
 	}
 
-	// TODO use levenshtein distance for typos
-
-	// seems bogus, fail
 	return std::nullopt;
 }
 
 void Audio::load_sfx(SfxId id, const std::vector<uint8_t> &data) {
 	ZoneScoped;
+
+	WavClip clip;
+	std::string err;
+	if (!load_wav_from_memory(data.data(), data.size(), clip, err))
+		throw std::runtime_error(std::string("cannot load audio ID ") + std::to_string((unsigned)id) + ": " + err);
+
 	std::lock_guard<std::mutex> lk(m_mix);
-
-	std::unique_ptr<Mix_Chunk, decltype(&Mix_FreeChunk)> sfx(Mix_LoadWAV_RW(SDL_RWFromConstMem(data.data(), data.size()), 1), Mix_FreeChunk);
-	if (!sfx.get())
-		throw std::runtime_error(std::string("cannot load audio ID ") + std::to_string((unsigned)id) + ": " + Mix_GetError());
-
-	this->sfx.emplace(std::piecewise_construct, std::forward_as_tuple(id), std::forward_as_tuple(sfx.release(), Mix_FreeChunk));
+	this->sfx.insert_or_assign(id, std::move(clip));
 }
 
 void Audio::play_sfx(SfxId id, int loops) {
@@ -451,7 +762,6 @@ void Audio::play_sfx(SfxId id, int loops) {
 	if (pit != prios.end())
 		prio = pit->second;
 
-	// check if special sfxid
 	switch (id) {
 	case SfxId::bld_die_random:
 		id = (SfxId)((unsigned)SfxId::bld_die1 + rand() % 3);
@@ -489,37 +799,11 @@ void Audio::play_sfx(SfxId id, int loops) {
 
 	auto it = sfx.find(id);
 	if (it == sfx.end()) {
-		fprintf(stderr, "%s: cannot play sfx id %d: not found\n", __func__, id);
+		fprintf(stderr, "%s: cannot play sfx id %d: not found\n", __func__, (int)id);
 		return;
 	}
 
-	Mix_Chunk *chunk = it->second.get(); // Mix_PlayChannel used to be a macro, so just in case
-	int ch = Mix_GroupAvailable((int)prio);
-	if (ch != -1) {
-		Mix_PlayChannel(ch, chunk, loops);
-		return;
-	}
-
-	switch (prio) {
-	case SfxPriority::high:
-		ch = Mix_GroupNewer((int)prio);
-		//fprintf(stderr, "%s: too many simultaneous sound effects. reusing channel %d\n", __func__, ch);
-		Mix_PlayChannel(ch, chunk, loops);
-		break;
-	case SfxPriority::medium:
-		// check if there's a low priority channel available
-		ch = Mix_GroupAvailable((int)SfxPriority::low);
-		if (ch == -1) {
-			ch = Mix_GroupNewer((int)prio);
-			//fprintf(stderr, "%s: too many simultaneous sound effects. reusing channel %d\n", __func__, ch);
-		}
-		Mix_PlayChannel(ch, chunk, loops);
-		break;
-	default:
-		//fprintf(stderr, "%s: failed to play sfx: %s\n", __func__, Mix_GetError());
-		//fprintf(stderr, "%s: currently playing: %d\n", __func__, Mix_Playing(-1));
-		break;
-	}
+	play_clip_locked(it->second, prio, loops);
 }
 
 }

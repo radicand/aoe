@@ -1,8 +1,9 @@
 #pragma once
 
-#include <SDL2/SDL_mixer.h>
+#include <SDL3/SDL.h>
 
 #include <cstddef>
+#include <cstdint>
 
 #include <memory>
 #include <map>
@@ -12,6 +13,9 @@
 #include <vector>
 
 class IniParser;
+typedef struct _fluid_hashtable_t fluid_settings_t;
+typedef struct _fluid_synth_t fluid_synth_t;
+typedef struct _fluid_player_t fluid_player_t;
 
 namespace aoe {
 
@@ -126,11 +130,36 @@ enum class SfxId {
 	invalid_select,
 };
 
+struct WavClip {
+	SDL_AudioSpec spec{};
+	std::vector<uint8_t> pcm;
+};
+
+struct SfxChannel {
+	SDL_AudioStream *stream = nullptr;
+	SfxPriority prio = SfxPriority::low;
+	Uint64 last_used = 0;
+};
+
 class Audio final {
 	int freq, channels;
-	Uint16 format;
+	SDL_AudioFormat format;
+	SDL_AudioDeviceID device = 0;
 
-	std::unique_ptr<Mix_Music, decltype(&Mix_FreeMusic)> music;
+	// Music (FluidSynth MIDI -> SDL_AudioStream, or WAV fallback)
+	std::mutex m_music;
+	SDL_AudioStream *music_stream = nullptr;
+	fluid_settings_t *fluid_settings = nullptr;
+	fluid_synth_t *fluid_synth = nullptr;
+	fluid_player_t *fluid_player = nullptr;
+	bool music_loaded = false;
+	bool music_playing = false;
+	bool music_is_wav = false;
+	WavClip music_wav;
+	size_t music_wav_pos = 0;
+	int music_loops = 0;
+	std::string soundfont_path;
+
 	bool enable_music, enable_sound;
 	float music_vol, sfx_vol;
 	std::string music_file;
@@ -139,8 +168,16 @@ class Audio final {
 	bool playlist_on = false;
 
 	std::mutex m_mix;
-	std::map<TauntId, std::unique_ptr<Mix_Chunk, decltype(&Mix_FreeChunk)>> taunts;
-	std::map<SfxId, std::unique_ptr<Mix_Chunk, decltype(&Mix_FreeChunk)>> sfx;
+	std::vector<SfxChannel> sfx_channels;
+	Uint64 play_seq = 0;
+	std::map<TauntId, WavClip> taunts;
+	std::map<SfxId, WavClip> sfx;
+
+	static void SDLCALL music_callback(void *userdata, SDL_AudioStream *stream, int additional_amount, int total_amount);
+	void fill_music(SDL_AudioStream *stream, int additional_amount);
+	void stop_music_locked();
+	bool start_midi_locked(const char *file, int loops);
+	void play_clip_locked(const WavClip &clip, SfxPriority prio, int loops);
 public:
 	std::map<MusicId, std::string> jukebox;
 
@@ -149,11 +186,11 @@ public:
 	Audio();
 	~Audio();
 
-	constexpr bool is_open() const noexcept { return freq && format; }
+	constexpr bool is_open() const noexcept { return device != 0; }
 
 	void open(int chunksz);
-	void open(int freq, Uint16 format, int channels, int chunksz);
-	void close();
+	void open(int freq, SDL_AudioFormat format, int channels, int chunksz);
+	void shutdown();
 	void load(IniParser&);
 
 	/** Force stop all audio playing. */
