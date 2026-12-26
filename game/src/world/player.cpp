@@ -360,7 +360,7 @@ void Player::ai_manage(WorldView &wv) {
 		return budget == 0;
 	};
 
-	if (pop + tc->train_count + 1 >= pop_cap && res.wood >= 30) {
+	if (pop + 1 >= pop_cap && res.wood >= 30) {
 		if (place(EntityType::house, true) && spend())
 			return;
 	}

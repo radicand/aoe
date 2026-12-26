@@ -722,7 +722,7 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 				if (!civ_allows(rule.civs, pv.init.civ))
 					continue;
 
-				const char *why = train_block(pv.init.civ, pv.age, pv.techs, ent->type, rule.unit, pv.pop + ent->train_count, pv.pop_cap);
+				const char *why = train_block(pv.init.civ, pv.age, pv.techs, ent->type, rule.unit, pv.pop, pv.pop_cap);
 				bool pop_full = why[0] && std::string(why) == "Need more houses";
 				if (why[0] && !pop_full)
 					continue;

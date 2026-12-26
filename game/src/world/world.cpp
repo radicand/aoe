@@ -808,8 +808,10 @@ void World::tick_entities() {
 								wv.collect(ent.playerid, Resources(0, got, 0, 0));
 								if (gt->food_left <= got) {
 									gt->food_left = 0;
+									this->t.remove_resource((unsigned)gt->x, (unsigned)gt->y);
 									if (gt->die())
 										died_entities.emplace(gt->ref);
+									killed_entities.emplace(gt->ref);
 									ent.task_cancel();
 									dirty = true;
 								} else {
@@ -821,6 +823,7 @@ void World::tick_entities() {
 								wv.collect(ent.playerid, Resources(0, got, 0, 0));
 								if (gt->food_left <= got) {
 									gt->food_left = 0;
+									this->t.remove_building(gt->type, (unsigned)gt->x, (unsigned)gt->y);
 									if (gt->die())
 										died_entities.emplace(gt->ref);
 									ent.task_cancel();
@@ -843,12 +846,26 @@ void World::tick_entities() {
 									gt->stats.hp -= got;
 								}
 								dirty_entities.emplace(gt->ref);
-							} else if (gt->type == EntityType::berries) {
-								wv.collect(ent.playerid, Resources(0, take, 0, 0));
-							} else if (gt->type == EntityType::gold) {
-								wv.collect(ent.playerid, Resources(0, 0, take, 0));
-							} else if (gt->type == EntityType::stone) {
-								wv.collect(ent.playerid, Resources(0, 0, 0, take));
+							} else if (gt->type == EntityType::berries || gt->type == EntityType::gold || gt->type == EntityType::stone) {
+								unsigned got = std::min(take, gt->stats.hp);
+								if (gt->type == EntityType::berries)
+									wv.collect(ent.playerid, Resources(0, got, 0, 0));
+								else if (gt->type == EntityType::gold)
+									wv.collect(ent.playerid, Resources(0, 0, got, 0));
+								else
+									wv.collect(ent.playerid, Resources(0, 0, 0, got));
+								if (gt->stats.hp <= got) {
+									gt->stats.hp = 0;
+									this->t.remove_resource((unsigned)gt->x, (unsigned)gt->y);
+									if (gt->die())
+										died_entities.emplace(gt->ref);
+									killed_entities.emplace(gt->ref);
+									ent.task_cancel();
+									dirty = true;
+								} else {
+									gt->stats.hp -= got;
+								}
+								dirty_entities.emplace(gt->ref);
 							}
 						}
 					}
@@ -1705,7 +1722,7 @@ void World::entity_task(WorldEvent &ev) {
 				can_train = false;
 			if (ent->train_count >= 5)
 				can_train = false;
-			if (p.pop + ent->train_count >= p.pop_cap)
+			if (p.pop >= p.pop_cap)
 				can_train = false;
 			if (can_train) {
 				resources_out.emplace(ent->playerid);
@@ -1719,6 +1736,7 @@ void World::entity_task(WorldEvent &ev) {
 					ent->train_left = p.steroids ? 1 : seconds * DEFAULT_TICKS_PER_SECOND;
 				}
 				ent->train_count++;
+				p.pop++;
 				dirty_entities.emplace(ent->ref);
 			}
 			break;

@@ -69,6 +69,8 @@ void UICache::load_entities() {
 		} else if (ent.state != EntityState::decaying) {
 			continue;
 		} else if (is_resource(ent.type)) {
+			if (!ent.is_alive() && !is_stump(ent.type))
+				continue;
 			// resources cannot decay
 			assert("decaying resource" == NULL);
 		} else {
@@ -167,6 +169,8 @@ void UICache::load_entities() {
 				}
 			}
 		} else if (is_resource(ent.type)) {
+			if (!ent.is_alive() && !is_stump(ent.type))
+				continue;
 			float x = ent.x, y = ent.y;
 			int ix = (int)x, iy = (int)y;
 			uint8_t h = e->gv.t.h_at(ix, iy);
