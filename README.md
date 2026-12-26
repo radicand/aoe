@@ -1,7 +1,9 @@
 # Age of Empires Free Software Remake
 
 *All copyrighted material and trademarks belong to their respective owners. This
-is an educational non-profit project I am writing in my free time.*
+is an educational non-profit fork of
+[FolkertVanVerseveld/aoe](https://github.com/FolkertVanVerseveld/aoe), worked
+on in free time.*
 
 ## Preview
 
@@ -10,13 +12,17 @@ is an educational non-profit project I am writing in my free time.*
 
 ## Overview
 
-Cross-platform free software game port of Microsoft's original Age of Empires
-and the Rise of Rome expansion.
+This repository is a fork of
+[Folkert Van Verseveld's original AoE remake](https://github.com/FolkertVanVerseveld/aoe).
+The goal remains the same: an educational, free-time effort to create a
+cross-platform, modernized, runnable port of Microsoft's original Age of Empires
+and the Rise of Rome expansion—including multiplayer—staying as true to the
+original as possible.
 
-It tries to take fully advantage of modern technology and APIs while mimicking
-the windows API and the genie game engine for compatibility reasons. In order to
-achieve this, some code is reconstructed from the dissassembly. We have provided
-a couple of tools that verify, test, and inspect the original data files.
+It takes advantage of modern technology and APIs while mimicking the Windows API
+and the Genie game engine for compatibility reasons. To achieve this, some code
+is reconstructed from the disassembly. A couple of tools are also included to
+verify, test, and inspect the original data files.
 
 You still need to own an original legitimate copy of Age of Empires in order to
 run this program, since you need the original game data to run the game.
@@ -35,8 +41,8 @@ A simple, incomplete user guide is available [here](doc/user_guide.md).
 At the moment, there's only very basic gameplay and only multiplayer mode. To
 start a singleplayer game, host a multiplayer session and just add some
 computer players. The computer only gathers resources and does nothing until
-attacked. See the github project for most up-to-date info:
-[AoE](https://github.com/FolkertVanVerseveld/aoe).
+attacked. See the [upstream project](https://github.com/FolkertVanVerseveld/aoe) and
+[this fork](https://github.com/radicand/aoe) for the most up-to-date info.
 
 ## Support
 
@@ -60,7 +66,8 @@ See [known issues and bugs](BUGS.md) for more details.
 
 ## Links
 
-* [The project](https://www.github.com/folkertvanverseveld/aoe) on Github.
-* [Issue tracker](https://www.github.com/folkertvanverseveld/aoe/issues) on Github.
+* [This fork](https://github.com/radicand/aoe) on GitHub.
+* [Original upstream project](https://github.com/FolkertVanVerseveld/aoe) by Folkert Van Verseveld on GitHub.
+* [Upstream issue tracker](https://github.com/FolkertVanVerseveld/aoe/issues) on GitHub.
 * [Related projects](related.md)
 * [Order the game from Amazon](https://duckduckgo.com/?q=age+of+empires+!amazon&t=canonical&ia=web)
