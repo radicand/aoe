@@ -8,9 +8,12 @@ using namespace io;
 
 static DrsId sid(int id) { return (DrsId)id; }
 
-#define UNIT(type, alive, moving, stand, move) \
-	{EntityType::type, alive, alive, alive ? alive - 1 : 0, alive, alive, alive ? alive - 1 : 0, moving, moving, \
-	 sid(stand), sid(stand), sid(stand), sid(move), sid(move), sid(stand)}
+#define UNIT(type, alive, moving, atk_f, die_f, stand, move, atk, die) \
+	{EntityType::type, alive, die_f, (die_f) ? (die_f) - 1 : 0, 1, atk_f, (atk_f) ? (atk_f) - 1 : 0, moving, moving, \
+	 sid(die), sid(die), sid(atk), sid(move), sid(move), sid(stand)}
+#define SHIP(type, stand) \
+	{EntityType::type, 1, 1, 0, 1, 1, 0, 1, 1, \
+	 sid(stand), sid(stand), sid(stand), sid(stand), sid(stand), sid(stand)}
 
 const std::vector<EntityImgInfo> entity_img_info {
 	{EntityType::bird1, 12, 12, 0, 12, 12, 0, 12, 12, DrsId::gif_bird1, DrsId::gif_bird1, DrsId::gif_bird1, DrsId::gif_bird1, DrsId::gif_bird1, DrsId::gif_bird1},
@@ -22,42 +25,43 @@ const std::vector<EntityImgInfo> entity_img_info {
 	{EntityType::worker_berries, 6, 10, 10-1, 6, 27, 19, 15, 15, DrsId::gif_villager_die1, DrsId::gif_villager_decay, DrsId::gif_worker_berries_attack, DrsId::gif_villager_move, DrsId::gif_villager_move, DrsId::gif_villager_stand},
 	{EntityType::worker_fish, 6, 10, 10-1, 6, 16, 10, 15, 15, DrsId::gif_worker_fish_die, DrsId::gif_worker_fish_decay, DrsId::gif_worker_fish_attack, DrsId::gif_worker_fish_move, DrsId::gif_worker_fish_move, DrsId::gif_worker_fish_stand},
 	{EntityType::melee1, 6, 10, 10-1, 6, 15, 15-1, 15, 15, DrsId::gif_melee1_die, DrsId::gif_melee1_decay, DrsId::gif_melee1_attack, DrsId::gif_melee1_move, DrsId::gif_melee1_move, DrsId::gif_melee1_stand},
-	UNIT(axeman, 8, 15, 415, 654),
-	UNIT(short_swordsman, 8, 10, 416, 655),
-	UNIT(broad_swordsman, 4, 10, 437, 678),
-	UNIT(long_swordsman, 8, 10, 436, 677),
-	UNIT(legion, 8, 10, 436, 677),
-	UNIT(bowman, 5, 10, 413, 652),
-	UNIT(improved_bowman, 5, 10, 414, 653),
-	UNIT(composite_bowman, 5, 10, 439, 681),
-	UNIT(chariot_archer, 13, 10, 412, 650),
-	UNIT(horse_archer, 8, 10, 422, 661),
-	UNIT(heavy_horse_archer, 8, 10, 422, 661),
-	UNIT(elephant_archer, 10, 8, 427, 666),
-	UNIT(scout, 9, 10, 445, 651),
-	UNIT(chariot, 13, 10, 426, 665),
-	UNIT(cavalry, 13, 10, 424, 663),
-	UNIT(heavy_cavalry, 13, 10, 423, 662),
-	UNIT(cataphract, 13, 10, 423, 662),
-	UNIT(war_elephant, 10, 8, 429, 669),
-	UNIT(hoplite, 5, 10, 442, 684),
-	UNIT(phalanx, 7, 10, 438, 679),
-	UNIT(centurion, 7, 10, 438, 679),
-	UNIT(ballista, 1, 4, 417, 656),
-	UNIT(helepolis, 1, 4, 417, 656),
-	UNIT(stone_thrower, 1, 4, 421, 660),
-	UNIT(catapult, 1, 4, 420, 659),
-	UNIT(heavy_catapult, 1, 4, 420, 659),
+	UNIT(axeman, 8, 15, 15, 10, 415, 654, 205, 311),
+	UNIT(short_swordsman, 8, 10, 15, 10, 416, 655, 206, 312),
+	UNIT(broad_swordsman, 4, 10, 15, 10, 437, 678, 220, 334),
+	UNIT(long_swordsman, 8, 10, 15, 10, 436, 677, 219, 333),
+	UNIT(legion, 8, 10, 15, 10, 436, 677, 219, 333),
+	UNIT(bowman, 5, 10, 10, 10, 413, 652, 203, 308),
+	UNIT(improved_bowman, 5, 10, 10, 10, 414, 653, 204, 309),
+	UNIT(composite_bowman, 5, 10, 10, 10, 439, 681, 223, 337),
+	UNIT(chariot_archer, 13, 10, 13, 14, 412, 650, 202, 310),
+	UNIT(horse_archer, 8, 10, 10, 13, 422, 661, 209, 318),
+	UNIT(heavy_horse_archer, 8, 10, 10, 13, 422, 661, 209, 318),
+	UNIT(elephant_archer, 10, 8, 10, 15, 427, 666, 214, 323),
+	UNIT(scout, 9, 10, 9, 18, 445, 651, 227, 343),
+	UNIT(chariot, 13, 10, 14, 15, 426, 665, 213, 322),
+	UNIT(cavalry, 13, 10, 13, 13, 424, 663, 211, 320),
+	UNIT(heavy_cavalry, 13, 10, 13, 13, 423, 662, 210, 319),
+	UNIT(cataphract, 13, 10, 13, 13, 423, 662, 210, 319),
+	UNIT(war_elephant, 10, 8, 10, 15, 429, 669, 216, 325),
+	UNIT(hoplite, 5, 10, 15, 10, 442, 684, 225, 340),
+	UNIT(phalanx, 7, 10, 15, 10, 438, 679, 221, 335),
+	UNIT(centurion, 7, 10, 15, 10, 438, 679, 221, 335),
+	UNIT(ballista, 1, 4, 25, 4, 417, 656, 207, 313),
+	UNIT(helepolis, 1, 4, 25, 4, 417, 656, 207, 313),
+	UNIT(stone_thrower, 1, 4, 8, 4, 421, 660, 629, 317),
+	UNIT(catapult, 1, 4, 8, 4, 420, 659, 208, 316),
+	UNIT(heavy_catapult, 1, 4, 8, 4, 420, 659, 208, 316),
 	{EntityType::priest, 10, 10, 10-1, 6, 10, 10-1, 15, 15, DrsId::gif_priest_die, DrsId::gif_priest_decay, DrsId::gif_priest_attack, DrsId::gif_priest_move, DrsId::gif_priest_move, DrsId::gif_priest_stand},
-	UNIT(fishing_ship, 1, 1, 473, 473),
-	UNIT(trade_ship, 1, 1, 639, 639),
-	UNIT(transport_ship, 1, 1, 647, 647),
-	UNIT(scout_ship, 1, 1, 692, 692),
-	UNIT(war_galley, 1, 1, 691, 691),
-	UNIT(trireme, 1, 1, 693, 693),
+	SHIP(fishing_ship, 473),
+	SHIP(trade_ship, 639),
+	SHIP(transport_ship, 647),
+	SHIP(scout_ship, 692),
+	SHIP(war_galley, 691),
+	SHIP(trireme, 693),
 };
 
 #undef UNIT
+#undef SHIP
 
 const std::vector<EntityInfo> entity_info {
 	{EntityType::town_center, 3, 600, 0, 0, (unsigned)BldIcon::towncenter1, "Town Center", Resources(200, 0, 0, 0), 60},
@@ -123,7 +127,7 @@ const std::vector<EntityInfo> entity_info {
 	{EntityType::transport_ship, 5, 150, 0, 0, (unsigned)UnitIcon::transport1, "Transport", Resources(150, 0, 0, 0), 75},
 	{EntityType::scout_ship, 5, 120, 5, 5, (unsigned)UnitIcon::warship1, "Scout Ship", Resources(135, 0, 0, 0), 60},
 	{EntityType::war_galley, 5, 160, 8, 8, (unsigned)UnitIcon::warship2, "War Galley", Resources(135, 0, 0, 0), 60},
-	{EntityType::trireme, 5, 120, 0, 0, (unsigned)UnitIcon::warship4, "Trireme", Resources(135, 0, 75, 0), 90},
+	{EntityType::trireme, 5, 120, 12, 12, (unsigned)UnitIcon::warship4, "Trireme", Resources(135, 0, 75, 0), 90},
 	{EntityType::berries, 8, 150, 0, 0, (unsigned)UnitIcon::food, "Berry Bush", Resources(0, 0, 0, 0), 0},
 	{EntityType::gold, 12, 400, 0, 0, (unsigned)UnitIcon::gold, "Gold", Resources(0, 0, 0, 0), 0},
 	{EntityType::stone, 12, 250, 0, 0, (unsigned)UnitIcon::stone, "Stone", Resources(0, 0, 0, 0), 0},

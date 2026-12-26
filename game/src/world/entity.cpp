@@ -14,6 +14,9 @@
 
 namespace aoe {
 
+static void combat_radius(const Entity &e, float &rx, float &ry) noexcept;
+static float min_weapon_range(EntityType t) noexcept;
+
 EntityView::EntityView() : ref(invalid_ref), type(EntityType::town_center), playerid(0), x(0), y(0), angle(0), subimage(0), state(EntityState::alive), xflip(false), stats(entity_info.at((unsigned)type)), train_left(0), train_count(0), train_type(EntityType::villager), research_left(0), research_id(0), food_left(0), built(true) {}
 
 EntityView::EntityView(const Entity &e) : ref(e.ref), type(e.type), playerid(e.playerid), x(e.x), y(e.y), angle(e.angle), subimage(e.subimage), state(e.state), xflip(e.xflip), stats(e.stats), train_left(e.train_left), train_count(e.train_count), train_type(e.train_type), research_left(e.research_left), research_id(e.research_id), food_left(e.food_left), built(e.built) {}
@@ -237,9 +240,10 @@ bool Entity::attack(WorldView &wv) noexcept {
 		return set_state(EntityState::moving);
 	}
 
-	// stop attacking if dead or same player (except working a completed friendly farm)
+	// stop attacking if dead or same player (except working a completed friendly farm or priest healing friendly unit)
 	const bool farming_own = t->type == EntityType::farm && t->playerid == playerid && t->built && t->food_left > 0 && is_worker(type);
-	if (!t->is_alive() || (t->playerid == playerid && !farming_own)) {
+	const bool healing_own = type == EntityType::priest && t->playerid == playerid && !aoe::is_building(t->type) && !is_resource(t->type) && t->stats.hp < t->stats.maxhp;
+	if (!t->is_alive() || (t->playerid == playerid && !farming_own && !healing_own)) {
 		target_ref = invalid_ref;
 		return set_state(EntityState::alive);
 	}
@@ -273,7 +277,32 @@ bool Entity::attack(WorldView &wv) noexcept {
 	}
 
 	bool d = try_state(EntityState::attack_follow);
-	if (!is_resource(t->type)) {
+	// Siege units with a minimum range must back away if too close instead of walking into melee.
+	const float mwr = min_weapon_range(type);
+	if (mwr > 0.0f && !is_resource(t->type)) {
+		float arx, ary, trx, tryy;
+		combat_radius(*this, arx, ary);
+		combat_radius(*t, trx, tryy);
+		float rdx = std::max(0.0f, std::fabs(t->x - x) - arx - trx);
+		float rdy = std::max(0.0f, std::fabs(t->y - y) - ary - tryy);
+		float gap = std::sqrt(rdx * rdx + rdy * rdy);
+		if (gap < mwr) {
+			float away_x = x - t->x, away_y = y - t->y;
+			float len = std::sqrt(away_x * away_x + away_y * away_y);
+			if (len < 0.01f) { away_x = 1.0f; away_y = 0.0f; len = 1.0f; }
+			float want = (mwr - gap) + 1.5f;
+			float rx = std::clamp(x + (away_x / len) * want, 1.0f, (float)wv.map_w() - 2.0f);
+			float ry = std::clamp(y + (away_y / len) * want, 1.0f, (float)wv.map_h() - 2.0f);
+			float dtx = rx - target_x, dty = ry - target_y;
+			if (path.empty() || dtx * dtx + dty * dty > 1.0f) {
+				target_x = rx;
+				target_y = ry;
+				path.clear();
+			}
+			return d |= move(wv);
+		}
+	}
+	if (!is_resource(t->type) && !(t->type == EntityType::farm && t->playerid == playerid && is_worker(type)) && !healing_own) {
 		float dx = t->x - x, dy = t->y - y;
 		if (dx * dx + dy * dy < 2.25f) {
 			// Dat melee: villager radius 0.2, weapon range 0. Adjacent tile centers
@@ -419,14 +448,25 @@ bool Entity::hit(WorldView &wv, Entity &aggressor) noexcept {
 
 	switch (aggressor.type) {
 	case EntityType::priest:
+		if (playerid == aggressor.playerid) {
+			if (!is_building() && !is_resource(type) && stats.hp < stats.maxhp) {
+				stats.hp = std::min(stats.maxhp, stats.hp + 4u);
+				if (stats.hp >= stats.maxhp) {
+					aggressor.target_ref = invalid_ref;
+					aggressor.set_state(EntityState::alive);
+				}
+				return true;
+			}
+			aggressor.target_ref = invalid_ref;
+			aggressor.set_state(EntityState::alive);
+			return false;
+		}
 		if (wv.try_convert(*this, aggressor)) {
-			// TODO auto move priest to heal entity?
 			aggressor.target_ref = invalid_ref;
 			aggressor.set_state(EntityState::alive);
 			return true;
 		}
-
-		break;
+		return false;
 	default:
 		if (type == EntityType::farm && aggressor.playerid == playerid && is_worker(aggressor.type) && built) {
 			unsigned got = std::min(std::max(1u, atk), food_left);
@@ -529,10 +569,17 @@ bool Entity::task_attack(Entity &e) noexcept {
 		return false;
 
 	// TODO add buildings that can attack
-	if (!is_alive() || is_building() || is_resource(type) || !e.is_alive() || playerid == e.playerid)
+	const bool priest_heal = type == EntityType::priest && playerid == e.playerid
+		&& !aoe::is_building(e.type) && !is_resource(e.type) && e.stats.hp < e.stats.maxhp;
+	if (!is_alive() || is_building() || is_resource(type) || !e.is_alive() || (playerid == e.playerid && !priest_heal))
 		return false;
 	if (is_stump(e.type))
 		return false;
+	if (type == EntityType::priest && !priest_heal) {
+		if (e.type == EntityType::town_center || e.type == EntityType::wonder || e.type == EntityType::farm)
+			return false;
+		build_progress = 0.0f;
+	}
 
 	this->target_ref = e.ref;
 	// also set target_x, target_y in case the entity cannot be found anymore
@@ -749,7 +796,7 @@ bool Entity::in_range(const Entity &e) const noexcept {
 	}
 	if (e.type == EntityType::farm && e.playerid == playerid && is_worker(type)) {
 		float dx = e.x - x, dy = e.y - y;
-		return dx * dx + dy * dy < 1.1f * 1.1f;
+		return dx * dx + dy * dy < 2.25f * 2.25f;
 	}
 
 	// RGE_Combat_Object::inAttackRange: edge gap <= weapon range + attacker radius + 0.3.
@@ -802,6 +849,16 @@ bool Entity::imgtick(unsigned n) noexcept {
 			break;
 		case EntityState::attack: {
 			mult = img.attack ? img.attack : 1;
+			if (mult == 1) {
+				float frac = fmodf(subimage, 1.0f);
+				float next = frac + n * 0.025f;
+				bool crossed = n > 0 && next >= 1.0f;
+				if (crossed)
+					next = fmodf(next, 1.0f);
+				more = !crossed;
+				subimage = next + (float)face;
+				break;
+			}
 			unsigned prev = (unsigned)fmodf(subimage, (float)mult);
 			float step = n * 0.55f;
 			float next = fmodf(subimage + step, (float)mult);

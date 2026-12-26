@@ -84,9 +84,14 @@ void UICache::load_entities() {
 
 			const EntityImgInfo &info = ent.img_info();
 			io::DrsId gif = info.slp_decay;
+			unsigned frame = (unsigned)ent.subimage;
+			if (info.slp_decay == info.slp_die && info.dying > 0) {
+				unsigned face = (unsigned)ent.subimage / std::max(1u, info.decaying);
+				frame = face * info.dying + (info.dying - 1);
+			}
 
 			const ImageSet &s_tc = a.anim_at(gif);
-			IdPoolRef imgref = s_tc.try_at(ent.playerid, ent.subimage);
+			IdPoolRef imgref = s_tc.try_at(ent.playerid, frame);
 			const gfx::ImageRef &tc = a.at(imgref);
 
 			float x0 = tpos.x - tc.hotspot_x;

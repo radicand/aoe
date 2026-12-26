@@ -382,13 +382,27 @@ NetTerrainMod World::fetch_terrain(int x, int y, unsigned &w, unsigned &h) {
 }
 
 bool WorldView::try_convert(Entity &e, Entity &aggressor) {
-	// TODO convert gradually with some randomness
+	if (e.type == EntityType::town_center || e.type == EntityType::wonder || e.type == EntityType::farm)
+		return false;
+	const Player &ap = w.players.at(aggressor.playerid);
+	const bool needs_monotheism = is_building(e.type) || e.type == EntityType::priest;
+	if (needs_monotheism && !tech_known(ap.techs, 19))
+		return false;
+
+	// Gradual conversion (~4 cycles = ~2.2s for units, ~6 cycles for buildings) instead of instant 1-frame flip.
+	const float needed = is_building(e.type) ? 6.0f : 4.0f;
+	aggressor.build_progress += 1.0f;
+	if (aggressor.build_progress < needed)
+		return false;
+	aggressor.build_progress = 0.0f;
+
 	for (Player &p : w.players)
 		p.lost_entity(e.ref, false);
 
 	unsigned player = aggressor.playerid;
 
 	e.playerid = player;
+	e.task_cancel();
 	w.players.at(player).new_entity(e);
 
 	return true;
@@ -719,7 +733,25 @@ void World::tick_entities() {
 			};
 			const bool tower = is_tower_t(ent.type) && ent.built;
 			const bool offensive = is_offensive_t(ent.type);
-			if (tower || offensive) {
+			if (ent.type == EntityType::priest) {
+				float best_d2 = 7.0f * 7.0f;
+				Entity *best = nullptr;
+				for (auto &okv : entities) {
+					Entity &other = okv.second;
+					if (!other.is_alive() || other.playerid != ent.playerid || other.ref == ent.ref)
+						continue;
+					if (is_building(other.type) || is_resource(other.type) || other.stats.hp >= other.stats.maxhp)
+						continue;
+					float dx = other.x - ent.x, dy = other.y - ent.y;
+					float d2 = dx * dx + dy * dy;
+					if (d2 < best_d2) {
+						best_d2 = d2;
+						best = &other;
+					}
+				}
+				if (best && ent.task_attack(*best))
+					dirty = true;
+			} else if (tower || offensive) {
 				float search_r = 7.0f;
 				if (ent.type == EntityType::scout || ent.type == EntityType::composite_bowman
 					|| ent.type == EntityType::chariot_archer || ent.type == EntityType::horse_archer
