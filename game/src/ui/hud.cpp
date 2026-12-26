@@ -912,7 +912,8 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 			const ImageSet &s_bld = a.anim_at((io::DrsId)building_icon_sheet(pv.init.civ));
 			unsigned p = ent->playerid;
 			float margin = 4;
-			unsigned i = 0;
+
+			std::vector<const BuildRule *> avail;
 			for (const BuildRule &rule : build_rules()) {
 				if (!civ_allows(rule.civs, pv.init.civ))
 					continue;
@@ -926,12 +927,32 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 				const char *why = build_block(pv.init.civ, pv.age, pv.techs, rule.building, required);
 				if (why[0])
 					continue;
+				avail.push_back(&rule);
+			}
 
+			// 2 rows x 5 columns = 10 slots so build icons stay clear of the minimap and HUD bottom.
+			constexpr unsigned cols = 5;
+			constexpr unsigned max_slots = 10;
+			const bool paginate = avail.size() > max_slots;
+			const unsigned per_page = paginate ? (max_slots - 1) : max_slots;
+			const unsigned pages = std::max(1u, (unsigned)((avail.size() + per_page - 1) / per_page));
+			if (build_menu >= (int)pages)
+				build_menu = 0;
+
+			const unsigned start_idx = (unsigned)build_menu * per_page;
+			const unsigned end_idx = std::min((unsigned)avail.size(), start_idx + per_page);
+			float slot_w = 50.0f * scale, slot_h = 50.0f * scale;
+
+			unsigned i = 0;
+			for (unsigned idx = start_idx; idx < end_idx; ++idx) {
+				const BuildRule &rule = *avail[idx];
 				const EntityInfo &binfo = entity_info.at((unsigned)rule.building);
 				const gfx::ImageRef &icon = a.at(s_bld.at(p, building_icon(rule.building, pv.age)));
 				float w = icon.bnds.w * scale, h = icon.bnds.h * scale;
-				float bx = x0 + (i % 6) * (w + margin + 4);
-				float by = y0 + (i / 6) * (h + margin + 4);
+				slot_w = w;
+				slot_h = h;
+				float bx = x0 + (i % cols) * (w + margin + 4);
+				float by = y0 + (i / cols) * (h + margin + 4);
 				i++;
 				std::string help = build_help_text(rule.building, cost_help(lang_text(build_command_id(rule.building), binfo.name.c_str()), binfo.cost));
 
@@ -950,6 +971,22 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 				hud_buttons.push_back({binfo.name, bx - 2, by - 2, w + margin, h + margin, true, false});
 				if (mouse_over(bx - 2, by - 2, w + margin, h + margin))
 					help_line = help;
+			}
+
+			if (paginate) {
+				float bx = x0 + (cols - 1) * (slot_w + margin + 4);
+				float by = y0 + (slot_h + margin + 4);
+				const bool has_next = (unsigned)(build_menu + 1) < pages;
+				const char *plbl = has_next ? "More >" : "< Back";
+				if (frame_btn(col, plbl, bx - 2, by - 2, slot_w + margin, slot_h + margin, 1)) {
+					play_sfx(SfxId::hud_click);
+					build_menu = (build_menu + 1) % (int)pages;
+				}
+				char phelp[64];
+				snprintf(phelp, sizeof phelp, "%s (Page %d/%u)", has_next ? "More Buildings" : "Previous Buildings", build_menu + 1, pages);
+				hud_buttons.push_back({"More Buildings", bx - 2, by - 2, slot_w + margin, slot_h + margin, true, false});
+				if (mouse_over(bx - 2, by - 2, slot_w + margin, slot_h + margin))
+					help_line = phelp;
 			}
 		}
 	}
