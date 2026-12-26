@@ -1206,6 +1206,11 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 				key_tapped(sdl, keyctl.up(event.key));
 				break;
 			case SDL_EVENT_KEY_DOWN:
+				if (show_chat && event.key.key == SDLK_ESCAPE) {
+					show_chat = false;
+					chat_line.clear();
+					break;
+				}
 				ImGui_ImplSDL3_ProcessEvent(&event);
 
 				if (capture_keys() && !io.WantCaptureKeyboard && ui.build_menu_open()) {

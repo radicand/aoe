@@ -390,24 +390,34 @@ void UICache::show_multiplayer_game() {
 
 	if (e->show_chat)
 	{
-		Frame f;
+		if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+			e->show_chat = false;
+			e->chat_line.clear();
+		} else {
+			Frame f;
 
-		ImGui::SetNextWindowPos(ImVec2(menubar_left, menubar_bottom));
+			ImGui::SetNextWindowPos(ImVec2(menubar_left, menubar_bottom));
 
-		if (f.begin("Chat", e->show_chat, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoCollapse)) {
-			ImGui::SetWindowSize(ImVec2(400, 0));
+			if (f.begin("Chat", e->show_chat, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoCollapse)) {
+				ImGui::SetWindowSize(ImVec2(400, 0));
 
-			{
-				Child ch;
+				{
+					Child ch;
 
-				if (ch.begin("ChatHistory", ImVec2(ImGui::GetContentRegionAvail().x, ImGui::GetWindowHeight() * 0.8f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
-					for (std::string &s : e->chat)
-						ImGui::TextWrapped("%s", s.c_str());
+					if (ch.begin("ChatHistory", ImVec2(ImGui::GetContentRegionAvail().x, ImGui::GetWindowHeight() * 0.8f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+						for (std::string &s : e->chat)
+							ImGui::TextWrapped("%s", s.c_str());
 
-				ImGui::SetScrollHereY(1.0f);
+					ImGui::SetScrollHereY(1.0f);
+				}
+
+				e->show_chat_line(f);
+				ImGui::SameLine();
+				if (ImGui::Button("Close")) {
+					e->show_chat = false;
+					e->chat_line.clear();
+				}
 			}
-
-			e->show_chat_line(f);
 		}
 	}
 

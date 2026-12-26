@@ -410,6 +410,10 @@ using namespace ui;
 
 void Engine::show_chat_line(ui::Frame &f) {
 	if (f.text("##", chat_line, ImGuiInputTextFlags_EnterReturnsTrue)) {
+		if (chat_line.empty()) {
+			show_chat = false;
+			return;
+		}
 		if (chat_line == "/clear" || chat_line == "/cls") {
 			chat.clear();
 		} else {
