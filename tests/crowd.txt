@@ -26,5 +26,6 @@ train villager
 waitdone 20000
 gather gold
 watch 15000
+wait 3000
 check
 assert resgt gold 0

@@ -327,6 +327,12 @@ void finish_wait(Engine &e) {
 		} else if (g.confirm_kind == "attack") {
 			Entity *t = PlaytestAccess::gv(e).try_get(g.attack_ref);
 			seen = !t || !t->is_alive() || t->stats.hp < g.confirm_tech;
+		} else if (g.confirm_kind == "convert") {
+			Entity *t = PlaytestAccess::gv(e).try_get(g.attack_ref);
+			seen = !t || t->playerid == PlaytestAccess::cv(e).playerindex;
+		} else if (g.confirm_kind == "heal") {
+			Entity *t = PlaytestAccess::gv(e).try_get(g.attack_ref);
+			seen = !t || t->stats.hp > g.confirm_tech;
 		} else if (g.confirm_kind == "cheats" || g.confirm_kind == "chat") {
 			if (now >= g.wait_until) {
 				g.waiting = false;
@@ -1647,6 +1653,113 @@ void run_cmd(Engine &e, const std::string &line) {
 		}
 		ack(builders >= 2 ? "ok multibuildcheck builders=" + std::to_string(builders)
 			: "error multibuildcheck builders=" + std::to_string(builders));
+		return;
+	}
+	if (cmd == "attack_as") {
+		std::string unit_name, kind = "unit";
+		in >> unit_name >> kind;
+		auto ut = type_named(unit_name);
+		if (!ut) {
+			ack("error attack_as unit " + unit_name);
+			return;
+		}
+		unsigned player = PlaytestAccess::cv(e).playerindex;
+		GameView &gv = PlaytestAccess::gv(e);
+		const Entity *actor = nullptr;
+		for (const Entity &ent : gv.entities) {
+			if (ent.is_alive() && ent.playerid == player && ent.type == *ut) {
+				actor = &ent;
+				break;
+			}
+		}
+		if (!actor || !PlaytestAccess::client(e)) {
+			ack("error attack_as missing " + unit_name);
+			return;
+		}
+		const Entity *best = nullptr;
+		float best_d = 1e9f;
+		for (const Entity &ent : gv.entities) {
+			if (!ent.is_alive() || ent.ref == actor->ref)
+				continue;
+			if (kind == "heal") {
+				if (ent.playerid != player || is_building(ent.type) || is_resource(ent.type) || ent.stats.hp >= ent.stats.maxhp)
+					continue;
+			} else {
+				if (ent.playerid == player || ent.playerid == 0)
+					continue;
+				if (kind == "building" ? !is_building(ent.type) : !is_unit(ent.type))
+					continue;
+			}
+			float dx = ent.x - actor->x, dy = ent.y - actor->y;
+			float d = dx * dx + dy * dy;
+			if (d < best_d) {
+				best_d = d;
+				best = &ent;
+			}
+		}
+		if (!best) {
+			ack("error attack_as target");
+			return;
+		}
+		g.confirm_tech = best->stats.hp;
+		g.confirm_kind = (kind == "convert" || kind == "heal") ? kind : "attack";
+		g.confirming = true;
+		g.attack_ref = best->ref;
+		PlaytestAccess::client(e)->entity_infer(actor->ref, best->ref);
+		g.waiting = true;
+		g.wait_ready = false;
+		g.wait_done = false;
+		g.watching = false;
+		g.wait_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(60000);
+		return;
+	}
+	if (cmd == "fogcheck") {
+		std::string mode;
+		unsigned want = 0;
+		in >> mode >> want;
+		const auto &fg = PlaytestAccess::ui(e).fog_grid();
+		unsigned unexp = 0, fog = 0, vis = 0;
+		for (uint8_t v : fg) {
+			if (v == 0) ++unexp;
+			else if (v == 1) ++fog;
+			else ++vis;
+		}
+		bool ok = !fg.empty();
+		if (mode == "unexp_gt") ok = ok && unexp > want;
+		else if (mode == "unexp_eq") ok = ok && unexp == want;
+		else if (mode == "vis_gt") ok = ok && vis > want;
+		else if (mode == "all_vis") ok = ok && unexp == 0 && fog == 0 && vis == fg.size();
+		std::string msg = "fogcheck unexp=" + std::to_string(unexp) + " fog=" + std::to_string(fog) + " vis=" + std::to_string(vis);
+		ack((ok ? "ok " : "error ") + msg);
+		return;
+	}
+	if (cmd == "rescheck") {
+		std::string kind, mode;
+		unsigned want = 0;
+		in >> kind >> mode >> want;
+		GameView &gv = PlaytestAccess::gv(e);
+		unsigned count = 0, min_val = 999999u, max_val = 0;
+		for (const Entity &ent : gv.entities) {
+			if (!ent.is_alive())
+				continue;
+			bool match = false;
+			unsigned val = ent.stats.hp;
+			if (kind == "berries") match = ent.type == EntityType::berries;
+			else if (kind == "gold") match = ent.type == EntityType::gold;
+			else if (kind == "stone") match = ent.type == EntityType::stone;
+			else if (kind == "fish") { match = is_fish(ent.type); val = ent.food_left; }
+			if (!match)
+				continue;
+			++count;
+			min_val = std::min(min_val, val);
+			max_val = std::max(max_val, val);
+		}
+		if (!count) min_val = 0;
+		bool ok = true;
+		if (mode == "min_lt") ok = count > 0 && min_val < want;
+		else if (mode == "count_lt") ok = count < want;
+		std::string msg = "rescheck " + kind + " count=" + std::to_string(count) + " min=" + std::to_string(min_val) + " max=" + std::to_string(max_val);
+		ack((ok ? "ok " : "error ") + msg);
 		return;
 	}
 	if (cmd == "music") {

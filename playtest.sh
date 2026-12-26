@@ -14,9 +14,12 @@ if [[ -n "${AOE_PLAYTEST_DIR:-}" ]]; then
   rm -rf "$DIR"
   mkdir -p "$DIR"
 else
-  DIR="$(mktemp -d "$BUILD/playtest-XXXXXX")"
+  PREFIX="${AOE_TEST_NAME:+playtest-${AOE_TEST_NAME}-}"
+  DIR="$(mktemp -d "$BUILD/${PREFIX:-playtest-}XXXXXX")"
 fi
-ln -sfn "$DIR" "$BUILD/playtest-latest"
+if [[ -z "${AOE_NO_LATEST_LINK:-}" ]]; then
+  ln -sfn "$DIR" "$BUILD/playtest-latest"
+fi
 echo "PLAYTEST_DIR=$DIR"
 
 export AOE_PLAYTEST_DIR="$DIR"

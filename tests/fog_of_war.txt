@@ -1,0 +1,14 @@
+players 2
+start
+wait 400
+fogcheck unexp_gt 100
+fogcheck vis_gt 20
+shot fog_default
+cheats on
+chat reveal map
+wait 400
+fogcheck unexp_eq 0
+chat no fog
+wait 400
+fogcheck all_vis
+shot fog_nofog

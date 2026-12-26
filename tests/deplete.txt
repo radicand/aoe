@@ -1,0 +1,9 @@
+players 2
+start
+wait 300
+gather berries
+wait 3000
+rescheck berries min_lt 150
+gather gold
+wait 3000
+rescheck gold min_lt 400

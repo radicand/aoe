@@ -1,0 +1,37 @@
+players 2
+start
+wait 300
+cheats on
+chat steroids
+chat woodstock
+chat pepperoni pizza
+chat quarry
+chat coinage
+wait 300
+place granary
+waitdone
+place barracks
+waitdone
+place storage_pit
+waitdone
+select tc
+research 101
+waitdone
+place market
+waitdone
+place archery_range
+waitdone
+place stable
+waitdone
+select granary
+research 16
+waitdone
+select villager
+wait 200
+build
+wait 200
+clickbtn More Buildings
+wait 200
+hover Watch Tower
+hover Small Wall
+shot build_page2

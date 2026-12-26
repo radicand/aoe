@@ -1,0 +1,43 @@
+players 2
+start
+wait 300
+cheats on
+chat steroids
+chat woodstock
+chat woodstock
+chat pepperoni pizza
+chat pepperoni pizza
+chat coinage
+chat quarry
+wait 300
+place house
+waitdone
+place house
+waitdone
+place granary
+waitdone
+place barracks
+waitdone
+select tc
+research 101
+waitdone
+place archery_range
+waitdone
+place market
+waitdone
+select tc
+research 102
+waitdone
+place siege_workshop
+waitdone
+place temple
+waitdone
+train bowman
+waitdone
+train stone_thrower
+waitdone
+train priest
+waitdone
+attack_as priest convert
+attack_as bowman unit
+attack_as stone_thrower building
