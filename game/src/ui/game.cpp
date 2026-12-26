@@ -48,9 +48,13 @@ void UICache::show_terrain() {
 
 			uint16_t id = gv.t.tile_at(x, y);
 			uint8_t h = gv.t.h_at(x, y);
-			if (!id) {
-				// draw black tile
+			uint8_t f = tile_fog(x, y);
+			if (!id || f == 0) {
+				// draw black tile (unexplored shroud)
 				col = IM_COL32_BLACK;
+			} else if (f == 1) {
+				// explored fog of war
+				col = IM_COL32(130, 130, 130, 255);
 			}
 
 			if (Terrain::tile_hasoverlay(id)) {
@@ -83,6 +87,7 @@ void UICache::show_terrain() {
 
 void UICache::show_world() {
 	ZoneScoped;
+	update_fog();
 	show_terrain();
 	show_entities();
 	show_selections();
@@ -434,6 +439,7 @@ void UICache::show_multiplayer_game() {
 	gmb_bottom.h = menubar_h;
 
 	show_hud_selection(menubar_left, top, menubar_h);
+	show_minimap(menubar_left, top, menubar_w, menubar_h);
 	show_status_line(menubar_left, top);
 
 	if (e->m_show_achievements)

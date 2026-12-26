@@ -252,6 +252,15 @@ class UICache final {
 	Game scn_game;
 	MemoryEditor mem;
 	SDL_Rect gmb_top, gmb_bottom; // game menu bars
+	SDL_Rect minimap_rect{};
+	bool minimap_dragging = false;
+	unsigned minimap_tex = 0;
+	unsigned minimap_w = 0, minimap_h = 0, minimap_seed = 0;
+	uint64_t minimap_fog_hash = 0;
+	double minimap_fog_next = 0.0;
+	std::vector<uint8_t> fog;
+	unsigned fog_w = 0, fog_h = 0, fog_seed = 0, fog_player = 0;
+	uint64_t fog_hash = 0;
 	bool select_started, multi_select, btn_left;
 	int build_menu;
 	int placing;
@@ -278,6 +287,7 @@ public:
 	const std::string &help() const { return help_line; }
 	const std::string &notice() const;
 	const std::vector<HudButton> &buttons() const { return hud_buttons; }
+	const std::vector<uint8_t> &fog_grid() const { return fog; }
 	void show_notice(const std::string &text);
 	void expire_notice() const;
 
@@ -305,11 +315,16 @@ public:
 	void try_kill_first_entity();
 
 	void show_world();
+	void update_fog();
+	uint8_t tile_fog(int x, int y) const noexcept;
 
 	void show_mph_tbl(Frame&);
 	void show_editor_scenario();
 
 	void show_hud_selection(float left, float top, float menubar_h);
+	void show_minimap(float left, float top, float menubar_w, float menubar_h);
+	bool minimap_left_input();
+	bool minimap_right_input();
 	void show_status_line(float left, float top);
 
 	void str2(const ImVec2 &pos, const char *text, bool invert=false);

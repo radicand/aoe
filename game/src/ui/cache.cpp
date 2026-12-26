@@ -74,6 +74,9 @@ void UICache::mouse_left_process() {
 	if (fabs(dx) > 3 || fabs(dy) > 3)
 		multi_select = true;
 
+	if (minimap_left_input())
+		return;
+
 	// stop if not changed
 	if (old == btn_left || io.MouseDownDuration[0] > 0.0f)
 		return;
@@ -226,6 +229,9 @@ void UICache::mouse_right_process() {
 	ImGuiIO &io = ImGui::GetIO();
 
 	if (!(io.MouseDown[1] && io.MouseDownDuration[1] <= 0.0f))
+		return;
+
+	if (minimap_right_input())
 		return;
 
 	if (placing >= 0) {

@@ -840,10 +840,9 @@ void World::tick_entities() {
 								wv.collect(ent.playerid, Resources(0, got, 0, 0));
 								if (gt->food_left <= got) {
 									gt->food_left = 0;
-									this->t.remove_resource((unsigned)gt->x, (unsigned)gt->y);
+									this->t.remove_building(gt->type, (unsigned)gt->x, (unsigned)gt->y);
 									if (gt->die())
 										died_entities.emplace(gt->ref);
-									killed_entities.emplace(gt->ref);
 									ent.task_cancel();
 									dirty = true;
 								} else {
@@ -855,9 +854,10 @@ void World::tick_entities() {
 								wv.collect(ent.playerid, Resources(0, got, 0, 0));
 								if (gt->food_left <= got) {
 									gt->food_left = 0;
-									this->t.remove_building(gt->type, (unsigned)gt->x, (unsigned)gt->y);
+									this->t.remove_resource((unsigned)gt->x, (unsigned)gt->y);
 									if (gt->die())
 										died_entities.emplace(gt->ref);
+									killed_entities.emplace(gt->ref);
 									ent.task_cancel();
 									dirty = true;
 								} else {
@@ -1938,6 +1938,7 @@ void World::create_players() {
 		players.emplace_back(ps, size);
 		Player &p = players.back();
 		p.age = std::clamp((unsigned)std::max(scn.age, 0), 1u, 4u);
+		p.explored = scn.explored;
 		start_techs(p.techs, p.age, scn.all_technologies, ps.civ);
 	}
 

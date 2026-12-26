@@ -55,7 +55,13 @@ void UICache::load_entities() {
 	// TODO collect dead entities first
 	// TODO refactor this so we don't have to copy paste both for loops
 
+	const unsigned me = e->cv.playerindex;
 	for (const Entity &ent : e->gv.entities) {
+		uint8_t f = tile_fog((int)ent.x, (int)ent.y);
+		if (f == 0)
+			continue;
+		if (f == 1 && ent.playerid != me && ent.playerid != Player::gaia && !is_building(ent.type))
+			continue;
 		if (!ent.is_alive() && is_building(ent.type)) {
 			ImVec2 tpos(building_pos(ent.type, ent.x, ent.y));
 			float x0, y0;
@@ -108,6 +114,11 @@ void UICache::load_entities() {
 
 	for (const Entity &ent : e->gv.entities) {
 		if (ent.state == EntityState::decaying)
+			continue;
+		uint8_t f = tile_fog((int)ent.x, (int)ent.y);
+		if (f == 0)
+			continue;
+		if (f == 1 && ent.playerid != me && ent.playerid != Player::gaia && !is_building(ent.type))
 			continue;
 
 		if (is_building(ent.type)) {
