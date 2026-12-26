@@ -677,6 +677,8 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 		float fpct = std::clamp((float)ent->food_left / (float)fish_base_food, 0.0f, 1.0f);
 		snprintf(buf, sizeof buf, "Food: %u/%u", ent->food_left, fish_base_food);
 		draw_work_bar(box_bar_x, box_bar_y, box_bar_w, box_bar_h, fpct, IM_COL32(72, 168, 212, 255), buf);
+	} else if (ent->type == EntityType::fishing_ship && ent->state == EntityState::attack) {
+		draw_work_bar(box_bar_x, box_bar_y, box_bar_w, box_bar_h, 1.0f, IM_COL32(56, 152, 208, 255), "Fishing");
 	}
 
 	if (e->cv.playerindex != ent->playerid)

@@ -257,6 +257,22 @@ void UICache::load_entities() {
 			uint8_t h = e->gv.t.h_at(ix, iy);
 			ImVec2 tpos(e->mappos(x, y, left, top, h));
 
+			// Subtle fishing animation (bob + cast line + ripple) when actively fishing.
+			if (ent.type == EntityType::fishing_ship && ent.state == EntityState::attack) {
+				double phase = seconds * 3.5 + (double)(ent.ref.first % 17);
+				tpos.y += (float)std::sin(phase) * 1.8f;
+				if (bkg) {
+					Entity *fish = e->gv.try_get(ent.target_ref);
+					if (fish && fish->is_alive() && is_fish(fish->type)) {
+						ImVec2 fpos(e->mappos(fish->x, fish->y, left, top, e->gv.t.h_at((int)fish->x, (int)fish->y)));
+						float r = 6.0f + (float)std::fmod(seconds * 14.0 + (double)(ent.ref.first % 7), 12.0);
+						int alpha = (int)(180.0f * (1.0f - (r - 6.0f) / 12.0f));
+						bkg->AddLine(ImVec2(tpos.x, tpos.y - 6.0f), fpos, IM_COL32(235, 225, 195, 175), 1.0f);
+						bkg->AddCircle(fpos, r, IM_COL32(215, 240, 255, std::max(0, alpha)), 16, 1.2f);
+					}
+				}
+			}
+
 			// layers are drawn on top of each other
 			float z = tpos.y;
 			auto add_flip = [&](IdPoolRef imgref) {
