@@ -607,22 +607,23 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 	float x0 = menubar_left + 10 * scale, y0 = top + 37 * scale;
 	bkg->AddImage(e->tex1, ImVec2(x0, y0), ImVec2(x0 + img.bnds.w * scale, y0 + img.bnds.h * scale), ImVec2(img.s0, img.t0), ImVec2(img.s1, img.t1));
 
-	// HP
-	// 8, 733 -> 8,91
-	unsigned hp = 0;
-	unsigned subimage = std::clamp(25u * (ent->stats.maxhp - ent->stats.hp) / ent->stats.maxhp, 0u, 25u);
+	// HP (hidden in portrait box while building is under construction; shown via dedicated build bar)
+	const bool constructing = is_building(ent->type) && !ent->built;
+	if (!constructing) {
+		unsigned subimage = std::clamp(25u * (ent->stats.maxhp - ent->stats.hp) / ent->stats.maxhp, 0u, 25u);
 
-	const ImageSet &s_hpbar = a.anim_at(io::DrsId::gif_hpbar);
-	const gfx::ImageRef &hpimg = a.at(s_hpbar.try_at(subimage));
+		const ImageSet &s_hpbar = a.anim_at(io::DrsId::gif_hpbar);
+		const gfx::ImageRef &hpimg = a.at(s_hpbar.try_at(subimage));
 
-	x0 = menubar_left + 10 * scale, y0 = top + 89 * scale;
-	bkg->AddImage(e->tex1, ImVec2(x0, y0), ImVec2(x0 + hpimg.bnds.w * scale, y0 + hpimg.bnds.h * scale), ImVec2(hpimg.s0, hpimg.t0), ImVec2(hpimg.s1, hpimg.t1));
+		x0 = menubar_left + 10 * scale, y0 = top + 89 * scale;
+		bkg->AddImage(e->tex1, ImVec2(x0, y0), ImVec2(x0 + hpimg.bnds.w * scale, y0 + hpimg.bnds.h * scale), ImVec2(hpimg.s0, hpimg.t0), ImVec2(hpimg.s1, hpimg.t1));
+	}
 
 	// 8, 744 -> 8,102
 	char buf[96];
 
 	snprintf(buf, sizeof buf, "%u/%u", ent->stats.hp, ent->stats.maxhp);
-	bkg->AddText(ImVec2(menubar_left + 10 * scale, top + 98 * scale), IM_COL32_WHITE, buf);
+	bkg->AddText(ImVec2(menubar_left + 10 * scale, top + (constructing ? 92 : 98) * scale), IM_COL32_WHITE, buf);
 
 	auto draw_work_bar = [&](float bx, float by, float bw, float bh, float pct, ImU32 fill_col, const char *label) {
 		pct = std::clamp(pct, 0.0f, 1.0f);
@@ -649,11 +650,8 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 
 	float active_pct = 0.0f;
 	unsigned active_secs = 0;
-	if (is_building(ent->type) && !ent->built) {
-		unsigned pct_i = ent->stats.maxhp ? ent->stats.hp * 100 / ent->stats.maxhp : 0;
+	if (constructing) {
 		active_pct = ent->stats.maxhp ? (float)ent->stats.hp / (float)ent->stats.maxhp : 0.0f;
-		snprintf(buf, sizeof buf, "Build %u%%", pct_i);
-		draw_work_bar(box_bar_x, box_bar_y, box_bar_w, box_bar_h, active_pct, IM_COL32(72, 170, 72, 255), buf);
 	} else if (ent->research_id) {
 		const TechInfo *tech = tech_info(ent->research_id);
 		unsigned total = (tech ? std::max(1u, tech->seconds) : 1u) * DEFAULT_TICKS_PER_SECOND;
@@ -686,9 +684,17 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 	
 	if (is_building(info.type)) {
 		if (!ent->built) {
-			char pct[32];
-			snprintf(pct, sizeof pct, "Building %u%%", ent->stats.maxhp ? ent->stats.hp * 100 / ent->stats.maxhp : 0);
-			bkg->AddText(ImVec2(menubar_left + 140 * scale, top + 16 * scale), IM_COL32(20, 12, 4, 255), pct);
+			unsigned pct_i = ent->stats.maxhp ? ent->stats.hp * 100 / ent->stats.maxhp : 0;
+			char title[64];
+			snprintf(title, sizeof title, "Constructing %s", info.name.c_str());
+			ImVec2 tsz = ImGui::CalcTextSize(title);
+			float tx = menubar_left + 144 * scale;
+			float ty = top + 20 * scale;
+			bkg->AddRectFilled(ImVec2(tx - 4, ty - 2), ImVec2(tx + tsz.x + 4, ty + tsz.y + 2), IM_COL32(18, 12, 6, 200));
+			bkg->AddText(ImVec2(tx, ty), IM_COL32_WHITE, title);
+			char pbuf[32];
+			snprintf(pbuf, sizeof pbuf, "%u%% (%u/%u HP)", pct_i, ent->stats.hp, ent->stats.maxhp);
+			draw_work_bar(tx, top + 42 * scale, 220 * scale, 18 * scale, active_pct, IM_COL32(72, 178, 84, 255), pbuf);
 		}
 
 		const ImageSet &s_units = a.anim_at(io::DrsId::gif_unit_icons);

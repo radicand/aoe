@@ -741,11 +741,14 @@ void UICache::collect(std::vector<IdPoolRef> &dst, float off_x, float off_y, boo
 	// click
 	std::vector<std::pair<float, size_t>> selected;
 
-	// first pass to filter all rectangles
+	// first pass to filter all rectangles (with generous padding on resources/fish/trees)
 	for (size_t i = 0; i < entities.size(); ++i) {
 		VisualEntity &v = entities[i];
+		float pad = 0.0f;
+		if (Entity *ent = e->gv.try_get(v.ref); ent && (is_resource(ent->type) || is_fish(ent->type) || is_tree(ent->type)))
+			pad = 10.0f;
 
-		if (off_x >= v.x && off_x < v.x + v.w && off_y >= v.y && off_y < v.y + v.h)
+		if (off_x >= v.x - pad && off_x < v.x + v.w + pad && off_y >= v.y - pad && off_y < v.y + v.h + pad)
 			selected.emplace_back(v.z, i);
 	}
 
@@ -760,9 +763,9 @@ void UICache::collect(std::vector<IdPoolRef> &dst, float off_x, float off_y, boo
 
 		const gfx::ImageRef &r = a.at(v.imgref);
 
-		// Rectangular sprites intentionally clear `mask`; also allow bounding-box clicks on fish.
+		// Rectangular sprites intentionally clear `mask`; also allow bounding-box clicks on resources/fish/trees.
 		Entity *ent = e->gv.try_get(v.ref);
-		bool skip_mask = r.mask.empty() || (ent && is_fish(ent->type));
+		bool skip_mask = r.mask.empty() || (ent && (is_resource(ent->type) || is_fish(ent->type) || is_tree(ent->type)));
 		if (!skip_mask) {
 			// ignore if out of range
 			if (y < 0 || y >= (int)r.mask.size()) {
@@ -851,11 +854,14 @@ void UICache::show_selections() {
 
 		if (!is_building(ent->type)) {
 			float offx = left, offy = top;
+			float box_sz = size;
+			if (is_resource(ent->type) || is_fish(ent->type) || is_tree(ent->type))
+				box_sz = std::max(box_sz, 22.0f);
 
-			tl = ImVec2(e->mappos(x, y, offx - 2 * size, offy, h));
-			tb = ImVec2(e->mappos(x, y, offx, offy + size, h));
-			tr = ImVec2(e->mappos(x, y, offx + 2 * size, offy, h));
-			tt = ImVec2(e->mappos(x, y, offx, offy - size, h));
+			tl = ImVec2(e->mappos(x, y, offx - 2 * box_sz, offy, h));
+			tb = ImVec2(e->mappos(x, y, offx, offy + box_sz, h));
+			tr = ImVec2(e->mappos(x, y, offx + 2 * box_sz, offy, h));
+			tt = ImVec2(e->mappos(x, y, offx, offy - box_sz, h));
 		}
 
 		lst->AddLine(tl, tb, IM_COL32_WHITE);
