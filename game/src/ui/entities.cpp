@@ -406,10 +406,12 @@ void UICache::load_entities() {
 				sim_mult = std::max(1u, info.attack);
 				if (a.native_pack && is_worker(ent.type)) {
 					if (Entity *tgt = e->gv.try_get(ent.target_ref)) {
-						if (tgt->type == EntityType::farm)
+						if (tgt->type == EntityType::farm && tgt->playerid == ent.playerid)
 							gif = (io::DrsId)9632; // dedicated Farmer hoeing/tilling animation
 						else if (tgt->is_harvestable_carcass() || (!tgt->is_alive() && is_huntable(tgt->type)))
 							gif = io::DrsId::gif_worker_berries_attack; // crouching meat-harvesting instead of throwing spears at dead carcass
+						else if (!is_resource(tgt->type) && !is_huntable(tgt->type))
+							gif = io::DrsId::gif_villager_attack; // any worker in combat swings the rustic mattock/hand-plow
 					}
 				}
 				break;
