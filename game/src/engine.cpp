@@ -6,6 +6,7 @@
 // TODO reorder includes
 #include "../legacy/legacy.hpp"
 #include "engine/audio.hpp"
+#include "engine/native_assets.hpp"
 #include "engine/sdl.hpp"
 
 #include "ui/fullscreenmenu.hpp"
@@ -1046,8 +1047,17 @@ int Engine::mainloop() {
 
 		GLCHK;
 
-		// autoload game data if available
-		verify_game_data(cfg.game_dir);
+		// autoload game data if available (supports AOE_GAME_DIR override and bundled assets/ fallback)
+		std::string boot_dir = cfg.game_dir;
+		if (const char *env_dir = std::getenv("AOE_GAME_DIR"); env_dir && env_dir[0]) {
+			boot_dir = env_dir;
+		} else if (boot_dir.empty()) {
+			if (NativeAssetAdapter::has_native_pack("assets"))
+				boot_dir = "assets";
+			else if (NativeAssetAdapter::has_native_pack("../assets"))
+				boot_dir = "../assets";
+		}
+		verify_game_data(boot_dir);
 
 		eventloop(sdl, prog, vao);
 	}

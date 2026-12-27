@@ -34,11 +34,13 @@ class Image final {
 public:
 	Surface surface;
 	int hotspot_x, hotspot_y;
+	float pixel_scale;
 	std::vector<std::pair<int,int>> mask;
 
-	Image() : surface(nullptr, SDL_DestroySurface), hotspot_x(0), hotspot_y(0), mask() {}
+	Image() : surface(nullptr, SDL_DestroySurface), hotspot_x(0), hotspot_y(0), pixel_scale(1.0f), mask() {}
 	Image(const Image&) = delete;
 	Image(Image&&) = default;
+	Image &operator=(Image&&) = default;
 
 	bool load(const SDL_Palette *pal, const io::Slp &slp, unsigned index, unsigned player, io::DrsId id);
 };
@@ -48,14 +50,15 @@ public:
 	IdPoolRef ref;
 	SDL_Rect bnds;
 	int hotspot_x, hotspot_y;
+	float pixel_scale;
 	GLfloat s0, t0, s1, t1;
 	SDL_Surface *surf; // NOTE is always NULL if retrieved from Tileset
 	std::vector<std::pair<int, int>> mask; // NOTE is empty if mask is rectangular
 
-	ImageRef(IdPoolRef ref, const SDL_Rect &bnds, SDL_Surface *surf, int hotspot_x, int hotspot_y);
-	ImageRef(IdPoolRef ref, const SDL_Rect &bnds, SDL_Surface *surf, const std::vector<std::pair<int,int>> &mask, int hotspot_x, int hotspot_y);
-	ImageRef(IdPoolRef ref, const SDL_Rect &bnds, SDL_Surface *surf, int hotspot_x, int hotspot_y, GLfloat s0, GLfloat t0, GLfloat s1, GLfloat t1);
-	ImageRef(IdPoolRef ref, const SDL_Rect &bnds, SDL_Surface *surf, const std::vector<std::pair<int, int>> &mask, int hotspot_x, int hotspot_y, GLfloat s0, GLfloat t0, GLfloat s1, GLfloat t1);
+	ImageRef(IdPoolRef ref, const SDL_Rect &bnds, SDL_Surface *surf, int hotspot_x, int hotspot_y, float pixel_scale = 1.0f);
+	ImageRef(IdPoolRef ref, const SDL_Rect &bnds, SDL_Surface *surf, const std::vector<std::pair<int,int>> &mask, int hotspot_x, int hotspot_y, float pixel_scale = 1.0f);
+	ImageRef(IdPoolRef ref, const SDL_Rect &bnds, SDL_Surface *surf, int hotspot_x, int hotspot_y, GLfloat s0, GLfloat t0, GLfloat s1, GLfloat t1, float pixel_scale = 1.0f);
+	ImageRef(IdPoolRef ref, const SDL_Rect &bnds, SDL_Surface *surf, const std::vector<std::pair<int, int>> &mask, int hotspot_x, int hotspot_y, GLfloat s0, GLfloat t0, GLfloat s1, GLfloat t1, float pixel_scale = 1.0f);
 
 	friend bool operator<(const ImageRef &lhs, const ImageRef &rhs) noexcept {
 		return lhs.ref < rhs.ref;
@@ -83,8 +86,8 @@ class ImagePacker final {
 public:
 	ImagePacker();
 
-	IdPoolRef add_img(int hotspot_x, int hotspot_y, SDL_Surface *surf);
-	IdPoolRef add_img(int hotspot_x, int hotspot_y, SDL_Surface *surf, const std::vector<std::pair<int,int>> &mask);
+	IdPoolRef add_img(int hotspot_x, int hotspot_y, SDL_Surface *surf, float pixel_scale = 1.0f);
+	IdPoolRef add_img(int hotspot_x, int hotspot_y, SDL_Surface *surf, const std::vector<std::pair<int,int>> &mask, float pixel_scale = 1.0f);
 
 	Tileset collect(int w, int h);
 };

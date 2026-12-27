@@ -142,13 +142,17 @@ int ci_open(struct ci_file *f, const char *path, unsigned options, int flags, mo
 			continue;
 		}
 
-		if (d)
+		if (d) {
 			closedir(d);
+			d = NULL;
+		}
 
 		if (!(d = fdopendir(fd))) {
 			ret = CI_DIR;
 			goto fail;
 		}
+		int dir_fd = fd;
+		fd = -1; // owned by DIR *d now
 
 		int fd2 = -1;
 
@@ -162,24 +166,29 @@ int ci_open(struct ci_file *f, const char *path, unsigned options, int flags, mo
 				goto fail_mem;
 			}
 
-			fd2 = openat(fd, dp->d_name, O_RDONLY);
+			fd2 = openat(dir_fd, dp->d_name, O_RDONLY);
 			break;
 		}
 
 		if (fd2 == -1)
 			goto fail_path;
 
-		close(fd);
+		closedir(d);
+		d = NULL;
 		fd = fd2;
 	}
 
-	if (d)
+	if (d) {
 		closedir(d);
+		d = NULL;
+	}
 
 	if (!(d = fdopendir(fd))) {
 		ret = CI_DIR;
 		goto fail;
 	}
+	int dir_fd = fd;
+	fd = -1; // owned by DIR *d now
 
 	size_t ilen = ipath.len + 1;
 
@@ -196,7 +205,7 @@ int ci_open(struct ci_file *f, const char *path, unsigned options, int flags, mo
 		if (strcasecmp(basename, dp->d_name))
 			continue;
 
-		fd2 = openat(fd, dp->d_name, flags, mode);
+		fd2 = openat(dir_fd, dp->d_name, flags, mode);
 		if (fd2 == -1)
 			goto fail_path;
 
@@ -209,6 +218,7 @@ int ci_open(struct ci_file *f, const char *path, unsigned options, int flags, mo
 	}
 
 	closedir(d);
+	d = NULL;
 
 	if (fd2 == -1) {
 fail_path:
@@ -226,7 +236,6 @@ fail_path:
 		goto fail;
 	}
 
-	close(fd);
 	fd = fd2;
 
 	f->fd = fd;

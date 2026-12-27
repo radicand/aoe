@@ -1,4 +1,5 @@
 #include "assets.hpp"
+#include "native_assets.hpp"
 
 #include "../engine.hpp"
 
@@ -135,61 +136,97 @@ static std::string find_expansion_root(const std::string &base) {
 void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 	ZoneScoped;
 
-	const std::string exp_root = find_expansion_root(path);
-	DRS drs_ui(path + "/data/Interfac.drs");
-	if (!exp_root.empty())
-		drs_ui.set_overlay(exp_root + "/data2/Interfac.drs");
+	const bool has_legacy = NativeAssetAdapter::has_legacy_drs(path);
+	const bool has_native = NativeAssetAdapter::has_native_pack(path);
+	if (!has_legacy && !has_native)
+		throw std::runtime_error("No retail DATA/Interfac.drs or native manifest.ini found in " + path);
+
+	NativeAssetAdapter native(path, has_legacy);
+	const bool synth = !has_legacy;
+
+	const std::string exp_root = has_legacy ? find_expansion_root(path) : std::string();
+	std::unique_ptr<DRS> drs_ui;
+	if (has_legacy) {
+		drs_ui = std::make_unique<DRS>(path + "/data/Interfac.drs");
+		if (!exp_root.empty())
+			drs_ui->set_overlay(exp_root + "/data2/Interfac.drs");
+	}
 
 	Background bkg_main, bkg_singleplayer, bkg_multiplayer, bkg_editor_menu, bkg_victory, bkg_defeat, bkg_mission, bkg_achievements;
 	gfx::ImagePacker p;
 
 	{
 		ZoneScopedN("load backgrounds");
-		bkg_main.load(drs_ui, DrsId::bkg_main_menu); bkg_cols[DrsId::bkg_main_menu] = bkg_main.cols;
-		bkg_singleplayer.load(drs_ui, DrsId::bkg_singleplayer); bkg_cols[DrsId::bkg_singleplayer] = bkg_singleplayer.cols;
-		bkg_multiplayer.load(drs_ui, DrsId::bkg_multiplayer); bkg_cols[DrsId::bkg_multiplayer] = bkg_multiplayer.cols;
-		bkg_editor_menu.load(drs_ui, DrsId::bkg_editor_menu); bkg_cols[DrsId::bkg_editor_menu] = bkg_editor_menu.cols;
-		bkg_victory.load(drs_ui, DrsId::bkg_victory); bkg_cols[DrsId::bkg_victory] = bkg_victory.cols;
-		bkg_defeat.load(drs_ui, DrsId::bkg_defeat); bkg_cols[DrsId::bkg_defeat] = bkg_defeat.cols;
-		bkg_mission.load(drs_ui, DrsId::bkg_mission); bkg_cols[DrsId::bkg_mission] = bkg_mission.cols;
-		bkg_achievements.load(drs_ui, DrsId::bkg_achievements); bkg_cols[DrsId::bkg_achievements] = bkg_achievements.cols;
-
-		// register images for packer
-		drs_ids[DrsId::bkg_main_menu] = p.add_img(0, 0, bkg_main);
-		drs_ids[DrsId::bkg_singleplayer] = p.add_img(0, 0, bkg_singleplayer);
-		drs_ids[DrsId::bkg_multiplayer] = p.add_img(0, 0, bkg_multiplayer);
-		drs_ids[DrsId::bkg_editor_menu] = p.add_img(0, 0, bkg_editor_menu);
-		drs_ids[DrsId::bkg_victory] = p.add_img(0, 0, bkg_victory);
-		drs_ids[DrsId::bkg_defeat] = p.add_img(0, 0, bkg_defeat);
-		drs_ids[DrsId::bkg_mission] = p.add_img(0, 0, bkg_mission);
-		drs_ids[DrsId::bkg_achievements] = p.add_img(0, 0, bkg_achievements);
+		auto load_bkg = [&](Background &b, DrsId id) {
+			if (!native.try_load_background(id, b.img, b.cols, synth))
+				b.load(*drs_ui, id);
+			bkg_cols[id] = b.cols;
+			drs_ids[id] = p.add_img(0, 0, b.img.surface.get(), b.img.pixel_scale);
+		};
+		load_bkg(bkg_main, DrsId::bkg_main_menu);
+		load_bkg(bkg_singleplayer, DrsId::bkg_singleplayer);
+		load_bkg(bkg_multiplayer, DrsId::bkg_multiplayer);
+		load_bkg(bkg_editor_menu, DrsId::bkg_editor_menu);
+		load_bkg(bkg_victory, DrsId::bkg_victory);
+		load_bkg(bkg_defeat, DrsId::bkg_defeat);
+		load_bkg(bkg_mission, DrsId::bkg_mission);
+		load_bkg(bkg_achievements, DrsId::bkg_achievements);
 	}
 
 	Animation gif_menu_btn_small0, gif_menu_btn_medium0, gif_menubar0, gif_building_icons[4], gif_task_icons, gif_tech_icons, gif_unit_icons, gif_hpbar;
 	Animation gif_moveto, gif_explode1, gif_explode2;
 	Image img_dialog0, img_dialog_editor;
-	auto pal = drs_ui.open_pal(DrsId::pal_default);
+	std::unique_ptr<SDL_Palette, decltype(&SDL_DestroyPalette)> pal(nullptr, SDL_DestroyPalette);
+	if (has_legacy)
+		pal = drs_ui->open_pal(DrsId::pal_default);
+
+	bool has_bld_icons[4] = {false, false, false, false};
+	bool has_unit_icons = false, has_tech_icons = false;
 	{
 		ZoneScopedN("Loading user interface");
 
-		gif_menu_btn_small0.load(drs_ui, pal.get(), DrsId::gif_menu_btn_small0);
-		gif_menu_btn_medium0.load(drs_ui, pal.get(), DrsId::gif_menu_btn_medium0);
-		gif_menubar0.load(drs_ui, pal.get(), DrsId::gif_menubar0);
-		auto slp = drs_ui.open_slp(DrsId::img_dialog0);
-		img_dialog0.load(pal.get(), slp, 0, 0, DrsId::img_dialog0);
-		gif_cursors.load(drs_ui, pal.get(), DrsId::gif_cursors);
-		slp = drs_ui.open_slp(DrsId::img_editor);
-		img_dialog_editor.load(pal.get(), slp, 0, 0, DrsId::img_editor);
+		auto load_ui_anim = [&](Animation &a, DrsId id) {
+			if (!native.try_load_animation(id, a, synth))
+				a.load(*drs_ui, pal.get(), id);
+		};
+		auto load_ui_img = [&](Image &im, DrsId id) {
+			if (!native.try_load_image(id, im, synth)) {
+				auto slp = drs_ui->open_slp(id);
+				im.load(pal.get(), slp, 0, 0, id);
+			}
+		};
 
-#define load_gif(id) id.load(drs_ui, pal.get(), DrsId::id)
-		for (int culture = 0; culture < 4; ++culture)
-			gif_building_icons[culture].load(drs_ui, pal.get(), (DrsId)(50704 + culture));
-		load_gif(gif_task_icons);
-		load_gif(gif_tech_icons);
-		load_gif(gif_unit_icons);
-		load_gif(gif_hpbar);
-		load_gif(gif_moveto);
-#undef load_gif
+		load_ui_anim(gif_menu_btn_small0, DrsId::gif_menu_btn_small0);
+		load_ui_anim(gif_menu_btn_medium0, DrsId::gif_menu_btn_medium0);
+		load_ui_anim(gif_menubar0, DrsId::gif_menubar0);
+		load_ui_img(img_dialog0, DrsId::img_dialog0);
+		load_ui_anim(gif_cursors, DrsId::gif_cursors);
+		load_ui_img(img_dialog_editor, DrsId::img_editor);
+
+		for (int culture = 0; culture < 4; ++culture) {
+			DrsId cid = (DrsId)(50704 + culture);
+			if (native.try_load_animation(cid, gif_building_icons[culture], false))
+				has_bld_icons[culture] = true;
+			else if (has_legacy) {
+				gif_building_icons[culture].load(*drs_ui, pal.get(), cid);
+				has_bld_icons[culture] = true;
+			}
+		}
+		load_ui_anim(gif_task_icons, DrsId::gif_task_icons);
+		if (native.try_load_animation(DrsId::gif_tech_icons, gif_tech_icons, false))
+			has_tech_icons = true;
+		else if (has_legacy) {
+			gif_tech_icons.load(*drs_ui, pal.get(), DrsId::gif_tech_icons);
+			has_tech_icons = true;
+		}
+		if (native.try_load_animation(DrsId::gif_unit_icons, gif_unit_icons, false))
+			has_unit_icons = true;
+		else if (has_legacy) {
+			gif_unit_icons.load(*drs_ui, pal.get(), DrsId::gif_unit_icons);
+			has_unit_icons = true;
+		}
+		load_ui_anim(gif_hpbar, DrsId::gif_hpbar);
+		load_ui_anim(gif_moveto, DrsId::gif_moveto);
 	}
 
 	Animation trn_water_desert, trn_desert_overlay, trn_water_overlay;
@@ -198,18 +235,30 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 	{
 		ZoneScopedN("Loading terrain data");
 
-		DRS drs_border(path + "/data/Border.drs");
+		bool loaded_native_trn = native.load_terrain_sets(
+			trn_desert, trn_grass, trn_water, trn_deepwater,
+			trn_water_desert, trn_desert_overlay, trn_water_overlay, synth);
 
-		trn_water_desert.load(drs_border, pal.get(), DrsId::trn_water_desert);
-		trn_desert_overlay.load(drs_border, pal.get(), DrsId::trn_desert_overlay);
-		trn_water_overlay.load(drs_border, pal.get(), DrsId::trn_water_overlay);
+		if (!loaded_native_trn && has_legacy) {
+			DRS drs_border(path + "/data/Border.drs");
+			trn_water_desert.load(drs_border, pal.get(), DrsId::trn_water_desert);
+			trn_desert_overlay.load(drs_border, pal.get(), DrsId::trn_desert_overlay);
+			trn_water_overlay.load(drs_border, pal.get(), DrsId::trn_water_overlay);
 
-		DRS drs_terrain(path + "/data/Terrain.drs");
-
-		trn_desert.load(drs_terrain, pal.get(), DrsId::trn_desert);
-		trn_grass.load(drs_terrain, pal.get(), DrsId::trn_grass);
-		trn_water.load(drs_terrain, pal.get(), DrsId::trn_water);
-		trn_deepwater.load(drs_terrain, pal.get(), DrsId::trn_deepwater);
+			DRS drs_terrain(path + "/data/Terrain.drs");
+			trn_desert.load(drs_terrain, pal.get(), DrsId::trn_desert);
+			trn_grass.load(drs_terrain, pal.get(), DrsId::trn_grass);
+			trn_water.load(drs_terrain, pal.get(), DrsId::trn_water);
+			trn_deepwater.load(drs_terrain, pal.get(), DrsId::trn_deepwater);
+		}
+		// Allow per-SLP terrain overrides from manifest.ini on top of synthesized/retail terrain
+		native.try_load_animation(DrsId::trn_water_desert, trn_water_desert, false);
+		native.try_load_animation(DrsId::trn_desert_overlay, trn_desert_overlay, false);
+		native.try_load_animation(DrsId::trn_water_overlay, trn_water_overlay, false);
+		native.try_load_animation(DrsId::trn_desert, trn_desert, false);
+		native.try_load_animation(DrsId::trn_grass, trn_grass, false);
+		native.try_load_animation(DrsId::trn_water, trn_water, false);
+		native.try_load_animation(DrsId::trn_deepwater, trn_deepwater, false);
 	}
 
 	Animation gif_bld_fire1, gif_bld_fire2, gif_bld_fire3;
@@ -232,11 +281,14 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 	{
 		ZoneScopedN("Loading game entities data");
 
-		DRS drs_graphics(path + "/data/graphics.drs"); // NOTE official installer uses lowercase g in graphics
-		if (!exp_root.empty())
-			drs_graphics.set_overlay(exp_root + "/data2/Graphics.drs");
+		std::unique_ptr<DRS> drs_graphics;
+		if (has_legacy) {
+			drs_graphics = std::make_unique<DRS>(path + "/data/graphics.drs"); // NOTE official installer uses lowercase g in graphics
+			if (!exp_root.empty())
+				drs_graphics->set_overlay(exp_root + "/data2/Graphics.drs");
+		}
 
-#define load_gif(id) id.load(drs_graphics, pal.get(), DrsId::id)
+#define load_gif(id) do { if (!native.try_load_animation(DrsId::id, id, synth)) id.load(*drs_graphics, pal.get(), DrsId::id); } while (0)
 		load_gif(gif_bld_fire1);
 		load_gif(gif_bld_fire2);
 		load_gif(gif_bld_fire3);
@@ -311,8 +363,11 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		std::set<int> ids(building_slps());
 		ids.insert(std::begin(extra_ids), std::end(extra_ids));
 		for (int id : ids) {
+			extra_anims.emplace_back(id, Animation());
+			if (native.try_load_animation((DrsId)id, extra_anims.back().second, synth))
+				continue;
 			int use_id = id;
-			if (!drs_graphics.has((DrsId)use_id)) {
+			if (!drs_graphics->has((DrsId)use_id)) {
 				// Fallback to base AoE SLPs when DATA2/Graphics.drs is not mounted (e.g. sandboxed CI).
 				switch (id) {
 				case 783: use_id = 413; break; case 796: use_id = 652; break; case 766: use_id = 203; break; case 773: use_id = 308; break;
@@ -323,14 +378,13 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 				default: break;
 				}
 			}
-			extra_anims.emplace_back(id, Animation());
-			extra_anims.back().second.load(drs_graphics, pal.get(), (DrsId)use_id);
+			extra_anims.back().second.load(*drs_graphics, pal.get(), (DrsId)use_id);
 		}
 
 		load_gif(gif_explode1);
 		load_gif(gif_explode2);
 
-#define load_ent(id) img_##id.load(pal.get(), drs_graphics.open_slp(DrsId::ent_##id), 0, 0, DrsId::ent_##id)
+#define load_ent(id) do { if (!native.try_load_image(DrsId::ent_##id, img_##id, synth)) img_##id.load(pal.get(), drs_graphics->open_slp(DrsId::ent_##id), 0, 0, DrsId::ent_##id); } while (0)
 		load_ent(berries);
 #undef load_ent
 
@@ -339,7 +393,7 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		load_gif(gif_fish);
 		load_gif(gif_fish_shore);
 
-#define load_img(id) img_ ##id.load(pal.get(), drs_graphics.open_slp(DrsId::ent_ ##id), 0, 0, DrsId::ent_ ##id)
+#define load_img(id) do { if (!native.try_load_image(DrsId::ent_##id, img_##id, synth)) img_##id.load(pal.get(), drs_graphics->open_slp(DrsId::ent_##id), 0, 0, DrsId::ent_##id); } while (0)
 
 		load_img(desert_tree1);
 		load_img(desert_tree2);
@@ -351,20 +405,44 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		load_img(grass_tree3);
 		load_img(grass_tree4);
 
-		img_bld_debris.load(pal.get(), drs_graphics.open_slp(DrsId::bld_debris), 0, 0, DrsId::bld_debris);
+		if (!native.try_load_image(DrsId::bld_debris, img_bld_debris, synth))
+			img_bld_debris.load(pal.get(), drs_graphics->open_slp(DrsId::bld_debris), 0, 0, DrsId::bld_debris);
 #undef load_gif
-#define load_img(id) img_ ##id.load(pal.get(), drs_graphics.open_slp(DrsId::ent_ ##id), 0, 0, DrsId::ent_##id)
 		load_img(dead_tree1);
 		load_img(dead_tree2);
 		load_img(decay_tree);
 #undef load_img
+
+		// Auto-derive any missing 50x50 unit/building/tech icon sheets directly from loaded world sprites!
+		if (!has_unit_icons || !has_tech_icons || !has_bld_icons[0] || !has_bld_icons[1] || !has_bld_icons[2] || !has_bld_icons[3]) {
+			std::map<DrsId, Animation*> anim_ptrs = {
+				{DrsId::gif_villager_stand, &gif_villager_stand},
+				{DrsId::gif_worker_wood_stand, &gif_worker_wood_stand},
+				{DrsId::gif_worker_miner_stand, &gif_worker_miner_stand},
+				{DrsId::gif_worker_fish_stand, &gif_worker_fish_stand},
+				{DrsId::gif_melee1_stand, &gif_melee1_stand},
+				{DrsId::gif_priest_stand, &gif_priest_stand},
+				{DrsId::gif_gold, &gif_gold},
+				{DrsId::gif_stone, &gif_stone},
+				{DrsId::gif_fish, &gif_fish},
+				{DrsId::gif_fish_shore, &gif_fish_shore},
+			};
+			for (auto &kv : extra_anims)
+				anim_ptrs[(DrsId)kv.first] = &kv.second;
+			std::map<DrsId, Image*> img_ptrs = {
+				{DrsId::ent_berries, &img_berries},
+				{DrsId::ent_grass_tree1, &img_grass_tree1},
+				{DrsId::ent_desert_tree1, &img_desert_tree1},
+			};
+			native.derive_missing_icons(anim_ptrs, img_ptrs, gif_building_icons, has_bld_icons, gif_unit_icons, has_unit_icons, gif_tech_icons, has_tech_icons);
+		}
 	}
 
 	info.next("Packing graphics");
 	{
 		ZoneScopedN("pack");
 
-		drs_ids[DrsId::img_editor] = p.add_img(0, 0, img_dialog_editor.surface.get());
+		drs_ids[DrsId::img_editor] = p.add_img(0, 0, img_dialog_editor.surface.get(), img_dialog_editor.pixel_scale);
 
 #define gif(id) add_gifs(p, id, DrsId::id)
 		add_gifs(p, gif_cursors, DrsId::gif_cursors);
@@ -445,9 +523,9 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		gif(gif_explode1);
 		gif(gif_explode2);
 
-		drs_ids[DrsId::img_dialog0] = p.add_img(0, 0, img_dialog0.surface.get());
-		drs_ids[DrsId::bld_debris] = p.add_img(img_bld_debris.hotspot_x, img_bld_debris.hotspot_y, img_bld_debris.surface.get(), img_bld_debris.mask);
-#define img(id) drs_ids[DrsId::ent_ ##id] = p.add_img(img_ ##id .hotspot_x, img_ ##id .hotspot_y, img_ ##id .surface.get(), img_ ##id .mask)
+		drs_ids[DrsId::img_dialog0] = p.add_img(0, 0, img_dialog0.surface.get(), img_dialog0.pixel_scale);
+		drs_ids[DrsId::bld_debris] = p.add_img(img_bld_debris.hotspot_x, img_bld_debris.hotspot_y, img_bld_debris.surface.get(), img_bld_debris.mask, img_bld_debris.pixel_scale);
+#define img(id) drs_ids[DrsId::ent_ ##id] = p.add_img(img_ ##id .hotspot_x, img_ ##id .hotspot_y, img_ ##id .surface.get(), img_ ##id .mask, img_ ##id .pixel_scale)
 		img(berries);
 
 		gif(gif_gold);
@@ -475,7 +553,7 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		ts_ui = p.collect(size, size);
 	}
 
-#define sfx(id) eng.sfx.load_sfx(SfxId:: id, drs_ui.open_wav(DrsId:: sfx_ ## id))
+#define sfx(id) do { if (!native.try_load_sfx(eng.sfx, SfxId:: id, DrsId:: sfx_ ## id, synth)) eng.sfx.load_sfx(SfxId:: id, drs_ui->open_wav(DrsId:: sfx_ ## id)); } while (0)
 	sfx(ui_click);
 	sfx(hud_click);
 	sfx(chat);
@@ -490,7 +568,7 @@ void Assets::add_gifs(gfx::ImagePacker &p, Animation &a, DrsId id) {
 
 	for (unsigned i = 0; i < a.all_count; ++i) {
 		Image &img = a.images[i];
-		gifs.imgs.emplace_back(p.add_img(img.hotspot_x, img.hotspot_y, img.surface.get(), img.mask));
+		gifs.imgs.emplace_back(p.add_img(img.hotspot_x, img.hotspot_y, img.surface.get(), img.mask, img.pixel_scale));
 	}
 
 	gifs.dynamic = a.dynamic;
@@ -499,9 +577,16 @@ void Assets::add_gifs(gfx::ImagePacker &p, Animation &a, DrsId id) {
 
 void Assets::load_audio(Engine &eng, UI_TaskInfo &info) {
 	ZoneScoped;
+	const bool has_legacy = NativeAssetAdapter::has_legacy_drs(path);
+	NativeAssetAdapter native(path, has_legacy);
+	const bool synth = !has_legacy;
+
 	info.next("Load chat audio");
 
 	for (unsigned i = 0; i < (unsigned)TauntId::max; ++i) {
+		if (native.try_load_taunt(eng.sfx, (TauntId)i, i + 1, synth))
+			continue;
+
 		char buf[8];
 		snprintf(buf, sizeof buf, "%03d.wav", i + 1);
 
@@ -520,13 +605,21 @@ void Assets::load_audio(Engine &eng, UI_TaskInfo &info) {
 
 	info.next("Load game audio");
 
-	DRS drs_sounds(path + "/data/sounds.drs");
-	if (std::string exp_root = find_expansion_root(path); !exp_root.empty())
-		drs_sounds.set_overlay(exp_root + "/data2/Sounds.drs");
+	std::unique_ptr<DRS> drs_sounds;
+	if (has_legacy) {
+		drs_sounds = std::make_unique<DRS>(path + "/data/sounds.drs");
+		if (std::string exp_root = find_expansion_root(path); !exp_root.empty())
+			drs_sounds->set_overlay(exp_root + "/data2/Sounds.drs");
+	}
 
-	eng.sfx.load_taunt(TauntId::max, drs_sounds.open_wav(DrsId::sfx_priest_convert2));
+	if (!native.try_load_taunt(eng.sfx, TauntId::max, 999, false)) {
+		if (has_legacy)
+			eng.sfx.load_taunt(TauntId::max, drs_sounds->open_wav(DrsId::sfx_priest_convert2));
+		else
+			native.try_load_taunt(eng.sfx, TauntId::max, 999, true);
+	}
 
-#define sfx(id) eng.sfx.load_sfx(SfxId:: id, drs_sounds.open_wav(DrsId:: sfx_ ## id))
+#define sfx(id) do { if (!native.try_load_sfx(eng.sfx, SfxId:: id, DrsId:: sfx_ ## id, synth)) eng.sfx.load_sfx(SfxId:: id, drs_sounds->open_wav(DrsId:: sfx_ ## id)); } while (0)
 	sfx(towncenter);
 	sfx(barracks);
 	sfx(bld_die1);
@@ -588,20 +681,33 @@ void Assets::load_audio(Engine &eng, UI_TaskInfo &info) {
 	sfx(priest_attack1);
 	sfx(priest_attack2);
 #undef sfx
+
+	native.configure_music(eng.sfx);
 }
 
 void Assets::load_str(Engine &eng, UI_TaskInfo &info) {
 	ZoneScoped;
 	info.next("Load localisation data");
 
-	// TODO change to try read and fall back to default localisation data if not found
-	io::PE pe(path + "/language.dll");//"/SETUPENU.DLL");
+	const bool has_legacy = NativeAssetAdapter::has_legacy_drs(path);
+	NativeAssetAdapter native(path, has_legacy);
 
-	if ((unsigned)pe.type() < (unsigned)PE_Type::peopt)
-		throw std::runtime_error("Localisation data is not a proper DLL file");
+	bool loaded_pe = false;
+	if (has_legacy) {
+		try {
+			io::PE pe(path + "/language.dll");
+			if ((unsigned)pe.type() >= (unsigned)PE_Type::peopt) {
+				old_lang.load(pe);
+				loaded_pe = true;
+			}
+		} catch (...) {
+		}
+	}
 
-	// load strings
-	old_lang.load(pe);
+	if (!loaded_pe) {
+		native.load_strings(old_lang, true);
+		return;
+	}
 
 	// Overlay Rise of Rome strings & civs if available
 	std::string exp_root = find_expansion_root(path);
@@ -621,6 +727,7 @@ void Assets::load_str(Engine &eng, UI_TaskInfo &info) {
 	}
 	if (!loaded_exp)
 		old_lang.ensure_ror_civs();
+	native.load_strings(old_lang, false);
 }
 
 const ImageRef &Assets::at(DrsId id) const {

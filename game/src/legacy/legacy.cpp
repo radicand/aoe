@@ -203,9 +203,9 @@ bool Image::load(const SDL_Palette *pal, const Slp &slp, unsigned index, unsigne
 	if (!SDL_SetSurfaceColorKey(surface.get(), true, 0))
 		fprintf(stderr, "Could not set transparency: %s\n", SDL_GetError());
 
-	// Retail INTERFAC.DRS stores 12 frames of SLP 50729 (gif_tech_icons) on 800x600 canvases
-	// with the actual 50x50 icon in the top-left corner and panel/garbage pixels elsewhere.
-	if (id == io::DrsId::gif_tech_icons && (surface->w > 50 || surface->h > 50)) {
+	// Retail INTERFAC.DRS / DATA2/INTERFAC.DRS stores frames of SLP 50729 (gif_tech_icons) and
+	// SLP 50721 (gif_task_icons) on 800x600 canvases with the actual 50x50 icon in the top-left corner.
+	if ((id == io::DrsId::gif_tech_icons || id == io::DrsId::gif_task_icons) && (surface->w > 50 || surface->h > 50)) {
 		const int cw = std::min(surface->w, 50);
 		const int ch = std::min(surface->h, 50);
 		std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> cropped(SDL_CreateSurface(cw, ch, SDL_PIXELFORMAT_INDEX8), SDL_DestroySurface);

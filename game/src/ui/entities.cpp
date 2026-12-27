@@ -97,6 +97,16 @@ void UICache::load_entities() {
 			}
 
 			const ImageSet &s_tc = a.anim_at(gif);
+			unsigned actual_total = s_tc.count();
+			if (actual_total >= 5 && actual_total % 5 == 0) {
+				unsigned sim_mult = std::max(1u, info.slp_decay == info.slp_die && info.dying > 0 ? info.dying : info.decaying);
+				unsigned actual_mult = actual_total / 5;
+				if (actual_mult != sim_mult) {
+					unsigned face = std::min(4u, frame / sim_mult);
+					float frac = (float)(frame % sim_mult) / (float)sim_mult;
+					frame = face * actual_mult + std::min(actual_mult - 1, (unsigned)(frac * actual_mult));
+				}
+			}
 			IdPoolRef imgref = s_tc.try_at(ent.playerid, frame);
 			const gfx::ImageRef &tc = a.at(imgref);
 
@@ -319,35 +329,69 @@ void UICache::load_entities() {
 
 			if (sail) {
 				const ImageSet &s_hull = a.anim_at(ent.img_info().slp_alive), &s_sail = a.anim_at((io::DrsId)sail);
-				// triremes have twice as many angles
-				unsigned face = (unsigned)ent.subimage * (ent.type == EntityType::trireme ? 2 : 1);
+				const bool hull_9 = ent.type == EntityType::trireme && s_hull.count() >= 9;
+				unsigned face = (unsigned)ent.subimage * (hull_9 ? 2 : 1);
+				unsigned sail_faces = (ent.type == EntityType::trireme && s_sail.count() % 9 == 0 && s_sail.count() >= 9) ? 9u : 5u;
+				unsigned sail_face = sail_faces == 9u ? (unsigned)ent.subimage * 2 : (unsigned)ent.subimage;
+				unsigned sail_frames = std::max(1u, s_sail.count() / sail_faces);
 
 				add_flip(s_hull.try_at(ent.playerid, face));
-				if (ent.type == EntityType::trireme)
-					add_flip(a.anim_at((io::DrsId)694).try_at(ent.playerid, face));
-				add_flip(s_sail.try_at(ent.playerid, face * 9 + (unsigned)(seconds / sail_duration) % 9));
+				if (ent.type == EntityType::trireme) {
+					const ImageSet &s_trim = a.anim_at((io::DrsId)694);
+					unsigned trim_face = s_trim.count() >= 9 ? (unsigned)ent.subimage * 2 : (unsigned)ent.subimage;
+					add_flip(s_trim.try_at(ent.playerid, trim_face));
+				}
+				add_flip(s_sail.try_at(ent.playerid, sail_face * sail_frames + (unsigned)(seconds / sail_duration) % sail_frames));
 				continue;
 			}
 
 			io::DrsId gif = io::DrsId::gif_bird1;
 			const EntityImgInfo &info = ent.img_info();
+			unsigned sim_mult = std::max(1u, info.alive);
 
 			switch (ent.state) {
-			case EntityState::dying:         gif = info.slp_die;           break;
-			case EntityState::decaying:      gif = info.slp_decay;         break;
-			case EntityState::attack:        gif = info.slp_attack;        break;
-			case EntityState::attack_follow: gif = info.slp_attack_follow; break;
-			case EntityState::moving:        gif = info.slp_moving;        break;
+			case EntityState::dying:         gif = info.slp_die;           sim_mult = std::max(1u, info.dying);         break;
+			case EntityState::decaying:      gif = info.slp_decay;         sim_mult = std::max(1u, info.decaying);      break;
+			case EntityState::attack:        gif = info.slp_attack;        sim_mult = std::max(1u, info.attack);        break;
+			case EntityState::attack_follow: gif = info.slp_attack_follow; sim_mult = std::max(1u, info.attack_follow); break;
+			case EntityState::moving:        gif = info.slp_moving;        sim_mult = std::max(1u, info.moving);        break;
 			case EntityState::build_follow:
 				gif = is_worker(ent.type) ? io::DrsId::gif_villager_build_move : info.slp_moving;
+				sim_mult = is_worker(ent.type) ? 15u : std::max(1u, info.moving);
 				break;
 			case EntityState::build:
 				gif = is_worker(ent.type) ? io::DrsId::gif_villager_build : info.slp_alive;
+				sim_mult = is_worker(ent.type) ? 16u : std::max(1u, info.alive);
 				break;
-			default:                         gif = info.slp_alive;         break;
+			default:                         gif = info.slp_alive;         sim_mult = std::max(1u, info.alive);         break;
 			}
 
-			add_flip(a.anim_at(gif).try_at(ent.playerid, ent.subimage));
+			const ImageSet &s_unit = a.anim_at(gif);
+			unsigned draw_frame = (unsigned)ent.subimage;
+			unsigned actual_total = s_unit.count();
+			if (actual_total >= 5 && actual_total % 5 == 0) {
+				unsigned actual_mult = actual_total / 5;
+				if (actual_mult != sim_mult) {
+					unsigned face = std::min(4u, (unsigned)(ent.subimage / (float)sim_mult));
+					float local_frac = std::fmod(ent.subimage, (float)sim_mult) / (float)sim_mult;
+					draw_frame = face * actual_mult + std::min(actual_mult - 1, (unsigned)(local_frac * actual_mult));
+
+					// Procedural secondary motion when a native unit uses a 1-frame-per-facing turnaround sheet.
+					if (actual_mult == 1 && sim_mult > 1 && ent.type != EntityType::bird1 && !is_boat(ent.type)) {
+						if (ent.state == EntityState::moving || ent.state == EntityState::attack_follow || ent.state == EntityState::build_follow) {
+							tpos.y -= std::fabs(std::sin(local_frac * 3.14159265f * 2.0f)) * 2.5f;
+						} else if (ent.state == EntityState::attack || ent.state == EntityState::build) {
+							float lunge = std::sin(local_frac * 3.14159265f) * 3.5f;
+							tpos.x += std::cos(ent.angle) * lunge;
+							tpos.y += std::sin(ent.angle) * lunge * 0.5f;
+						} else if (ent.state == EntityState::dying) {
+							tpos.y += local_frac * 4.0f;
+						}
+					}
+				}
+			}
+
+			add_flip(s_unit.try_at(ent.playerid, draw_frame));
 		}
 	}
 }

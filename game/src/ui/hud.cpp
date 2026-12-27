@@ -821,9 +821,9 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 	char buf[96];
 
 	if (!constructing && !resource_ent) {
-		unsigned subimage = ent->stats.maxhp ? std::clamp(25u * (ent->stats.maxhp - ent->stats.hp) / ent->stats.maxhp, 0u, 25u) : 25u;
-
 		const ImageSet &s_hpbar = a.anim_at(io::DrsId::gif_hpbar);
+		unsigned hp_max_idx = s_hpbar.count() > 0 ? s_hpbar.count() - 1 : 0;
+		unsigned subimage = (ent->stats.maxhp && hp_max_idx) ? std::clamp(hp_max_idx * (ent->stats.maxhp - ent->stats.hp) / ent->stats.maxhp, 0u, hp_max_idx) : hp_max_idx;
 		const gfx::ImageRef &hpimg = a.at(s_hpbar.try_at(subimage));
 
 		x0 = menubar_left + 10 * scale, y0 = top + 89 * scale;
@@ -1140,7 +1140,7 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 		state = HudState::worker;
 
 		const ImageSet &s_task = a.anim_at(io::DrsId::gif_task_icons);
-		const gfx::ImageRef &img_build = a.at(s_task.imgs[2]);
+		const gfx::ImageRef &img_build = a.at(s_task.try_at(ent->playerid, s_task.count() > 2 ? 2u : 0u));
 
 		BackgroundColors col = a.bkg_cols.at(io::DrsId::bkg_editor_menu);
 

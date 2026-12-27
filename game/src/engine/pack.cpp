@@ -1,6 +1,7 @@
 #include "gfx.hpp"
 
 #include <climits>
+#include <cmath>
 
 #define STB_RECT_PACK_IMPLEMENTATION
 #include "stb_rect_pack.h"
@@ -10,26 +11,26 @@
 namespace aoe {
 namespace gfx {
 
-ImageRef::ImageRef(IdPoolRef ref, const SDL_Rect &bnds, SDL_Surface *surf, int hotspot_x, int hotspot_y) : ImageRef(ref, bnds, surf, hotspot_x, hotspot_y, 0.0f, 1.0f, 0.0f, 1.0f) {}
+ImageRef::ImageRef(IdPoolRef ref, const SDL_Rect &bnds, SDL_Surface *surf, int hotspot_x, int hotspot_y, float pixel_scale) : ImageRef(ref, bnds, surf, hotspot_x, hotspot_y, 0.0f, 1.0f, 0.0f, 1.0f, pixel_scale) {}
 
-ImageRef::ImageRef(IdPoolRef ref, const SDL_Rect &bnds, SDL_Surface *surf, const std::vector<std::pair<int, int>> &mask, int hotspot_x, int hotspot_y) : ImageRef(ref, bnds, surf, mask, hotspot_x, hotspot_y, 0.0f, 1.0f, 0.0f, 1.0f) {}
+ImageRef::ImageRef(IdPoolRef ref, const SDL_Rect &bnds, SDL_Surface *surf, const std::vector<std::pair<int, int>> &mask, int hotspot_x, int hotspot_y, float pixel_scale) : ImageRef(ref, bnds, surf, mask, hotspot_x, hotspot_y, 0.0f, 1.0f, 0.0f, 1.0f, pixel_scale) {}
 
-ImageRef::ImageRef(IdPoolRef ref, const SDL_Rect &bnds, SDL_Surface *surf, int hotspot_x, int hotspot_y, GLfloat s0, GLfloat t0, GLfloat s1, GLfloat t1)
+ImageRef::ImageRef(IdPoolRef ref, const SDL_Rect &bnds, SDL_Surface *surf, int hotspot_x, int hotspot_y, GLfloat s0, GLfloat t0, GLfloat s1, GLfloat t1, float pixel_scale)
 	: ref(ref), bnds(bnds)
-	, hotspot_x(hotspot_x), hotspot_y(hotspot_y), mask(), s0(s0), t0(t0), s1(s1), t1(t1), surf(surf) {}
+	, hotspot_x(hotspot_x), hotspot_y(hotspot_y), pixel_scale(pixel_scale), mask(), s0(s0), t0(t0), s1(s1), t1(t1), surf(surf) {}
 
-ImageRef::ImageRef(IdPoolRef ref, const SDL_Rect &bnds, SDL_Surface *surf, const std::vector<std::pair<int, int>> &mask, int hotspot_x, int hotspot_y, GLfloat s0, GLfloat t0, GLfloat s1, GLfloat t1)
+ImageRef::ImageRef(IdPoolRef ref, const SDL_Rect &bnds, SDL_Surface *surf, const std::vector<std::pair<int, int>> &mask, int hotspot_x, int hotspot_y, GLfloat s0, GLfloat t0, GLfloat s1, GLfloat t1, float pixel_scale)
 	: ref(ref), bnds(bnds)
-	, hotspot_x(hotspot_x), hotspot_y(hotspot_y), mask(mask), s0(s0), t0(t0), s1(s1), t1(t1), surf(surf) {}
+	, hotspot_x(hotspot_x), hotspot_y(hotspot_y), pixel_scale(pixel_scale), mask(mask), s0(s0), t0(t0), s1(s1), t1(t1), surf(surf) {}
 
 ImagePacker::ImagePacker() : images() {}
 
-IdPoolRef ImagePacker::add_img(int hotspot_x, int hotspot_y, SDL_Surface *surf) {
+IdPoolRef ImagePacker::add_img(int hotspot_x, int hotspot_y, SDL_Surface *surf, float pixel_scale) {
 	std::vector<std::pair<int, int>> m;
-	return add_img(hotspot_x, hotspot_y, surf, m);
+	return add_img(hotspot_x, hotspot_y, surf, m, pixel_scale);
 }
 
-IdPoolRef ImagePacker::add_img(int hotspot_x, int hotspot_y, SDL_Surface *surf, const std::vector<std::pair<int,int>> &mask) {
+IdPoolRef ImagePacker::add_img(int hotspot_x, int hotspot_y, SDL_Surface *surf, const std::vector<std::pair<int,int>> &mask, float pixel_scale) {
 	ZoneScoped;
 
 	assert(surf->w >= 0 && surf->h >= 0);
@@ -38,7 +39,8 @@ IdPoolRef ImagePacker::add_img(int hotspot_x, int hotspot_y, SDL_Surface *surf, 
 	if (w > UINT16_MAX || h > UINT16_MAX)
 		throw std::runtime_error("image too big");
 
-	auto ins = images.emplace(SDL_Rect{ 0, 0, 0, 0 }, surf, mask, hotspot_x, hotspot_y);
+	float sc = pixel_scale > 0.01f ? pixel_scale : 1.0f;
+	auto ins = images.emplace(SDL_Rect{ 0, 0, 0, 0 }, surf, mask, hotspot_x, hotspot_y, sc);
 	if (!ins.second)
 		throw std::runtime_error("cannot add image");
 
@@ -109,8 +111,11 @@ Tileset ImagePacker::collect(int w, int h) {
 			GLfloat s1 = (GLfloat)(r.x + r.w) / w, t1 = (GLfloat)(r.y + r.h) / h;
 
 			const ImageRef &ref = images.at(id_to_ref[i]);
+			float sc = ref.pixel_scale > 0.01f ? ref.pixel_scale : 1.0f;
+			int lw = sc == 1.0f ? r.w : std::max(1, (int)std::lround(r.w / sc));
+			int lh = sc == 1.0f ? r.h : std::max(1, (int)std::lround(r.h / sc));
 
-			ts.imgs.emplace(id_to_ref[i], SDL_Rect{ r.x, r.y, r.w, r.h }, nullptr, ref.mask, ref.hotspot_x, ref.hotspot_y, s0, t0, s1, t1);
+			ts.imgs.emplace(id_to_ref[i], SDL_Rect{ r.x, r.y, lw, lh }, nullptr, ref.mask, ref.hotspot_x, ref.hotspot_y, s0, t0, s1, t1, sc);
 		}
 	}
 
