@@ -40,6 +40,7 @@ public:
 
 	static bool has_legacy_drs(const std::string &dir);
 	static bool has_native_pack(const std::string &dir);
+	static gfx::Surface load_png_file(const std::string &path);
 
 	/** Try loading a background image + 6 bevel border colors natively. */
 	bool try_load_background(io::DrsId id, gfx::Image &out_img, BackgroundColors &out_cols, bool synthesize_if_missing);

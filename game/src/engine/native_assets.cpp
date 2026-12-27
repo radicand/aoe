@@ -569,6 +569,17 @@ bool NativeAssetAdapter::has_native_pack(const std::string &dir) {
 	return file_exists_ci(dir + "/manifest.ini") || file_exists_ci(dir + "/native_assets.ini");
 }
 
+gfx::Surface NativeAssetAdapter::load_png_file(const std::string &path) {
+	if (path.empty())
+		return gfx::Surface(nullptr, SDL_DestroySurface);
+	SDL_Surface *raw = SDL_LoadPNG(path.c_str());
+	if (!raw)
+		return gfx::Surface(nullptr, SDL_DestroySurface);
+	gfx::Surface rgba(SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
+	SDL_DestroySurface(raw);
+	return rgba;
+}
+
 NativeAssetAdapter::NativeAssetAdapter(const std::string &primary_path, bool legacy_present)
 	: root(), active(false), standalone(!legacy_present), manifest(), png_cache()
 {
@@ -1836,7 +1847,7 @@ void NativeAssetAdapter::load_strings(io::LanguageData &lang, bool populate_defa
 		lang.age_names = {"Nomad", "Stone Age", "Tool Age", "Bronze Age", "Iron Age", "Post-Iron Age"};
 
 		static const std::pair<unsigned, const char*> defaults[] = {
-			{1001, "Age of Empires"}, {1002, "Exit"}, {2001, "Error"},
+			{1001, "Dawn of Antiquity"}, {1002, "Exit"}, {2001, "Error"},
 			{3001, "Not enough food."}, {3002, "Not enough wood."}, {3003, "Not enough stone."}, {3004, "Not enough gold."},
 			{3005, "You need to build more houses."}, {3013, "%s resigned."}, {3014, "%s defeated."},
 			{4113, "Chat"}, {4114, "Diplomacy"}, {4115, "Menu"}, {4131, "Score"},

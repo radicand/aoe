@@ -934,7 +934,8 @@ void World::tick_entities() {
 					dirty_entities.emplace(ent.ref);
 				}
 			}
-			continue;
+			if (!is_tower(ent.type) || !ent.built)
+				continue;
 		}
 
 		bool alive = ent.is_alive();
@@ -991,7 +992,7 @@ void World::tick_entities() {
 			bool best_is_unit = false;
 			for (auto &okv : entities) {
 				Entity &other = okv.second;
-				if (!other.is_alive() || other.playerid == unit.playerid || other.playerid == Player::gaia || is_resource(other.type))
+				if (!other.is_alive() || other.playerid == unit.playerid || (other.playerid == Player::gaia && !is_predator(other.type)) || is_resource(other.type))
 					continue;
 				if (tower && !unit.in_range(other))
 					continue;
@@ -1014,7 +1015,7 @@ void World::tick_entities() {
 			if (tower) {
 				unit.target_ref = best->ref;
 				unit.angle = std::atan2(best->y - unit.y, best->x - unit.x);
-				unit.subimage = 0;
+				unit.subimage = 25;
 				unit.state = EntityState::attack;
 				return true;
 			}
@@ -1202,6 +1203,8 @@ void World::tick_entities() {
 					//printf("TODO attack (%u,%u) to (%u,%u)\n", ent.ref.first, ent.ref.second, ent.target_ref.first, ent.target_ref.second);
 					if (was_alive) {
 						dirty |= t->hit(wv, ent);
+						if (is_tower(ent.type))
+							dirty = true;
 						dirty_entities.emplace(t->ref);
 						// Catapult line: area splash damage (visual impact burst is timed with boulder landing in show_projectiles).
 						if (ent.type == EntityType::stone_thrower || ent.type == EntityType::catapult || ent.type == EntityType::heavy_catapult) {

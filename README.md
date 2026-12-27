@@ -1,8 +1,14 @@
-# Empires — Free, Open-Source Ancient RTS
+<p align="center">
+  <img src="doc/images/icon.png" alt="Dawn of Antiquity Icon" width="140" />
+</p>
 
-A **100% standalone, free, open-source, and royalty-free** isometric real-time strategy game inspired by classic ancient-world RTS games (*Age of Empires* and *The Rise of Rome*).
+<h1 align="center">Dawn of Antiquity</h1>
 
-**No original game files, binaries, or proprietary assets are required.** Everything needed to build and play out of the box—C++17 engine, period-accurate isometric buildings and units, articulated animations, terrain, UI, icons, sound effects, and MIDI music—is included directly in this repository.
+<p align="center">
+  <strong>A 100% standalone, free, open-source, and royalty-free ancient-world isometric RTS</strong>
+</p>
+
+Inspired by classic ancient-era real-time strategy games (*Age of Empires* and *The Rise of Rome*), **Dawn of Antiquity** requires **no original game files, binaries, or proprietary assets**. Everything needed to build and play out of the box—C++17 engine, period-accurate isometric buildings and units, articulated animations, terrain, UI, icons, sound effects, and MIDI music—is included directly in this repository.
 
 ---
 

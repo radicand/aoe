@@ -66,7 +66,7 @@ float SDL::fnt_scale = 1.0f;
 int SDL::max_h = WINDOW_HEIGHT_MIN;
 
 SDL::SDL(Uint32 flags) : guard(flags)
-	, window("Age of Empires", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, WINDOW_WIDTH_MIN, WINDOW_HEIGHT_MIN)
+	, window("Dawn of Antiquity", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, WINDOW_WIDTH_MIN, WINDOW_HEIGHT_MIN)
 	, gl_context(window), cursors()
 {
 	SDL_SetWindowMinimumSize(window, WINDOW_WIDTH_MIN, WINDOW_HEIGHT_MIN);

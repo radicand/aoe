@@ -240,7 +240,7 @@ bool Entity::attack(WorldView &wv) noexcept {
 	Entity *t = wv.try_get(target_ref);
 	if (!t) {
 		target_ref = invalid_ref;
-		if (autotask && is_worker(type))
+		if (is_building() || (autotask && is_worker(type)))
 			return set_state(EntityState::alive);
 		return set_state(EntityState::moving);
 	}
@@ -289,8 +289,10 @@ bool Entity::attack(WorldView &wv) noexcept {
 			within = true;
 	}
 	if (within) {
-		if (is_building())
-			return try_state(EntityState::attack);
+		if (is_building()) {
+			// Ensure tower target orientation stays synced while tracking moving enemies.
+			return try_state(EntityState::attack) || true;
+		}
 		if (state != EntityState::attack && !wv.unit_space_free(x, y, type, ref, false)) {
 			float fx = x, fy = y;
 			bool got = (is_resource(t->type) || t->is_harvestable_carcass())
@@ -636,12 +638,23 @@ bool Entity::task_attack(Entity &e) noexcept {
 	if (e.ref == ref)
 		return false;
 
-	// TODO add buildings that can attack
+	const bool tower_atk = is_tower(type) && built && !is_resource(e.type) && e.playerid != playerid && (e.playerid != Player::gaia || is_predator(e.type)) && e.is_alive() && in_range(e);
 	const bool priest_heal = type == EntityType::priest && playerid == e.playerid
 		&& !aoe::is_building(e.type) && !is_resource(e.type) && e.stats.hp < e.stats.maxhp;
 	const bool hunt_carcass = is_worker(type) && is_huntable(e.type) && e.state == EntityState::decaying && e.food_left > 0;
-	if (!is_alive() || is_building() || is_resource(type) || (!e.is_alive() && !hunt_carcass) || (playerid == e.playerid && !priest_heal))
+	if (!is_alive() || (is_building() && !tower_atk) || is_resource(type) || (!e.is_alive() && !hunt_carcass) || (playerid == e.playerid && !priest_heal))
 		return false;
+	if (tower_atk) {
+		target_ref = e.ref;
+		target_x = e.x;
+		target_y = e.y;
+		lookat(e.x, e.y);
+		if (state != EntityState::attack) {
+			subimage = 25;
+			state = EntityState::attack;
+		}
+		return true;
+	}
 	if (is_stump(e.type))
 		return false;
 	if (type == EntityType::priest && !priest_heal) {

@@ -513,22 +513,27 @@ void UICache::show_projectiles() {
 		float max_r = kind == 3 ? 10.5f : (kind == 2 ? 9.5f : 7.5f);
 		float tx = ent.x + dir_x * (max_r * 0.65f);
 		float ty = ent.y + dir_y * (max_r * 0.65f);
-		float best_score = 1e9f;
-		for (const Entity &other : e->gv.entities) {
-			if (!other.is_alive() || other.playerid == ent.playerid || other.playerid == Player::gaia || is_resource(other.type))
-				continue;
-			float ox = other.x - ent.x, oy = other.y - ent.y;
-			float dist = std::sqrt(ox * ox + oy * oy);
-			if (dist < 0.2f || dist > max_r + 2.0f)
-				continue;
-			float dot = (ox * dir_x + oy * dir_y) / dist;
-			if (dot < 0.80f)
-				continue;
-			float score = (1.0f - dot) * 20.0f + dist * 0.2f;
-			if (score < best_score) {
-				best_score = score;
-				tx = other.x;
-				ty = other.y;
+		if (Entity *tgt = e->gv.try_get(ent.target_ref); tgt && tgt->is_alive()) {
+			tx = tgt->x;
+			ty = tgt->y;
+		} else {
+			float best_score = 1e9f;
+			for (const Entity &other : e->gv.entities) {
+				if (!other.is_alive() || other.playerid == ent.playerid || (other.playerid == Player::gaia && !is_predator(other.type)) || is_resource(other.type))
+					continue;
+				float ox = other.x - ent.x, oy = other.y - ent.y;
+				float dist = std::sqrt(ox * ox + oy * oy);
+				if (dist < 0.2f || dist > max_r + 2.0f)
+					continue;
+				float dot = (ox * dir_x + oy * dir_y) / dist;
+				if (dot < 0.80f)
+					continue;
+				float score = (1.0f - dot) * 20.0f + dist * 0.2f;
+				if (score < best_score) {
+					best_score = score;
+					tx = other.x;
+					ty = other.y;
+				}
 			}
 		}
 

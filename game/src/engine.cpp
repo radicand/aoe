@@ -1062,6 +1062,19 @@ int Engine::mainloop() {
 		}
 		verify_game_data(boot_dir);
 
+		// Set native window / dock icon from bundled app_icon.png when present
+		for (const std::string &icon_path : {
+			boot_dir.empty() ? std::string() : (boot_dir + "/ui/app_icon.png"),
+			std::string("assets/ui/app_icon.png"),
+			std::string("../assets/ui/app_icon.png")
+		}) {
+			if (icon_path.empty()) continue;
+			if (gfx::Surface icon = NativeAssetAdapter::load_png_file(icon_path)) {
+				SDL_SetWindowIcon(sdl.window, icon.get());
+				break;
+			}
+		}
+
 		eventloop(sdl, prog, vao);
 	}
 

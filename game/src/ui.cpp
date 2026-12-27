@@ -1189,7 +1189,10 @@ void DrawFullscreenMenu(FullscreenMenu &mm, Audio &sfx, Assets &ass)
 	// footer check
 	if (state == MenuState::start) {
 		ImGui::SetCursorPos(ImVec2(old_x, (710.0f - 40.0f) / href * vp->WorkSize.y));
-		f.str2("Trademark reserved by Microsoft. Remake by Folkert van Verseveld.", TextHalign::center);
+		if (ass.native_pack)
+			f.str2("Dawn of Antiquity - Free & Open-Source Ancient RTS", TextHalign::center);
+		else
+			f.str2("Trademark reserved by Microsoft. Remake by Folkert van Verseveld.", TextHalign::center);
 	}
 }
 
@@ -1208,7 +1211,7 @@ void Engine::show_init() {
 	ImGui::SetWindowSize(vp->WorkSize);
 	ImGui::GetIO().FontGlobalScale = 1.35f;
 
-	f.str("Age of Empires game setup");
+	f.str("Dawn of Antiquity - Game Setup");
 
 	ImGui::TextWrapped("%s", "In this menu, you can change general settings how the game behaves and where the game assets will be loaded from.");
 	ImGui::TextWrapped("%s", "This game is free software. If you have paid for this free software remake, you have been fooled!");
@@ -1284,7 +1287,7 @@ void Engine::show_init() {
 
 	show_general_settings();
 
-	ImGui::TextWrapped("%s", "Copyright Age of Empires by Microsoft. Trademark reserved by Microsoft. Remake by Folkert van Verseveld");
+	ImGui::TextWrapped("%s", "Dawn of Antiquity - Free & Open-Source Ancient RTS. Engine originally forked from Folkert van Verseveld.");
 }
 
 static const char *connection_modes[] = { "host game", "join game" };
