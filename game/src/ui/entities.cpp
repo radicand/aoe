@@ -109,6 +109,17 @@ void UICache::load_entities() {
 
 			const EntityImgInfo &info = ent.img_info();
 			io::DrsId gif = info.slp_decay;
+			if (a.native_pack) {
+				switch (ent.type) {
+				case EntityType::long_swordsman:     gif = (io::DrsId)9713; break;
+				case EntityType::heavy_horse_archer: gif = (io::DrsId)9723; break;
+				case EntityType::cataphract:         gif = (io::DrsId)9733; break;
+				case EntityType::centurion:          gif = (io::DrsId)9743; break;
+				case EntityType::helepolis:          gif = (io::DrsId)9753; break;
+				case EntityType::heavy_catapult:     gif = (io::DrsId)9763; break;
+				default: break;
+				}
+			}
 			unsigned frame = (unsigned)ent.subimage;
 			if (info.slp_decay == info.slp_die && info.dying > 0) {
 				unsigned face = (unsigned)ent.subimage / std::max(1u, info.decaying);
@@ -415,6 +426,27 @@ void UICache::load_entities() {
 			default:                         gif = info.slp_alive;         sim_mult = std::max(1u, info.alive);         break;
 			}
 
+			// Dedicated native sprites for elite upgraded unit tiers (distinct from predecessor tier in retail)
+			if (a.native_pack) {
+				int elite_base = 0;
+				switch (ent.type) {
+				case EntityType::long_swordsman:     elite_base = 9710; break;
+				case EntityType::heavy_horse_archer: elite_base = 9720; break;
+				case EntityType::cataphract:         elite_base = 9730; break;
+				case EntityType::centurion:          elite_base = 9740; break;
+				case EntityType::helepolis:          elite_base = 9750; break;
+				case EntityType::heavy_catapult:     elite_base = 9760; break;
+				default: break;
+				}
+				if (elite_base) {
+					int off = 0;
+					if (ent.state == EntityState::moving || ent.state == EntityState::attack_follow) off = 1;
+					else if (ent.state == EntityState::attack) off = 2;
+					else if (ent.state == EntityState::dying || ent.state == EntityState::decaying) off = 3;
+					gif = (io::DrsId)(elite_base + off);
+				}
+			}
+
 			// Live ship water-layer effects (drawn beneath the hull sprite): trailing V-wake, calm ripples, and far-side oars
 			const bool ship_moving = is_boat(ent.type) && (ent.state == EntityState::moving || ent.state == EntityState::attack_follow);
 			if (a.native_pack && is_boat(ent.type) && bkg) {
@@ -660,6 +692,7 @@ void UICache::show_projectiles() {
 			bkg->AddCircleFilled(head, heavy ? 2.8f : 1.8f, IM_COL32(255, 245, 210, 255));
 		}
 	}
+
 	// Foreground ship rowing: near-side oars projecting over the gunwale + bow spray cutting the water (native pack only).
 	if (e->assets && e->assets->native_pack) {
 		const double seconds = anim_seconds();

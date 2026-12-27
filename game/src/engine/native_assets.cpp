@@ -709,9 +709,13 @@ bool NativeAssetAdapter::try_load_background(io::DrsId id, gfx::Image &out_img, 
 
 static int classify_unit_anim_kind(int id_i) {
 	if (id_i == 473 || id_i == 639 || id_i == 647 || id_i == 691 || id_i == 692 || id_i == 693 || id_i == 791) return 11; // ship
-	if (id_i == 417 || id_i == 420 || id_i == 421) return 0; // parked wooden siege engines stay rock-solid
-	if (id_i == 656 || id_i == 659 || id_i == 660 || id_i == 650 || id_i == 665 || id_i == 794) return 12; // wheeled roll (siege & chariots)
-	if (id_i == 207 || id_i == 208 || id_i == 629) return 13; // siege recoil fire
+	if (id_i == 417 || id_i == 420 || id_i == 421 || id_i == 9750 || id_i == 9760) return 0; // parked wooden siege engines stay rock-solid
+	if (id_i == 656 || id_i == 659 || id_i == 660 || id_i == 650 || id_i == 665 || id_i == 794 || id_i == 9751 || id_i == 9761) return 12; // wheeled roll (siege & chariots)
+	if (id_i == 207 || id_i == 208 || id_i == 629 || id_i == 9752 || id_i == 9762) return 13; // siege recoil fire
+	if (id_i == 9710 || id_i == 9720 || id_i == 9730 || id_i == 9740) return 1; // elite stand
+	if (id_i == 9711 || id_i == 9721 || id_i == 9731 || id_i == 9741) return 2; // elite move
+	if (id_i == 9712 || id_i == 9722 || id_i == 9732 || id_i == 9742) return 3; // elite attack
+	if (id_i == 9713 || id_i == 9723 || id_i == 9733 || id_i == 9743 || id_i == 9753 || id_i == 9763) return 8; // elite die
 	if (id_i == 479 || id_i == 428 || id_i == 497) return 10; // graze
 	if (id_i == 478 || id_i == 480 || id_i == 667 || id_i == 680 || id_i == 528 || id_i == 673) return 2; // move
 	if (id_i == 625 || id_i == 627) return 4; // chop
@@ -852,14 +856,19 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 				if (id_i == 473 || id_i == 639 || id_i == 647 || id_i == 691 || id_i == 692 || id_i == 693 || id_i == 791)
 					return AnimKind::ship;
 				// Parked wooden siege engines don't "breathe"
-				if (id_i == 417 || id_i == 420 || id_i == 421)
+				if (id_i == 417 || id_i == 420 || id_i == 421 || id_i == 9750 || id_i == 9760)
 					return AnimKind::none;
 				// Wheeled siege engines & chariots roll smoothly on wheels (no bipedal leg-stride!)
-				if (id_i == 656 || id_i == 659 || id_i == 660 || id_i == 650 || id_i == 665 || id_i == 794)
+				if (id_i == 656 || id_i == 659 || id_i == 660 || id_i == 650 || id_i == 665 || id_i == 794 || id_i == 9751 || id_i == 9761)
 					return AnimKind::roll;
 				// Siege firing uses mechanical carriage recoil (no melee sword-arc!)
-				if (id_i == 207 || id_i == 208 || id_i == 629)
+				if (id_i == 207 || id_i == 208 || id_i == 629 || id_i == 9752 || id_i == 9762)
 					return AnimKind::siege_fire;
+				// Dedicated native elite upgraded unit SLPs
+				if (id_i == 9710 || id_i == 9720 || id_i == 9730 || id_i == 9740) return AnimKind::stand;
+				if (id_i == 9711 || id_i == 9721 || id_i == 9731 || id_i == 9741) return AnimKind::move;
+				if (id_i == 9712 || id_i == 9722 || id_i == 9732 || id_i == 9742) return AnimKind::attack;
+				if (id_i == 9713 || id_i == 9723 || id_i == 9733 || id_i == 9743 || id_i == 9753 || id_i == 9763) return AnimKind::die;
 				// Fauna grazing / idle
 				if (id_i == 479 || id_i == 428 || id_i == 497)
 					return AnimKind::graze;
@@ -948,7 +957,7 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 
 					// Articulated body pixel warp keeping stance feet firmly planted on the ground
 					float bob = 0.0f;
-					if (ak == AnimKind::ship) bob = std::sin(ph) * 2.2f;
+					if (ak == AnimKind::ship) bob = std::sin(ph) * 1.4f;
 					else if (ak == AnimKind::roll) bob = (k % 2 == 1) ? -0.5f : 0.0f; // subtle road rumble only
 
 					for (int y = 0; y < h; ++y) {
@@ -1762,15 +1771,33 @@ void NativeAssetAdapter::derive_missing_icons(
 				else if (is_tree(ei.type)) subj = find_surf(io::DrsId::ent_grass_tree1, 0);
 				else if (is_fish(ei.type)) subj = find_surf(io::DrsId::gif_fish, 0);
 			} else {
-				for (const EntityImgInfo &ii : entity_img_info) {
-					if (ii.type == ei.type) {
-						// Face 1 (SW) is the classic RTS 3/4 portrait angle
-						auto ait = loaded_anims.find(ii.slp_alive);
-						unsigned sw_frame = (ait != loaded_anims.end() && ait->second && ait->second->image_count >= 5)
-							? (ait->second->image_count / 5) : 0u;
-						subj = find_surf(ii.slp_alive, sw_frame);
-						break;
+				io::DrsId icon_slp = io::DrsId::ent_berries;
+				bool has_icon_slp = false;
+				// Match dedicated native elite upgrade SLPs so HUD buttons & portraits reflect each upgraded tier.
+				switch (ei.type) {
+				case EntityType::long_swordsman:     icon_slp = (io::DrsId)9710; has_icon_slp = true; break;
+				case EntityType::heavy_horse_archer: icon_slp = (io::DrsId)9720; has_icon_slp = true; break;
+				case EntityType::cataphract:         icon_slp = (io::DrsId)9730; has_icon_slp = true; break;
+				case EntityType::centurion:          icon_slp = (io::DrsId)9740; has_icon_slp = true; break;
+				case EntityType::helepolis:          icon_slp = (io::DrsId)9750; has_icon_slp = true; break;
+				case EntityType::heavy_catapult:     icon_slp = (io::DrsId)9760; has_icon_slp = true; break;
+				default: break;
+				}
+				if (!has_icon_slp) {
+					for (const EntityImgInfo &ii : entity_img_info) {
+						if (ii.type == ei.type) {
+							icon_slp = ii.slp_alive;
+							has_icon_slp = true;
+							break;
+						}
 					}
+				}
+				if (has_icon_slp) {
+					// Face 1 (SW) is the classic RTS 3/4 portrait angle
+					auto ait = loaded_anims.find(icon_slp);
+					unsigned sw_frame = (ait != loaded_anims.end() && ait->second && ait->second->image_count >= 5)
+						? (ait->second->image_count / 5) : 0u;
+					subj = find_surf(icon_slp, sw_frame);
 				}
 			}
 			if (subj)

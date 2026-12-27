@@ -376,6 +376,10 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 			ids.insert(9156); // native 2x2 house/tower rubble
 			ids.insert(9157); // native 3x3 monumental rubble
 			ids.insert(9158); // native 5x5 wonder rubble
+			// Dedicated native sprites for elite upgraded units (Long Swordsman, Heavy Horse Archer, Cataphract, Centurion, Helepolis, Heavy Catapult)
+			for (int base : {9710, 9720, 9730, 9740, 9750, 9760})
+				for (int off = 0; off < 4; ++off)
+					ids.insert(base + off);
 		}
 		for (int id : ids) {
 			extra_anims.emplace_back(id, Animation());
