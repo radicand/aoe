@@ -20,8 +20,9 @@ and the Rise of Rome expansion—including multiplayer—staying as true to the
 original as possible.
 
 It takes advantage of modern technology and APIs while mimicking the Windows API
-and the Genie game engine for compatibility reasons, referencing the companion
-decomp repository source for data layouts and game rules. A couple of tools are
+and the Genie game engine for compatibility reasons, referencing
+[dcostap](https://github.com/dcostap/aoe1-decomp)'s repository source for data
+layouts and game rules. A couple of tools are
 also included to verify, test, and inspect the original data files.
 
 You still need to own an original legitimate copy of Age of Empires (and
