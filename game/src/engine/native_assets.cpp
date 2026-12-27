@@ -698,6 +698,9 @@ bool NativeAssetAdapter::try_load_background(io::DrsId id, gfx::Image &out_img, 
 
 static int classify_unit_anim_kind(int id_i) {
 	if (id_i == 473 || id_i == 639 || id_i == 647 || id_i == 691 || id_i == 692 || id_i == 693 || id_i == 791) return 11; // ship
+	if (id_i == 417 || id_i == 420 || id_i == 421) return 0; // parked wooden siege engines stay rock-solid
+	if (id_i == 656 || id_i == 659 || id_i == 660 || id_i == 650 || id_i == 665 || id_i == 794) return 12; // wheeled roll (siege & chariots)
+	if (id_i == 207 || id_i == 208 || id_i == 629) return 13; // siege recoil fire
 	if (id_i == 479 || id_i == 428 || id_i == 497) return 10; // graze
 	if (id_i == 478 || id_i == 480 || id_i == 667 || id_i == 680 || id_i == 528 || id_i == 673) return 2; // move
 	if (id_i == 625 || id_i == 627) return 4; // chop
@@ -832,11 +835,20 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 		// Synthesize crisp multi-frame articulated animations from 1x5 (S, SW, W, NW, N) unit/fauna/ship turnarounds
 		// while keeping ground shadow pinned stationary and passing through any hand-authored multi-column sheets untouched.
 		if (cc == 1 && rc == 5 && frames.size() == 5 && mframes.empty() && iid < 50000) {
-			enum class AnimKind { none, stand, move, attack, work_chop, work_mine, work_build, work_forage, die, decay, graze, ship };
+			enum class AnimKind { none, stand, move, attack, work_chop, work_mine, work_build, work_forage, die, decay, graze, ship, roll, siege_fire };
 			auto classify = [&](int id_i) -> AnimKind {
 				// Ships
 				if (id_i == 473 || id_i == 639 || id_i == 647 || id_i == 691 || id_i == 692 || id_i == 693 || id_i == 791)
 					return AnimKind::ship;
+				// Parked wooden siege engines don't "breathe"
+				if (id_i == 417 || id_i == 420 || id_i == 421)
+					return AnimKind::none;
+				// Wheeled siege engines & chariots roll smoothly on wheels (no bipedal leg-stride!)
+				if (id_i == 656 || id_i == 659 || id_i == 660 || id_i == 650 || id_i == 665 || id_i == 794)
+					return AnimKind::roll;
+				// Siege firing uses mechanical carriage recoil (no melee sword-arc!)
+				if (id_i == 207 || id_i == 208 || id_i == 629)
+					return AnimKind::siege_fire;
 				// Fauna grazing / idle
 				if (id_i == 479 || id_i == 428 || id_i == 497)
 					return AnimKind::graze;
@@ -923,12 +935,21 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 					if (ak == AnimKind::move) bob = -std::abs(std::sin(ph)) * 3.8f;
 					else if (ak == AnimKind::stand) bob = (k == 1) ? -1.4f : 0.0f;
 					else if (ak == AnimKind::ship) bob = std::sin(ph) * 2.6f;
+					else if (ak == AnimKind::roll) bob = (k % 2 == 1) ? -0.6f : 0.0f; // subtle road rumble only
 
 					for (int y = 0; y < h; ++y) {
 						float u = std::clamp((float)(foot_y - y) / (float)std::max(1, foot_y), 0.0f, 1.0f); // 0=feet, 1=head
 						for (int x = 0; x < w; ++x) {
 							float off_x = 0.0f, off_y = bob;
-							if (ak == AnimKind::move) {
+							if (ak == AnimKind::roll) {
+								// Smooth wheeled carriage roll: gentle terrain rock on chassis, zero leg-scissor!
+								off_y += std::sin(ph) * 0.8f * u;
+							} else if (ak == AnimKind::siege_fire) {
+								// Mechanical wind-up (k=0) -> launch recoil rock-back (k=1..2) -> heavy settle (k=3)
+								float recoil = (k == 0) ? 0.5f : (k == 1 ? -2.2f : (k == 2 ? -3.4f : -0.8f));
+								off_x += recoil * (dir_x != 0.0f ? dir_x : 0.4f) * (0.35f + 0.65f * u);
+								off_y += (k == 2 ? -1.6f : (k == 1 ? -1.0f : 0.0f)) * u;
+							} else if (ak == AnimKind::move) {
 								// Lower legs (u < 0.38): opposite-phase scissor stride for left vs right half
 								if (u < 0.38f) {
 									float side = (x < w / 2) ? 1.0f : -1.0f;

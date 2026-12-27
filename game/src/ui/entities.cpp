@@ -463,7 +463,9 @@ void UICache::show_projectiles() {
 	};
 
 	for (const Entity &ent : e->gv.entities) {
-		if (!ent.is_alive() || ent.state != EntityState::attack)
+		if (!ent.is_alive())
+			continue;
+		if (ent.state != EntityState::attack && !(ent.attack_cd > 0.0f && !is_tower(ent.type)))
 			continue;
 		if (is_building(ent.type) && !ent.built)
 			continue;
@@ -475,7 +477,8 @@ void UICache::show_projectiles() {
 			continue;
 
 		float reload = kind == 3 ? 100.0f : (kind == 2 && !is_tower(ent.type) ? 60.0f : 30.0f);
-		float flight = kind == 3 ? 34.0f : (kind == 2 ? 14.0f : 12.0f);
+		float flight = kind == 3 ? 24.0f : (kind == 2 ? 14.0f : 12.0f);
+		float impact_dur = kind == 3 ? 10.0f : 0.0f;
 		float elapsed = is_tower(ent.type) ? std::fmod(ent.subimage, 30.0f) : (ent.attack_cd > 0.0f ? (reload - ent.attack_cd) : -1.0f);
 
 		uint8_t sh = e->gv.t.h_at((unsigned)std::clamp((int)ent.x, 0, (int)e->gv.t.w - 1), (unsigned)std::clamp((int)ent.y, 0, (int)e->gv.t.h - 1));
@@ -483,13 +486,7 @@ void UICache::show_projectiles() {
 		float launch_h = is_tower(ent.type) ? 44.0f : (kind == 3 ? 22.0f : 16.0f);
 		ImVec2 p0(spos.x, spos.y - launch_h);
 
-		// For catapult line, show the loaded stone in the arm right before firing.
-		if (kind == 3 && ent.attack_cd <= 16.0f && elapsed < 0.0f) {
-			bkg->AddCircleFilled(ImVec2(p0.x, p0.y - 2.0f), 4.0f, IM_COL32(150, 146, 138, 240));
-			bkg->AddCircle(ImVec2(p0.x, p0.y - 2.0f), 4.0f, IM_COL32(45, 42, 38, 220), 10, 1.0f);
-			continue;
-		}
-		if (elapsed < 0.0f || elapsed >= flight)
+		if (elapsed < 0.0f || elapsed >= flight + impact_dur)
 			continue;
 
 		float dir_x = std::cos(ent.angle), dir_y = std::sin(ent.angle);
@@ -518,6 +515,25 @@ void UICache::show_projectiles() {
 		uint8_t th = e->gv.t.h_at((unsigned)std::clamp((int)tx, 0, (int)e->gv.t.w - 1), (unsigned)std::clamp((int)ty, 0, (int)e->gv.t.h - 1));
 		ImVec2 g1 = e->mappos(tx, ty, left, top, th);
 		ImVec2 p1(g1.x, g1.y - (kind == 3 ? 4.0f : 10.0f));
+
+		// Catapult impact burst right at the target once the boulder lands (flight <= elapsed < flight + impact_dur).
+		if (kind == 3 && elapsed >= flight) {
+			float imp = std::clamp((elapsed - flight) / impact_dur, 0.0f, 1.0f);
+			const bool fiery = ent.type == EntityType::heavy_catapult;
+			int alpha = (int)std::clamp((1.0f - imp) * 220.0f, 0.0f, 220.0f);
+			float dust_r = 7.0f + imp * 18.0f;
+			bkg->AddCircleFilled(p1, dust_r, fiery ? IM_COL32(255, 128, 32, alpha * 2 / 3) : IM_COL32(185, 170, 145, alpha / 2));
+			bkg->AddCircle(p1, dust_r, fiery ? IM_COL32(255, 210, 90, alpha) : IM_COL32(220, 208, 185, alpha), 16, 1.8f);
+			// Flying stone chips
+			for (int k = 0; k < 5; ++k) {
+				float a = (float)k * 1.2566f + 0.4f;
+				float cx = p1.x + std::cos(a) * (4.0f + imp * 16.0f);
+				float cy = p1.y + std::sin(a) * (2.5f + imp * 8.0f) - std::sin(imp * 3.14159f) * 10.0f;
+				bkg->AddCircleFilled(ImVec2(cx, cy), 2.0f * (1.0f - imp * 0.5f), fiery ? IM_COL32(255, 180, 60, alpha) : IM_COL32(130, 124, 114, alpha));
+			}
+			continue;
+		}
+
 		float frac = std::clamp(elapsed / flight, 0.0f, 1.0f);
 		float arc_h = kind == 3 ? 64.0f : (kind == 2 ? 10.0f : 22.0f);
 
@@ -529,20 +545,18 @@ void UICache::show_projectiles() {
 
 		ImVec2 head = arc_pt(frac);
 		if (kind == 3) {
-			// Ground shadow moving linearly along the ground under the lobbed stone.
+			// Ground shadow moving linearly along the ground under the single lobbed boulder.
 			ImVec2 sh_pt(spos.x + (g1.x - spos.x) * frac, spos.y + (g1.y - spos.y) * frac);
-			bkg->AddEllipseFilled(sh_pt, ImVec2(6.5f, 3.2f), IM_COL32(0, 0, 0, 110));
-			// Smoke/motion trail
-			ImVec2 t1 = arc_pt(std::max(0.0f, frac - 0.08f));
-			ImVec2 t2 = arc_pt(std::max(0.0f, frac - 0.16f));
-			bkg->AddCircleFilled(t2, 2.5f, IM_COL32(205, 195, 175, 95));
-			bkg->AddCircleFilled(t1, 3.5f, IM_COL32(215, 205, 185, 145));
-			// Boulder (flaming for Heavy Catapult)
+			bkg->AddEllipseFilled(sh_pt, ImVec2(6.5f, 3.2f), IM_COL32(0, 0, 0, 105));
+			// Single crisp boulder (flaming for Heavy Catapult) + subtle faint streak line (no double boulder circles!)
+			ImVec2 tail = arc_pt(std::max(0.0f, frac - 0.10f));
 			const bool fiery = ent.type == EntityType::heavy_catapult;
-			float r = fiery ? 5.5f : 4.8f;
+			bkg->AddLine(tail, head, fiery ? IM_COL32(255, 150, 48, 140) : IM_COL32(210, 200, 185, 80), fiery ? 4.0f : 2.2f);
+			float r = fiery ? 5.5f : 5.0f;
 			if (fiery)
 				bkg->AddCircleFilled(head, r + 2.5f, IM_COL32(255, 130, 32, 160));
 			bkg->AddCircleFilled(head, r, fiery ? IM_COL32(255, 196, 84, 255) : IM_COL32(158, 152, 142, 255));
+			bkg->AddCircleFilled(ImVec2(head.x - 1.3f, head.y - 1.3f), r * 0.45f, fiery ? IM_COL32(255, 240, 180, 220) : IM_COL32(198, 192, 182, 200));
 			bkg->AddCircle(head, r, IM_COL32(42, 38, 34, 235), 12, 1.2f);
 		} else {
 			ImVec2 tail = arc_pt(std::max(0.0f, frac - (kind == 2 ? 0.24f : 0.20f)));

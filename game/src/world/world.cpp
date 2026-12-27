@@ -1203,9 +1203,8 @@ void World::tick_entities() {
 					if (was_alive) {
 						dirty |= t->hit(wv, ent);
 						dirty_entities.emplace(t->ref);
-						// Catapult line: impact burst + area splash damage.
+						// Catapult line: area splash damage (visual impact burst is timed with boulder landing in show_projectiles).
 						if (ent.type == EntityType::stone_thrower || ent.type == EntityType::catapult || ent.type == EntityType::heavy_catapult) {
-							spawn_particle(ParticleType::explode1, t->x, t->y);
 							float splash_r = ent.type == EntityType::heavy_catapult ? 1.6f : 1.25f;
 							float sr2 = splash_r * splash_r;
 							for (auto &skv : entities) {

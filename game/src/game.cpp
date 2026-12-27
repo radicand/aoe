@@ -84,8 +84,9 @@ void Game::imgtick(unsigned n) {
 		Entity &ent = const_cast<Entity&>(*eit);
 		uint16_t old_sub = ent.subimage;
 		bool old_flip = ent.xflip;
+		float old_cd = ent.attack_cd;
 		bool done = ent.imgtick(n);
-		if (ent.subimage != old_sub || ent.xflip != old_flip) {
+		if (ent.subimage != old_sub || ent.xflip != old_flip || ent.attack_cd != old_cd) {
 			dirty_refs.emplace(ent.ref);
 			modflags |= (unsigned)GameMod::entities;
 		}
@@ -243,10 +244,10 @@ void Game::entity_update_locked(const EntityView &ev) {
 		// Preserve client-side fractional animation progress when state has not changed;
 		// EntityView::subimage is an integer, so round-tripping through v.subimage would
 		// truncate fractional ticks (e.g. +0.5f/tick) back down every update and freeze walking.
+		prev_cd = it->attack_cd;
 		if (it->state == ev.state) {
 			keep_anim = true;
 			prev_sub = it->subimage;
-			prev_cd = it->attack_cd;
 			prev_flip = it->xflip;
 		} else {
 			statechange = true;
@@ -273,6 +274,7 @@ void Game::entity_update_locked(const EntityView &ev) {
 		ent.attack_cd = prev_cd;
 		ent.xflip = prev_flip;
 	} else {
+		ent.attack_cd = prev_cd;
 		// if the entity's state changed, its subimage is zero, which is usually wrong. force recomputing fixes that
 		ent.imgtick(0);
 	}
