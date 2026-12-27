@@ -993,14 +993,61 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 		}
 		pc_mode = "none";
 	} else if (iid == 481 || iid == 622 || iid == 458 || iid == 594) {
-		// Gold (481), Stone (622), Fish (458, 594)
+		// Gold (481), Stone (622), Fish (458 shore, 594 deep)
 		const bool fish = (iid == 458 || iid == 594);
-		Rgb rc = (iid == 481) ? Rgb{226, 184, 44} : (iid == 622 ? Rgb{154, 158, 166} : Rgb{135, 205, 235});
-		for (int i = 0; i < 4; ++i) {
-			gfx::Surface rs = make_rgba(48, 32);
-			draw_iso_diamond(rs.get(), 24, 18, fish ? 10 + (i & 1) * 3 : 18, fish ? 5 : 10, rc, {70, 64, 54}, fish ? 200 : 255);
-			frames.push_back(std::move(rs));
-			hotspots.emplace_back(24, 18);
+		if (fish) {
+			const bool shore = (iid == 458);
+			const int fw = shore ? 44 : 52, fh = shore ? 26 : 30;
+			const int nf = 8;
+			for (int i = 0; i < nf; ++i) {
+				gfx::Surface rs = make_rgba(fw, fh);
+				float phase = (float)i / (float)nf * 6.2831853f;
+				// Subtle translucent concentric water ripple rings (no blocky diamond!)
+				for (int ring = 0; ring < 2; ++ring) {
+					float t = std::fmod((float)i / (float)nf + ring * 0.5f, 1.0f);
+					float rx = 5.0f + t * (fw * 0.34f);
+					float ry = rx * 0.48f;
+					float alpha = (1.0f - t) * std::min(1.0f, t * 4.0f) * 95.0f;
+					for (int y = 0; y < fh; ++y) {
+						for (int x = 0; x < fw; ++x) {
+							float dx = (x - fw * 0.5f) / rx;
+							float dy = (y - fh * 0.52f) / ry;
+							float d = std::abs(std::sqrt(dx * dx + dy * dy) - 1.0f);
+							if (d < 0.14f) {
+								uint8_t a = (uint8_t)std::clamp((1.0f - d / 0.14f) * alpha, 0.0f, 110.0f);
+								blend_px(rs.get(), x, y, 215, 240, 245, a);
+							}
+						}
+					}
+				}
+				// 3 small darting fish silhouettes circling beneath/at the water surface
+				int nfish = shore ? 3 : 4;
+				for (int f = 0; f < nfish; ++f) {
+					float ang = phase + f * (6.2831853f / nfish);
+					float cx = fw * 0.5f + std::cos(ang) * (fw * 0.18f);
+					float cy = fh * 0.52f + std::sin(ang) * (fh * 0.16f);
+					float tx = -std::sin(ang), ty = std::cos(ang) * 0.55f;
+					for (int k = -3; k <= 3; ++k) {
+						int px = (int)std::lround(cx + tx * k);
+						int py = (int)std::lround(cy + ty * k);
+						uint8_t a = (uint8_t)(k == 0 ? 185 : (std::abs(k) == 1 ? 165 : (std::abs(k) == 2 ? 125 : 85)));
+						// Dark silver-blue fish body + pale dorsal glint
+						blend_px(rs.get(), px, py, 28, 62, 84, a);
+						if (std::abs(k) <= 1)
+							blend_px(rs.get(), px, py - 1, 145, 195, 210, (uint8_t)(a * 0.65f));
+					}
+				}
+				frames.push_back(std::move(rs));
+				hotspots.emplace_back(fw / 2, fh / 2);
+			}
+		} else {
+			Rgb rc = (iid == 481) ? Rgb{226, 184, 44} : Rgb{154, 158, 166};
+			for (int i = 0; i < 4; ++i) {
+				gfx::Surface rs = make_rgba(48, 32);
+				draw_iso_diamond(rs.get(), 24, 18, 18, 10, rc, {70, 64, 54}, 255);
+				frames.push_back(std::move(rs));
+				hotspots.emplace_back(24, 18);
+			}
 		}
 		pc_mode = "none";
 	} else {
@@ -1266,7 +1313,9 @@ bool NativeAssetAdapter::load_terrain_sets(
 	build_land_or_water(2, 20, false, trn_water);
 	build_land_or_water(3, 20, false, trn_deepwater);
 
-	// Shore transitions (trn_water_desert: 36 frames; active indices 0..11 in Terrain::smooth_water)
+	// Shore transitions (trn_water_desert: 36 frames; active indices 0..11 in Terrain::smooth_water).
+	// Uses a C0-continuous Euclidean signed-distance field d (0=water edge/corner, 1=land) so straight
+	// edges (8..11), inner headlands (0..3), and outer coves (4..7) all meet seamlessly at d = 0.50.
 	{
 		std::vector<gfx::Surface> frames;
 		std::vector<std::pair<int, int>> hotspots;
@@ -1280,30 +1329,47 @@ bool NativeAssetAdapter::load_terrain_sets(
 					// Screen tilepos(x,y): +x is bottom-right (fx->1), +y is top-right (fy->1).
 					float fx = std::clamp(0.5f * (nx + ny + 1.0f), 0.0f, 1.0f);
 					float fy = std::clamp(0.5f * (nx - ny + 1.0f), 0.0f, 1.0f);
-					float e0 = fy, e1 = 1.0f - fx, e2 = fx, e3 = 1.0f - fy;
-					float w = 0.0f; // water weight 0=sand, 1=water
+					// d = distance from water into land; d < 0.50 is water, d > 0.50 is sand
+					float d = 1.0f;
 					switch (idx) {
-					case 0:  w = std::max(e1, e3); break;
-					case 1:  w = std::max(e1, e0); break;
-					case 2:  w = std::max(e2, e3); break;
-					case 3:  w = std::max(e2, e0); break;
-					case 4:  w = std::min(e1, e3) * 1.45f; break;
-					case 5:  w = std::min(e1, e0) * 1.45f; break;
-					case 6:  w = std::min(e2, e3) * 1.45f; break;
-					case 7:  w = std::min(e2, e0) * 1.45f; break;
-					case 8:  w = e1; break;
-					case 9:  w = e2; break;
-					case 10: w = e3; break;
-					case 11: w = e0; break;
-					default: w = 0.35f; break;
+					// Inner corners (water on 2 adjacent edges, land at opposite corner)
+					case 0:  d = 1.0f - std::hypot(1.0f - fx, 1.0f - fy); break; // nn[1](x-1) & nn[3](y-1)
+					case 1:  d = 1.0f - std::hypot(1.0f - fx, fy); break;        // nn[1](x-1) & nn[0](y+1)
+					case 2:  d = 1.0f - std::hypot(fx, 1.0f - fy); break;        // nn[2](x+1) & nn[3](y-1)
+					case 3:  d = 1.0f - std::hypot(fx, fy); break;               // nn[2](x+1) & nn[0](y+1)
+					// Outer corners (water at 1 diagonal corner -> smooth rounded cove)
+					case 4:  d = std::hypot(fx, fy); break;                      // fdn[2](-1,-1)
+					case 5:  d = std::hypot(fx, 1.0f - fy); break;               // fdn[0](-1,+1)
+					case 6:  d = std::hypot(1.0f - fx, fy); break;               // fdn[3](+1,-1)
+					case 7:  d = std::hypot(1.0f - fx, 1.0f - fy); break;        // fdn[1](+1,+1)
+					// Straight edges (water on 1 cardinal neighbor)
+					case 8:  d = fx; break;                                      // nn[1](x-1)
+					case 9:  d = 1.0f - fx; break;                               // nn[2](x+1)
+					case 10: d = fy; break;                                      // nn[3](y-1)
+					case 11: d = 1.0f - fy; break;                               // nn[0](y+1)
+					default: d = 0.65f; break;
 					}
-					float t = std::clamp((w - 0.52f) / 0.22f, 0.0f, 1.0f);
+					// Subtle organic shoreline ripple (zero at tile edges so seams stay 100% continuous)
+					float edge_env = 4.0f * fx * (1.0f - fx) * 4.0f * fy * (1.0f - fy);
+					float wobble = 0.035f * std::sin(fx * 9.0f + fy * 7.0f) * edge_env;
+					float ds = d + wobble;
+
+					// Smooth transition: pure water (ds<=0.34) -> shallow water/wet sand blend -> damp sand -> dry sand (ds>=0.70)
+					float land = std::clamp((ds - 0.34f) / 0.24f, 0.0f, 1.0f);
+					land = land * land * (3.0f - 2.0f * land); // smoothstep
 					Rgb cs = sample_tex(0, dx, dy);
 					Rgb cw = sample_tex(2, dx, dy);
-					bool foam = (t > 0.38f && t < 0.56f);
-					uint8_t r = foam ? 226 : (uint8_t)std::lround(cs.r * (1.0f - t) + cw.r * t);
-					uint8_t g = foam ? 236 : (uint8_t)std::lround(cs.g * (1.0f - t) + cw.g * t);
-					uint8_t b = foam ? 238 : (uint8_t)std::lround(cs.b * (1.0f - t) + cw.b * t);
+
+					// Wet-sand darkening right along the waterline (natural damp beach, no harsh white stripe!)
+					float wet = std::exp(-std::pow((ds - 0.56f) / 0.11f, 2.0f));
+					float s_mul = 1.0f - 0.16f * wet;
+					float sr = cs.r * s_mul, sg = cs.g * s_mul, sb = cs.b * s_mul;
+
+					// Very subtle frothy water sheen (max +18 brightness, organic, never solid white)
+					float sheen = std::exp(-std::pow((ds - 0.45f) / 0.045f, 2.0f)) * (0.5f + 0.5f * std::sin(dx * 0.55f + dy * 0.7f));
+					uint8_t r = (uint8_t)std::clamp((int)std::lround(cw.r * (1.0f - land) + sr * land + sheen * 16.0f), 0, 255);
+					uint8_t g = (uint8_t)std::clamp((int)std::lround(cw.g * (1.0f - land) + sg * land + sheen * 20.0f), 0, 255);
+					uint8_t b = (uint8_t)std::clamp((int)std::lround(cw.b * (1.0f - land) + sb * land + sheen * 18.0f), 0, 255);
 					put_px(tile.get(), dx, dy, r, g, b, 255);
 				}
 			}
