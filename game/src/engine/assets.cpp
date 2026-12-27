@@ -370,6 +370,8 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		};
 		std::set<int> ids(building_slps(has_native));
 		ids.insert(std::begin(extra_ids), std::end(extra_ids));
+		if (has_native)
+			ids.insert(9632); // native Farmer hoeing/tilling animation
 		for (int id : ids) {
 			extra_anims.emplace_back(id, Animation());
 			if (native.try_load_animation((DrsId)id, extra_anims.back().second, synth))

@@ -370,7 +370,18 @@ void UICache::load_entities() {
 			switch (ent.state) {
 			case EntityState::dying:         gif = info.slp_die;           sim_mult = std::max(1u, info.dying);         break;
 			case EntityState::decaying:      gif = info.slp_decay;         sim_mult = std::max(1u, info.decaying);      break;
-			case EntityState::attack:        gif = info.slp_attack;        sim_mult = std::max(1u, info.attack);        break;
+			case EntityState::attack:
+				gif = info.slp_attack;
+				sim_mult = std::max(1u, info.attack);
+				if (a.native_pack && is_worker(ent.type)) {
+					if (Entity *tgt = e->gv.try_get(ent.target_ref)) {
+						if (tgt->type == EntityType::farm)
+							gif = (io::DrsId)9632; // dedicated Farmer hoeing/tilling animation
+						else if (tgt->is_harvestable_carcass())
+							gif = io::DrsId::gif_worker_berries_attack; // crouching meat-harvesting instead of throwing spears at carcass
+					}
+				}
+				break;
 			case EntityState::attack_follow: gif = info.slp_attack_follow; sim_mult = std::max(1u, info.attack_follow); break;
 			case EntityState::moving:        gif = info.slp_moving;        sim_mult = std::max(1u, info.moving);        break;
 			case EntityState::build_follow:
