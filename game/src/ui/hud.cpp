@@ -146,17 +146,102 @@ static unsigned build_help_id(EntityType type) {
 	}
 }
 
+static char build_hotkey_char(EntityType type) {
+	switch (type) {
+	case EntityType::house: return 'E';
+	case EntityType::barracks: return 'B';
+	case EntityType::granary: return 'G';
+	case EntityType::storage_pit: return 'S';
+	case EntityType::dock: return 'D';
+	case EntityType::market: return 'M';
+	case EntityType::archery_range: return 'A';
+	case EntityType::stable: return 'L';
+	case EntityType::academy: return 'C';
+	case EntityType::siege_workshop: return 'K';
+	case EntityType::temple: return 'P';
+	case EntityType::government_center: return 'V';
+	case EntityType::watch_tower:
+	case EntityType::sentry_tower:
+	case EntityType::guard_tower:
+	case EntityType::ballista_tower: return 'T';
+	case EntityType::wall:
+	case EntityType::stone_wall:
+	case EntityType::fortified_wall: return 'W';
+	case EntityType::farm: return 'F';
+	case EntityType::town_center: return 'N';
+	case EntityType::wonder: return 'O';
+	default: return 0;
+	}
+}
+
+static char train_hotkey_char(EntityType type) {
+	switch (type) {
+	case EntityType::villager: return 'C';
+	case EntityType::melee1:
+	case EntityType::axeman:
+	case EntityType::short_swordsman:
+	case EntityType::broad_swordsman:
+	case EntityType::long_swordsman:
+	case EntityType::legion: return 'T';
+	case EntityType::slinger: return 'S';
+	case EntityType::bowman:
+	case EntityType::improved_bowman:
+	case EntityType::composite_bowman: return 'A';
+	case EntityType::chariot_archer: return 'C';
+	case EntityType::horse_archer:
+	case EntityType::heavy_horse_archer: return 'H';
+	case EntityType::elephant_archer: return 'E';
+	case EntityType::scout: return 'S';
+	case EntityType::chariot:
+	case EntityType::scythe_chariot: return 'C';
+	case EntityType::camel_rider: return 'M';
+	case EntityType::cavalry:
+	case EntityType::heavy_cavalry:
+	case EntityType::cataphract: return 'V';
+	case EntityType::war_elephant:
+	case EntityType::armored_elephant: return 'E';
+	case EntityType::hoplite:
+	case EntityType::phalanx:
+	case EntityType::centurion: return 'H';
+	case EntityType::stone_thrower:
+	case EntityType::catapult:
+	case EntityType::heavy_catapult: return 'C';
+	case EntityType::ballista:
+	case EntityType::helepolis: return 'B';
+	case EntityType::priest: return 'P';
+	case EntityType::fishing_ship: return 'F';
+	case EntityType::trade_ship: return 'R';
+	case EntityType::transport_ship: return 'T';
+	case EntityType::scout_ship:
+	case EntityType::war_galley:
+	case EntityType::trireme: return 'S';
+	case EntityType::fire_galley: return 'G';
+	default: return 0;
+	}
+}
+
+static std::string with_hotkey(char hk, const std::string &base) {
+	if (!hk)
+		return base;
+	std::string out("[");
+	out.push_back(hk);
+	out += "] ";
+	out += base;
+	return out;
+}
+
 static std::string build_help_text(EntityType type, const std::string &base) {
+	std::string prefixed = with_hotkey(build_hotkey_char(type), base);
 	unsigned hid = build_help_id(type);
 	if (!hid)
-		return base;
+		return prefixed;
 	std::string desc = old_lang.find_id(hid, "");
 	if (desc.empty())
-		return base;
+		return prefixed;
 	size_t dash = desc.find(" - ");
 	if (dash != std::string::npos && dash + 3 < desc.size())
 		desc = desc.substr(dash + 3);
-	return base + " - " + desc;
+	return prefixed + " - " + desc;
 }
 
 static std::string research_command(const TechInfo &tech) {
@@ -515,14 +600,58 @@ bool UICache::try_build_hotkey(char key) {
 		return false;
 
 	const EntityInfo &binfo = entity_info.at((unsigned)target);
+	const Resources bcost = civ_building_cost(pv.init.civ, target);
 	play_sfx(SfxId::hud_click);
-	if (!pv.res.can_afford(binfo.cost))
-		show_notice(shortage_text(pv.res, binfo.cost));
+	if (!pv.res.can_afford(bcost))
+		show_notice(shortage_text(pv.res, bcost));
 	else {
 		placing = (int)target;
 		build_menu = -1;
 	}
 	return true;
+}
+
+bool UICache::try_train_hotkey(char key) {
+	if (build_menu >= 0)
+		return false;
+
+	std::optional<Entity> ent = first_selected_building();
+	if (!ent.has_value() || ent->playerid != e->cv.playerindex || !ent->built)
+		return false;
+
+	char upper = (key >= 'a' && key <= 'z') ? (char)(key - 'a' + 'A') : key;
+	const PlayerView &pv = e->gv.players.at(ent->playerid);
+
+	for (const TrainRule &rule : train_rules()) {
+		if (rule.building != ent->type)
+			continue;
+		if (train_hotkey_char(rule.unit) != upper)
+			continue;
+		if (!civ_allows(rule.civs, pv.init.civ))
+			continue;
+		const char *why = train_block(pv.init.civ, pv.age, pv.techs, ent->type, rule.unit, pv.pop, pv.pop_cap);
+		bool pop_full = why[0] && std::string(why) == "Need more houses";
+		if (why[0] && !pop_full)
+			continue;
+
+		const EntityInfo &trained = entity_info.at((unsigned)rule.unit);
+		const Resources ucost = civ_unit_cost(pv.init.civ, rule.unit);
+		play_sfx(SfxId::hud_click);
+		if (pop_full)
+			show_notice(lang_text(3005, "You need to build more houses."));
+		else if (!pv.res.can_afford(ucost))
+			show_notice(shortage_text(pv.res, ucost));
+		else if (ent->research_id)
+			show_notice("Cannot train while researching.");
+		else if (ent->train_count && ent->train_type != rule.unit)
+			show_notice("Already training a different unit.");
+		else if (ent->train_count >= 5)
+			show_notice("Training queue is full (5 max).");
+		else
+			e->client->entity_train(ent->ref, rule.unit);
+		return true;
+	}
+	return false;
 }
 
 void UICache::show_status_line(float menubar_left, float top) {
@@ -565,6 +694,84 @@ void UICache::show_status_line(float menubar_left, float top) {
 		str2(ImVec2(x, y + i * line_h), lines[i].c_str(), true);
 }
 
+void UICache::show_target_flashes() {
+	if (!bkg || target_flashes.empty())
+		return;
+	double now = ImGui::GetTime();
+	for (auto it = target_flashes.begin(); it != target_flashes.end();) {
+		double elapsed = now - it->started;
+		if (elapsed >= it->duration || elapsed < 0.0) {
+			it = target_flashes.erase(it);
+			continue;
+		}
+		float tx = it->x, ty = it->y;
+		float span = 1.0f;
+		if (Entity *te = e->gv.try_get(it->ref)) {
+			tx = te->x;
+			ty = te->y;
+			if (is_building(te->type))
+				span = std::max(1.0f, (float)entity_info.at((unsigned)te->type).size);
+		}
+		uint8_t h = e->gv.t.h_at((unsigned)std::clamp((int)tx, 0, (int)e->gv.t.w - 1), (unsigned)std::clamp((int)ty, 0, (int)e->gv.t.h - 1));
+		ImVec2 pos = e->mappos(tx, ty, left, top, h);
+		float frac = (float)(elapsed / it->duration);
+		// Two quick subtle pulses fading out cleanly
+		float pulse = 0.5f + 0.5f * std::sin(frac * 3.14159f * 3.0f);
+		int alpha = (int)((1.0f - frac) * (150.0f + 90.0f * pulse));
+		ImU32 col = it->attack ? IM_COL32(255, 84, 68, std::clamp(alpha, 0, 255))
+			: IM_COL32(110, 245, 130, std::clamp(alpha, 0, 255));
+		ImU32 fill = it->attack ? IM_COL32(255, 72, 56, std::clamp(alpha / 5, 0, 60))
+			: IM_COL32(90, 235, 120, std::clamp(alpha / 5, 0, 60));
+		float rx = (18.0f + 10.0f * span) * (0.9f + 0.25f * frac);
+		float ry = rx * 0.5f;
+		ImVec2 pts[4] = {
+			ImVec2(pos.x, pos.y - ry),
+			ImVec2(pos.x + rx, pos.y),
+			ImVec2(pos.x, pos.y + ry),
+			ImVec2(pos.x - rx, pos.y),
+		};
+		bkg->AddConvexPolyFilled(pts, 4, fill);
+		bkg->AddPolyline(pts, 4, col, ImDrawFlags_Closed, 2.0f);
+		++it;
+	}
+}
+
+void UICache::show_idle_villager_badge() {
+	if (!bkg || !vp || e->menu_state == MenuState::editor_scenario)
+		return;
+	const unsigned me = e->cv.playerindex;
+	unsigned idle_count = 0;
+	for (const Entity &ent : e->gv.entities) {
+		if (ent.is_alive() && ent.playerid == me && is_worker(ent.type) && ent.state == EntityState::alive)
+			idle_count++;
+	}
+	if (!idle_count)
+		return;
+
+	char lbl[48];
+	snprintf(lbl, sizeof lbl, "Idle Villagers: %u", idle_count);
+	ImVec2 tsz = ImGui::CalcTextSize(lbl);
+	float pad_x = 10.0f * scale, pad_y = 5.0f * scale;
+	float bw = tsz.x + pad_x * 2.0f;
+	float bh = tsz.y + pad_y * 2.0f;
+	float bx = vp->WorkPos.x + vp->WorkSize.x - bw - 12.0f * scale;
+	float by = vp->WorkPos.y + 30.0f * scale;
+	bool hov = mouse_over(bx, by, bw, bh);
+
+	bkg->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), hov ? IM_COL32(58, 42, 18, 225) : IM_COL32(22, 18, 12, 195), 4.0f);
+	bkg->AddRect(ImVec2(bx, by), ImVec2(bx + bw, by + bh), hov ? IM_COL32(255, 212, 92, 245) : IM_COL32(215, 178, 86, 200), 4.0f, 0, 1.5f);
+	bkg->AddText(ImVec2(bx + pad_x + 1, by + pad_y + 1), IM_COL32(0, 0, 0, 220), lbl);
+	bkg->AddText(ImVec2(bx + pad_x, by + pad_y), IM_COL32(255, 228, 130, 255), lbl);
+
+	if (hov) {
+		help_line = "Click (or press '.') to select next idle villager";
+		if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+			if (find_idle_villager(me))
+				play_sfx(SfxId::villager_random);
+		}
+	}
+}
+
 void UICache::show_hud_selection(float menubar_left, float top, float menubar_h) {
 	ZoneScoped;
 	state = HudState::start;
@@ -589,12 +796,13 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 
 	static const char *civ_names[] = {
 		"Egyptian", "Greek", "Babylonian", "Assyrian", "Minoan", "Hittite",
-		"Phoenician", "Sumerian", "Persian", "Shang", "Yamato", "Choson"
+		"Phoenician", "Sumerian", "Persian", "Shang", "Yamato", "Choson",
+		"Roman", "Carthaginian", "Palmyran", "Macedonian"
 	};
 	if (is_resource(ent->type) || ent->playerid == Player::gaia) {
 		bkg->AddText(ImVec2(menubar_left + 10 * scale, top + 8 * scale), IM_COL32_WHITE, name);
 	} else {
-		bkg->AddText(ImVec2(menubar_left + 10 * scale, top + 8 * scale), IM_COL32_WHITE, civ < 12 ? civ_names[civ] : "Unknown");
+		bkg->AddText(ImVec2(menubar_left + 10 * scale, top + 8 * scale), IM_COL32_WHITE, civ < 16 ? civ_names[civ] : "Unknown");
 		// 664 -> 22
 		bkg->AddText(ImVec2(menubar_left + 10 * scale, top + 22 * scale), IM_COL32_WHITE, name);
 	}
@@ -607,10 +815,13 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 	float x0 = menubar_left + 10 * scale, y0 = top + 37 * scale;
 	bkg->AddImage(e->tex1, ImVec2(x0, y0), ImVec2(x0 + img.bnds.w * scale, y0 + img.bnds.h * scale), ImVec2(img.s0, img.t0), ImVec2(img.s1, img.t1));
 
-	// HP (hidden in portrait box while building is under construction; shown via dedicated build bar)
+	// HP (hidden for resources which show a dedicated remaining-resource bar, and while constructing)
 	const bool constructing = is_building(ent->type) && !ent->built;
-	if (!constructing) {
-		unsigned subimage = std::clamp(25u * (ent->stats.maxhp - ent->stats.hp) / ent->stats.maxhp, 0u, 25u);
+	const bool resource_ent = is_resource(ent->type);
+	char buf[96];
+
+	if (!constructing && !resource_ent) {
+		unsigned subimage = ent->stats.maxhp ? std::clamp(25u * (ent->stats.maxhp - ent->stats.hp) / ent->stats.maxhp, 0u, 25u) : 25u;
 
 		const ImageSet &s_hpbar = a.anim_at(io::DrsId::gif_hpbar);
 		const gfx::ImageRef &hpimg = a.at(s_hpbar.try_at(subimage));
@@ -619,11 +830,11 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 		bkg->AddImage(e->tex1, ImVec2(x0, y0), ImVec2(x0 + hpimg.bnds.w * scale, y0 + hpimg.bnds.h * scale), ImVec2(hpimg.s0, hpimg.t0), ImVec2(hpimg.s1, hpimg.t1));
 	}
 
-	// 8, 744 -> 8,102
-	char buf[96];
-
-	snprintf(buf, sizeof buf, "%u/%u", ent->stats.hp, ent->stats.maxhp);
-	bkg->AddText(ImVec2(menubar_left + 10 * scale, top + (constructing ? 92 : 98) * scale), IM_COL32_WHITE, buf);
+	if (!resource_ent) {
+		// 8, 744 -> 8,102
+		snprintf(buf, sizeof buf, "%u/%u", ent->stats.hp, ent->stats.maxhp);
+		bkg->AddText(ImVec2(menubar_left + 10 * scale, top + (constructing ? 92 : 98) * scale), IM_COL32_WHITE, buf);
+	}
 
 	auto draw_work_bar = [&](float bx, float by, float bw, float bh, float pct, ImU32 fill_col, const char *label) {
 		pct = std::clamp(pct, 0.0f, 1.0f);
@@ -665,18 +876,41 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 		unsigned total = std::max(1u, entity_info.at((unsigned)ent->train_type).build_time) * DEFAULT_TICKS_PER_SECOND;
 		active_secs = (ent->train_left + DEFAULT_TICKS_PER_SECOND - 1) / DEFAULT_TICKS_PER_SECOND;
 		active_pct = std::clamp(1.0f - (float)ent->train_left / (float)total, 0.0f, 1.0f);
-		snprintf(buf, sizeof buf, "x%u (%us)", ent->train_count, active_secs);
-		draw_work_bar(box_bar_x, box_bar_y, box_bar_w, box_bar_h, active_pct, IM_COL32(64, 184, 84, 255), buf);
+		// The Queue strip to the right displays the active queue, progress bar, timer, and click-to-cancel slots.
 	} else if (ent->type == EntityType::farm && ent->built) {
-		const uint32_t *pt = ent->playerid < e->gv.players.size() ? e->gv.players[ent->playerid].techs : nullptr;
-		unsigned max_food = std::max(ent->food_left, farm_max_food(pt));
+		const PlayerView *fpv = ent->playerid < e->gv.players.size() ? &e->gv.players[ent->playerid] : nullptr;
+		unsigned max_food = std::max(ent->food_left, fpv ? civ_farm_food(fpv->init.civ, fpv->techs) : farm_max_food(nullptr));
 		float fpct = std::clamp((float)ent->food_left / (float)max_food, 0.0f, 1.0f);
 		snprintf(buf, sizeof buf, "Food: %u/%u", ent->food_left, max_food);
 		draw_work_bar(box_bar_x, box_bar_y, box_bar_w, box_bar_h, fpct, IM_COL32(212, 168, 56, 255), buf);
-	} else if (is_fish(ent->type)) {
-		float fpct = std::clamp((float)ent->food_left / (float)fish_base_food, 0.0f, 1.0f);
-		snprintf(buf, sizeof buf, "Food: %u/%u", ent->food_left, fish_base_food);
-		draw_work_bar(box_bar_x, box_bar_y, box_bar_w, box_bar_h, fpct, IM_COL32(72, 168, 212, 255), buf);
+	} else if (resource_ent) {
+		const float res_bar_y = top + 96 * scale;
+		if (is_fish(ent->type)) {
+			float fpct = std::clamp((float)ent->food_left / (float)fish_base_food, 0.0f, 1.0f);
+			snprintf(buf, sizeof buf, "Food: %u/%u", ent->food_left, fish_base_food);
+			draw_work_bar(box_bar_x, res_bar_y, box_bar_w, box_bar_h, fpct, IM_COL32(72, 168, 212, 255), buf);
+		} else if (ent->type == EntityType::berries) {
+			unsigned max_r = std::max(1u, ent->stats.maxhp);
+			float rpct = std::clamp((float)ent->stats.hp / (float)max_r, 0.0f, 1.0f);
+			snprintf(buf, sizeof buf, "Food: %u/%u", ent->stats.hp, max_r);
+			draw_work_bar(box_bar_x, res_bar_y, box_bar_w, box_bar_h, rpct, IM_COL32(212, 140, 56, 255), buf);
+		} else if (ent->type == EntityType::gold) {
+			unsigned max_r = std::max(1u, ent->stats.maxhp);
+			float rpct = std::clamp((float)ent->stats.hp / (float)max_r, 0.0f, 1.0f);
+			snprintf(buf, sizeof buf, "Gold: %u/%u", ent->stats.hp, max_r);
+			draw_work_bar(box_bar_x, res_bar_y, box_bar_w, box_bar_h, rpct, IM_COL32(216, 178, 42, 255), buf);
+		} else if (ent->type == EntityType::stone) {
+			unsigned max_r = std::max(1u, ent->stats.maxhp);
+			float rpct = std::clamp((float)ent->stats.hp / (float)max_r, 0.0f, 1.0f);
+			snprintf(buf, sizeof buf, "Stone: %u/%u", ent->stats.hp, max_r);
+			draw_work_bar(box_bar_x, res_bar_y, box_bar_w, box_bar_h, rpct, IM_COL32(150, 154, 162, 255), buf);
+		} else if (is_tree(ent->type)) {
+			unsigned max_r = std::max(1u, ent->stats.maxhp);
+			unsigned left = is_stump(ent->type) ? 0u : ent->stats.hp;
+			float rpct = std::clamp((float)left / (float)max_r, 0.0f, 1.0f);
+			snprintf(buf, sizeof buf, "Wood: %u/%u", left, max_r);
+			draw_work_bar(box_bar_x, res_bar_y, box_bar_w, box_bar_h, rpct, IM_COL32(96, 164, 72, 255), buf);
+		}
 	} else if (ent->type == EntityType::fishing_ship && ent->state == EntityState::attack) {
 		draw_work_bar(box_bar_x, box_bar_y, box_bar_w, box_bar_h, 1.0f, IM_COL32(56, 152, 208, 255), "Fishing");
 	}
@@ -730,9 +964,10 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 				float bx, by;
 				next_slot(bx, by);
 				const EntityInfo &trained = entity_info.at((unsigned)rule.unit);
+				const Resources ucost = civ_unit_cost(pv.init.civ, rule.unit);
 				const gfx::ImageRef &img_unit = a.at(s_units.try_at(ent->playerid, trained.icon));
 				float bw = img_unit.bnds.w * scale + 4, bh = img_unit.bnds.h * scale + 4;
-				std::string help = cost_help(lang_text(train_command_id(rule.unit), trained.name.c_str()), trained.cost);
+				std::string help = with_hotkey(train_hotkey_char(rule.unit), cost_help(lang_text(train_command_id(rule.unit), trained.name.c_str()), ucost));
 
 				char lbl[32];
 				snprintf(lbl, sizeof lbl, "train %u", slot);
@@ -740,8 +975,8 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 					play_sfx(SfxId::hud_click);
 					if (pop_full)
 						show_notice(lang_text(3005, "You need to build more houses."));
-					else if (!pv.res.can_afford(trained.cost))
-						show_notice(shortage_text(pv.res, trained.cost));
+					else if (!pv.res.can_afford(ucost))
+						show_notice(shortage_text(pv.res, ucost));
 					else if (ent->research_id)
 						show_notice("Cannot train while researching.");
 					else if (ent->train_count && ent->train_type != rule.unit)
@@ -751,6 +986,7 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 					else
 						e->client->entity_train(ent->ref, rule.unit);
 				}
+				bkg->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw - 4, by + bh - 4), IM_COL32(18, 16, 12, 255));
 				image(img_unit, bx, by, scale);
 				if (ent->train_count && ent->train_type == rule.unit) {
 					// Highlight active queued unit button with progress bar and queue count badge.
@@ -809,6 +1045,7 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 					else
 						e->client->entity_research(ent->ref, tech.id);
 				}
+				bkg->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw - 4, by + bh - 4), IM_COL32(18, 16, 12, 255));
 				image(img_tech, bx, by, scale);
 				if (researching_this) {
 					// Rising progress overlay + pulsing glow border on active tech/age-up icon.
@@ -870,19 +1107,30 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 					unsigned show_n = std::min(ent->train_count, 5u);
 					for (unsigned qi = 0; qi < show_n; ++qi) {
 						float qx = strip_x + qi * (isz + gap);
-						bkg->AddRectFilled(ImVec2(qx - 1, qy - 1), ImVec2(qx + isz + 1, qy + isz + 1), IM_COL32(0, 0, 0, 210));
+						bool qhov = mouse_over(qx - 1, qy - 1, isz + 2, isz + 2);
+						bkg->AddRectFilled(ImVec2(qx - 1, qy - 1), ImVec2(qx + isz + 1, qy + isz + 1), IM_COL32(18, 16, 12, 245));
 						bkg->AddImage(e->tex1, ImVec2(qx, qy), ImVec2(qx + isz, qy + isz), ImVec2(iu.s0, iu.t0), ImVec2(iu.s1, iu.t1));
 						if (qi == 0) {
 							float fill_h = isz * active_pct;
 							bkg->AddRectFilled(ImVec2(qx, qy), ImVec2(qx + isz, qy + isz - fill_h), IM_COL32(0, 0, 0, 125));
 							bkg->AddRectFilled(ImVec2(qx, qy + isz - 4 * scale), ImVec2(qx + isz * active_pct, qy + isz), IM_COL32(64, 215, 96, 255));
-							bkg->AddRect(ImVec2(qx - 1, qy - 1), ImVec2(qx + isz + 1, qy + isz + 1), IM_COL32(90, 235, 115, 255), 0.0f, 0, 1.5f);
+							bkg->AddRect(ImVec2(qx - 1, qy - 1), ImVec2(qx + isz + 1, qy + isz + 1), qhov ? IM_COL32(255, 72, 72, 255) : IM_COL32(90, 235, 115, 255), 0.0f, 0, 1.5f);
 						} else {
 							bkg->AddRectFilled(ImVec2(qx, qy), ImVec2(qx + isz, qy + isz), IM_COL32(0, 0, 0, 75));
-							bkg->AddRect(ImVec2(qx - 1, qy - 1), ImVec2(qx + isz + 1, qy + isz + 1), IM_COL32(180, 180, 180, 180));
+							bkg->AddRect(ImVec2(qx - 1, qy - 1), ImVec2(qx + isz + 1, qy + isz + 1), qhov ? IM_COL32(255, 72, 72, 255) : IM_COL32(180, 180, 180, 180), 0.0f, 0, 1.5f);
 							char nbuf[8];
 							snprintf(nbuf, sizeof nbuf, "%u", qi + 1);
 							bkg->AddText(ImVec2(qx + 3 * scale, qy + 1 * scale), IM_COL32_WHITE, nbuf);
+						}
+						if (qhov) {
+							bkg->AddRectFilled(ImVec2(qx, qy), ImVec2(qx + isz, qy + isz), IM_COL32(120, 12, 12, 120));
+							bkg->AddLine(ImVec2(qx + 4 * scale, qy + 4 * scale), ImVec2(qx + isz - 4 * scale, qy + isz - 4 * scale), IM_COL32(255, 64, 64, 255), 3.0f);
+							bkg->AddLine(ImVec2(qx + isz - 4 * scale, qy + 4 * scale), ImVec2(qx + 4 * scale, qy + isz - 4 * scale), IM_COL32(255, 64, 64, 255), 3.0f);
+							help_line = "Click to cancel " + trained.name + " (refunds cost)";
+							if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+								play_sfx(SfxId::hud_click);
+								e->client->entity_cancel_train(ent->ref);
+							}
 						}
 					}
 				}
@@ -905,6 +1153,7 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 				build_menu = 0; // TODO open build menu
 			}
 
+			bkg->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + img_build.bnds.w * scale, y0 + img_build.bnds.h * scale), IM_COL32(18, 16, 12, 255));
 			image(img_build, x0, y0, scale);
 		} else {
 			state = HudState::buildmenu;
@@ -947,6 +1196,7 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 			for (unsigned idx = start_idx; idx < end_idx; ++idx) {
 				const BuildRule &rule = *avail[idx];
 				const EntityInfo &binfo = entity_info.at((unsigned)rule.building);
+				const Resources bcost = civ_building_cost(pv.init.civ, rule.building);
 				const gfx::ImageRef &icon = a.at(s_bld.at(p, building_icon(rule.building, pv.age)));
 				float w = icon.bnds.w * scale, h = icon.bnds.h * scale;
 				slot_w = w;
@@ -954,14 +1204,14 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 				float bx = x0 + (i % cols) * (w + margin + 4);
 				float by = y0 + (i / cols) * (h + margin + 4);
 				i++;
-				std::string help = build_help_text(rule.building, cost_help(lang_text(build_command_id(rule.building), binfo.name.c_str()), binfo.cost));
+				std::string help = build_help_text(rule.building, cost_help(lang_text(build_command_id(rule.building), binfo.name.c_str()), bcost));
 
 				char lbl[32];
 				snprintf(lbl, sizeof lbl, "build %u", i);
 				if (frame_btn(col, lbl, bx - 2, by - 2, w + margin, h + margin, 1)) {
 					play_sfx(SfxId::hud_click);
-					if (!pv.res.can_afford(binfo.cost))
-						show_notice(shortage_text(pv.res, binfo.cost));
+					if (!pv.res.can_afford(bcost))
+						show_notice(shortage_text(pv.res, bcost));
 					else {
 						placing = (int)rule.building;
 						build_menu = -1;

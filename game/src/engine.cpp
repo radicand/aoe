@@ -96,6 +96,7 @@ Engine::~Engine() {
 
 	running = false;
 	stop_server_now();
+	sfx.shutdown();
 
 	// update config
 	cfg.username = username;
@@ -712,7 +713,7 @@ void Engine::idle_game() {
 
 	ImGuiIO &io = ImGui::GetIO();
 
-	float dt = io.DeltaTime;
+	float dt = std::min(io.DeltaTime, 0.1f);
 	int dx = 0, dy = 0;
 
 	if (keyctl.is_down(GameKey::key_left )) --dx;
@@ -1198,7 +1199,16 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 				break;
 			case SDL_EVENT_WINDOW_MOVED:
 			case SDL_EVENT_WINDOW_RESIZED:
+			case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
 				sdl.window.reclip();
+				ImGui_ImplSDL3_ProcessEvent(&event);
+				break;
+			case SDL_EVENT_WINDOW_EXPOSED:
+			case SDL_EVENT_WINDOW_RESTORED:
+			case SDL_EVENT_WINDOW_FOCUS_GAINED:
+			case SDL_EVENT_DID_ENTER_FOREGROUND:
+				sdl.window.reclip();
+				sdl.gl_context.enable(sdl.window);
 				ImGui_ImplSDL3_ProcessEvent(&event);
 				break;
 			case SDL_EVENT_KEY_UP:
@@ -1213,14 +1223,20 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 				}
 				ImGui_ImplSDL3_ProcessEvent(&event);
 
-				if (capture_keys() && !io.WantCaptureKeyboard && ui.build_menu_open()) {
-					if (event.key.key == SDLK_ESCAPE) {
-						ui.close_build_menu();
-						break;
-					}
-					if (event.key.key >= SDLK_A && event.key.key <= SDLK_Z) {
+				if (capture_keys() && !io.WantCaptureKeyboard) {
+					if (ui.build_menu_open()) {
+						if (event.key.key == SDLK_ESCAPE) {
+							ui.close_build_menu();
+							break;
+						}
+						if (event.key.key >= SDLK_A && event.key.key <= SDLK_Z) {
+							char ch = (char)('a' + (event.key.key - SDLK_A));
+							if (ui.try_build_hotkey(ch))
+								break;
+						}
+					} else if (event.key.key >= SDLK_A && event.key.key <= SDLK_Z) {
 						char ch = (char)('a' + (event.key.key - SDLK_A));
-						if (ui.try_build_hotkey(ch))
+						if (ui.try_train_hotkey(ch))
 							break;
 					}
 				}
@@ -1257,6 +1273,14 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 
 		// Start the Dear ImGui frame
 		playtest_before_frame(*this);
+
+		bool minimized = (SDL_GetWindowFlags(sdl.window) & SDL_WINDOW_MINIMIZED) != 0;
+		if (minimized) {
+			idle_async();
+			sfx.tick_music();
+			SDL_Delay(16);
+			continue;
+		}
 
 		ImGui_ImplOpenGL3_NewFrame();
 		ImGui_ImplSDL3_NewFrame();

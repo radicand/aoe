@@ -3,6 +3,7 @@
 
 #include "../ui/fullscreenmenu.hpp"
 #include "../ui.hpp"
+#include "../world/production.hpp"
 
 namespace aoe {
 
@@ -131,6 +132,14 @@ void SingleplayerHostTeamButtonActivate(unsigned idx)
 	btn.name = ps.team ? std::to_string(ps.team) : "-";
 }
 
+static void sync_civ_bonus_labels(int civ) {
+	unsigned c = civ >= 0 ? (unsigned)civ : 0u;
+	singleplayerHostLabels[25].name = std::string(sp_civ_name((int)c)) + " Bonus:";
+	singleplayerHostLabels[26].name = civ_bonus_line(c, 0);
+	singleplayerHostLabels[27].name = civ_bonus_line(c, 1);
+	singleplayerHostLabels[28].name = civ_bonus_line(c, 2);
+}
+
 void SingleplayerHostCivButtonActivate(unsigned idx)
 {
 	unsigned player = idx + first_player_idx;
@@ -141,6 +150,7 @@ void SingleplayerHostCivButtonActivate(unsigned idx)
 	PlayerSetting &ps = sp_players.at(player);
 	ps.civ = (ps.civ + 1) % (int)civs;
 	singleplayerHostCivButtons[idx].name = sp_civ_name(ps.civ);
+	sync_civ_bonus_labels(ps.civ);
 }
 
 static void set_player_count(unsigned count)
@@ -182,6 +192,7 @@ void sp_host_sync()
 	singleplayerHostLabels[22].name = std::string("Age: ") + sp_age_name();
 	singleplayerHostLabels[23].name = std::string("Resources: ") + sp_resource_name();
 	singleplayerHostLabels[24].name = std::string("Difficulty: ") + sp_difficulty_name();
+	sync_civ_bonus_labels(sp_players[first_player_idx].civ);
 	sp_settings_sync();
 }
 

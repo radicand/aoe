@@ -1,4 +1,5 @@
 #include "../../engine.hpp"
+#include "../../world/production.hpp"
 
 #include "../../ui.hpp"
 
@@ -93,6 +94,8 @@ void UICache::show_mph_tbl(ui::Frame &f) {
 
 			if (f.combo("##1", p.civ, civs))
 				e->client->send_set_player_civ(i, p.civ);
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("%s", civ_bonus_summary(p.civ));
 			r.next();
 
 			p.team = std::max(1u, p.team);

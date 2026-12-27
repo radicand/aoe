@@ -90,7 +90,9 @@ void UICache::show_world() {
 	update_fog();
 	show_terrain();
 	show_entities();
+	show_projectiles();
 	show_selections();
+	show_target_flashes();
 	show_building_progress();
 	show_particles();
 	show_placement();
@@ -441,6 +443,7 @@ void UICache::show_multiplayer_game() {
 	show_hud_selection(menubar_left, top, menubar_h);
 	show_minimap(menubar_left, top, menubar_w, menubar_h);
 	show_status_line(menubar_left, top);
+	show_idle_villager_badge();
 
 	if (e->m_show_achievements)
 		e->show_multiplayer_achievements();

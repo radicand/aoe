@@ -352,6 +352,134 @@ void UICache::load_entities() {
 	}
 }
 
+void UICache::show_projectiles() {
+	if (!bkg)
+		return;
+	const unsigned me = e->cv.playerindex;
+
+	auto proj_kind = [](EntityType t) -> int {
+		// 1 = arrow, 2 = bolt, 3 = stone/catapult boulder, 0 = none
+		switch (t) {
+		case EntityType::stone_thrower:
+		case EntityType::catapult:
+		case EntityType::heavy_catapult:
+			return 3;
+		case EntityType::ballista:
+		case EntityType::helepolis:
+		case EntityType::ballista_tower:
+			return 2;
+		case EntityType::slinger:
+		case EntityType::bowman:
+		case EntityType::improved_bowman:
+		case EntityType::composite_bowman:
+		case EntityType::chariot_archer:
+		case EntityType::horse_archer:
+		case EntityType::heavy_horse_archer:
+		case EntityType::elephant_archer:
+		case EntityType::scout_ship:
+		case EntityType::war_galley:
+		case EntityType::trireme:
+		case EntityType::fire_galley:
+		case EntityType::watch_tower:
+		case EntityType::sentry_tower:
+		case EntityType::guard_tower:
+			return 1;
+		default:
+			return 0;
+		}
+	};
+
+	for (const Entity &ent : e->gv.entities) {
+		if (!ent.is_alive() || ent.state != EntityState::attack)
+			continue;
+		if (is_building(ent.type) && !ent.built)
+			continue;
+		int kind = proj_kind(ent.type);
+		if (!kind)
+			continue;
+		uint8_t fog_v = tile_fog((int)ent.x, (int)ent.y);
+		if (fog_v == 0 || (fog_v == 1 && ent.playerid != me && !is_building(ent.type)))
+			continue;
+
+		float reload = kind == 3 ? 100.0f : (kind == 2 && !is_tower(ent.type) ? 60.0f : 30.0f);
+		float flight = kind == 3 ? 34.0f : (kind == 2 ? 14.0f : 12.0f);
+		float elapsed = is_tower(ent.type) ? std::fmod(ent.subimage, 30.0f) : (ent.attack_cd > 0.0f ? (reload - ent.attack_cd) : -1.0f);
+
+		uint8_t sh = e->gv.t.h_at((unsigned)std::clamp((int)ent.x, 0, (int)e->gv.t.w - 1), (unsigned)std::clamp((int)ent.y, 0, (int)e->gv.t.h - 1));
+		ImVec2 spos = is_building(ent.type) ? building_pos(ent.type, ent.x, ent.y) : e->mappos(ent.x, ent.y, left, top, sh);
+		float launch_h = is_tower(ent.type) ? 44.0f : (kind == 3 ? 22.0f : 16.0f);
+		ImVec2 p0(spos.x, spos.y - launch_h);
+
+		// For catapult line, show the loaded stone in the arm right before firing.
+		if (kind == 3 && ent.attack_cd <= 16.0f && elapsed < 0.0f) {
+			bkg->AddCircleFilled(ImVec2(p0.x, p0.y - 2.0f), 4.0f, IM_COL32(150, 146, 138, 240));
+			bkg->AddCircle(ImVec2(p0.x, p0.y - 2.0f), 4.0f, IM_COL32(45, 42, 38, 220), 10, 1.0f);
+			continue;
+		}
+		if (elapsed < 0.0f || elapsed >= flight)
+			continue;
+
+		float dir_x = std::cos(ent.angle), dir_y = std::sin(ent.angle);
+		float max_r = kind == 3 ? 10.5f : (kind == 2 ? 9.5f : 7.5f);
+		float tx = ent.x + dir_x * (max_r * 0.65f);
+		float ty = ent.y + dir_y * (max_r * 0.65f);
+		float best_score = 1e9f;
+		for (const Entity &other : e->gv.entities) {
+			if (!other.is_alive() || other.playerid == ent.playerid || other.playerid == Player::gaia || is_resource(other.type))
+				continue;
+			float ox = other.x - ent.x, oy = other.y - ent.y;
+			float dist = std::sqrt(ox * ox + oy * oy);
+			if (dist < 0.2f || dist > max_r + 2.0f)
+				continue;
+			float dot = (ox * dir_x + oy * dir_y) / dist;
+			if (dot < 0.80f)
+				continue;
+			float score = (1.0f - dot) * 20.0f + dist * 0.2f;
+			if (score < best_score) {
+				best_score = score;
+				tx = other.x;
+				ty = other.y;
+			}
+		}
+
+		uint8_t th = e->gv.t.h_at((unsigned)std::clamp((int)tx, 0, (int)e->gv.t.w - 1), (unsigned)std::clamp((int)ty, 0, (int)e->gv.t.h - 1));
+		ImVec2 g1 = e->mappos(tx, ty, left, top, th);
+		ImVec2 p1(g1.x, g1.y - (kind == 3 ? 4.0f : 10.0f));
+		float frac = std::clamp(elapsed / flight, 0.0f, 1.0f);
+		float arc_h = kind == 3 ? 64.0f : (kind == 2 ? 10.0f : 22.0f);
+
+		auto arc_pt = [&](float f) {
+			float px = p0.x + (p1.x - p0.x) * f;
+			float py = p0.y + (p1.y - p0.y) * f - arc_h * 4.0f * f * (1.0f - f);
+			return ImVec2(px, py);
+		};
+
+		ImVec2 head = arc_pt(frac);
+		if (kind == 3) {
+			// Ground shadow moving linearly along the ground under the lobbed stone.
+			ImVec2 sh_pt(spos.x + (g1.x - spos.x) * frac, spos.y + (g1.y - spos.y) * frac);
+			bkg->AddEllipseFilled(sh_pt, ImVec2(6.5f, 3.2f), IM_COL32(0, 0, 0, 110));
+			// Smoke/motion trail
+			ImVec2 t1 = arc_pt(std::max(0.0f, frac - 0.08f));
+			ImVec2 t2 = arc_pt(std::max(0.0f, frac - 0.16f));
+			bkg->AddCircleFilled(t2, 2.5f, IM_COL32(205, 195, 175, 95));
+			bkg->AddCircleFilled(t1, 3.5f, IM_COL32(215, 205, 185, 145));
+			// Boulder (flaming for Heavy Catapult)
+			const bool fiery = ent.type == EntityType::heavy_catapult;
+			float r = fiery ? 5.5f : 4.8f;
+			if (fiery)
+				bkg->AddCircleFilled(head, r + 2.5f, IM_COL32(255, 130, 32, 160));
+			bkg->AddCircleFilled(head, r, fiery ? IM_COL32(255, 196, 84, 255) : IM_COL32(158, 152, 142, 255));
+			bkg->AddCircle(head, r, IM_COL32(42, 38, 34, 235), 12, 1.2f);
+		} else {
+			ImVec2 tail = arc_pt(std::max(0.0f, frac - (kind == 2 ? 0.24f : 0.20f)));
+			const bool heavy = kind == 2;
+			bkg->AddLine(tail, head, heavy ? IM_COL32(255, 220, 120, 245) : IM_COL32(245, 235, 200, 235), heavy ? 2.6f : 1.7f);
+			bkg->AddCircleFilled(head, heavy ? 2.8f : 1.8f, IM_COL32(255, 245, 210, 255));
+		}
+	}
+}
+
 void UICache::show_building_progress() {
 	if (!bkg)
 		return;

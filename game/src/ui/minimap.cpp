@@ -1,6 +1,7 @@
 #include "../ui.hpp"
 
 #include "../engine.hpp"
+#include "../world/production.hpp"
 #include "../engine/gl.hpp"
 #include "../world/entity_info.hpp"
 #include "../world/terrain.hpp"
@@ -152,7 +153,8 @@ void UICache::update_fog() {
 		for (const Entity &ent : e->gv.entities) {
 			if (!ent.is_alive() || ent.playerid != me)
 				continue;
-			int r = entity_los(ent.type);
+			// Unbuilt foundations only reveal their own footprint; full LOS lifts once built.
+			int r = (is_building(ent.type) && !ent.built) ? 1 : (entity_los(ent.type) + (pv ? civ_los_bonus(pv->init.civ, ent.type) : 0));
 			int cx = (int)ent.x, cy = (int)ent.y;
 			int x0 = std::max(0, cx - r), x1 = std::min(w - 1, cx + r);
 			int y0 = std::max(0, cy - r), y1 = std::min(h - 1, cy + r);

@@ -280,8 +280,16 @@ public:
 		bool visible;
 		bool disabled;
 	};
+	struct TargetFlash {
+		IdPoolRef ref;
+		float x, y;
+		double started;
+		double duration;
+		bool attack;
+	};
 private:
 	std::vector<HudButton> hud_buttons;
+	std::vector<TargetFlash> target_flashes;
 public:
 	HudState state;
 	const std::string &help() const { return help_line; }
@@ -326,6 +334,7 @@ public:
 	bool minimap_left_input();
 	bool minimap_right_input();
 	void show_status_line(float left, float top);
+	void show_idle_villager_badge();
 
 	void str2(const ImVec2 &pos, const char *text, bool invert=false);
 	void strnum(const ImVec2 &pos, int v);
@@ -338,6 +347,7 @@ public:
 
 	void try_open_build_menu();
 	bool try_build_hotkey(char key);
+	bool try_train_hotkey(char key);
 	bool build_menu_open() const noexcept { return build_menu >= 0; }
 	void close_build_menu() noexcept { build_menu = -1; }
 	bool placement_valid(EntityType type, int tx, int ty);
@@ -349,7 +359,9 @@ private:
 	void show_terrain();
 	/** Show user selected entities. */
 	void show_selections();
+	void show_target_flashes();
 	void show_entities();
+	void show_projectiles();
 	void show_building_progress();
 	void show_particles();
 	void show_placement();
