@@ -754,7 +754,7 @@ void Audio::load_sfx(SfxId id, const std::vector<uint8_t> &data) {
 void Audio::play_sfx(SfxId id, int loops) {
 	ZoneScoped;
 
-	if (!enable_sound)
+	if (!enable_sound || !is_open())
 		return;
 
 	SfxPriority prio = SfxPriority::low;
@@ -796,6 +796,8 @@ void Audio::play_sfx(SfxId id, int loops) {
 	}
 
 	std::lock_guard<std::mutex> lk(m_mix);
+	if (!is_open() || sfx.empty())
+		return;
 
 	auto it = sfx.find(id);
 	if (it == sfx.end()) {
