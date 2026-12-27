@@ -1256,6 +1256,35 @@ void run_cmd(Engine &e, const std::string &line) {
 		ack("error research");
 		return;
 	}
+	if (cmd == "movesel") {
+		float dx = 0, dy = 0;
+		in >> dx >> dy;
+		auto ent = PlaytestAccess::ui(e).first_selected_entity();
+		if (ent && PlaytestAccess::client(e)) {
+			float tx = ent->x + dx, ty = ent->y + dy;
+			if (dx == 0 && dy == 0 && is_boat(ent->type)) {
+				GameView &gv = PlaytestAccess::gv(e);
+				float best_d = -1.0f;
+				for (int oy = -10; oy <= 10; ++oy) {
+					for (int ox = -10; ox <= 10; ++ox) {
+						int nx = (int)ent->x + ox, ny = (int)ent->y + oy;
+						if (nx < 1 || ny < 1 || (unsigned)nx >= gv.t.w - 1 || (unsigned)ny >= gv.t.h - 1)
+							continue;
+						TileType tt = Terrain::tile_type(gv.t.tile_at((unsigned)nx, (unsigned)ny));
+						if (!is_water(tt))
+							continue;
+						float d = (float)(ox * ox + oy * oy);
+						if (d > best_d && d <= 81.0f) { best_d = d; tx = nx + 0.5f; ty = ny + 0.5f; }
+					}
+				}
+			}
+			PlaytestAccess::client(e)->entity_move(ent->ref, tx, ty);
+			ack("ok movesel");
+		} else {
+			ack("error movesel");
+		}
+		return;
+	}
 	if (cmd == "move") {
 		float x = 0, y = 0;
 		in >> x >> y;
@@ -1557,13 +1586,16 @@ void run_cmd(Engine &e, const std::string &line) {
 			if (kind == "farm" && ent.type == EntityType::farm && ent.playerid == me) { found = &ent; break; }
 			if (kind == "gazelle" && ent.type == EntityType::gazelle) { found = &ent; break; }
 			if (kind == "carcass" && ent.is_harvestable_carcass()) { found = &ent; break; }
+			if (kind == "attacking" && ent.playerid == me && ent.state == EntityState::attack) { found = &ent; break; }
+			if (auto t = type_named(kind); t && ent.type == *t && ent.playerid == me) { found = &ent; break; }
 		}
 		if (!found) {
 			ack("error focus " + kind);
 			return;
 		}
 		ui.focus_camera(*found);
-		ui.try_select(found->type, found->playerid);
+		if (kind != "attacking")
+			ui.try_select(found->type, found->playerid);
 		ack("ok focus " + kind + " food=" + std::to_string(found->food_left));
 		return;
 	}
