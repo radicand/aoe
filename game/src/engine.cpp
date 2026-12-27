@@ -1177,6 +1177,18 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 
 	// Main loop
 	bool done = false;
+	bool in_background = false;
+	auto bg_watch = [](void *userdata, SDL_Event *ev) -> bool {
+		auto *bg = static_cast<bool*>(userdata);
+		if (ev->type == SDL_EVENT_WILL_ENTER_BACKGROUND)
+			*bg = true;
+		else if (ev->type == SDL_EVENT_DID_ENTER_FOREGROUND)
+			*bg = false;
+		return true;
+	};
+	SDL_AddEventWatch(bg_watch, &in_background);
+	bool audio_paused = false;
+
 	while (!done) {
 		// Poll and handle events (inputs, window resize, etc.)
 		// You can read the io.WantCaptureMouse, io.WantCaptureKeyboard flags to tell if dear imgui wants to use your inputs.
@@ -1207,9 +1219,14 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 			case SDL_EVENT_WINDOW_RESTORED:
 			case SDL_EVENT_WINDOW_FOCUS_GAINED:
 			case SDL_EVENT_DID_ENTER_FOREGROUND:
+				in_background = false;
 				sdl.window.reclip();
-				sdl.gl_context.enable(sdl.window);
+				if (SDL_GL_GetCurrentContext() != sdl.gl_context)
+					sdl.gl_context.enable(sdl.window);
 				ImGui_ImplSDL3_ProcessEvent(&event);
+				break;
+			case SDL_EVENT_WILL_ENTER_BACKGROUND:
+				in_background = true;
 				break;
 			case SDL_EVENT_KEY_UP:
 				ImGui_ImplSDL3_ProcessEvent(&event);
@@ -1274,11 +1291,22 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 		// Start the Dear ImGui frame
 		playtest_before_frame(*this);
 
-		bool minimized = (SDL_GetWindowFlags(sdl.window) & SDL_WINDOW_MINIMIZED) != 0;
-		if (minimized) {
+		SDL_WindowFlags wflags = SDL_GetWindowFlags(sdl.window);
+		bool minimized = (wflags & SDL_WINDOW_MINIMIZED) != 0;
+		bool occluded = (wflags & SDL_WINDOW_OCCLUDED) != 0;
+		bool suspended = !playtest_enabled() && (in_background || minimized || occluded);
+		if (in_background && !audio_paused) {
+			sfx.pause();
+			audio_paused = true;
+		} else if (!in_background && audio_paused) {
+			sfx.resume();
+			audio_paused = false;
+		}
+		if (suspended) {
 			idle_async();
-			sfx.tick_music();
-			SDL_Delay(16);
+			if (!in_background)
+				sfx.tick_music();
+			SDL_Delay(50);
 			continue;
 		}
 
@@ -1302,6 +1330,7 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 		SDL_GL_SwapWindow(sdl.window);
 		FrameMark;
 	}
+	SDL_RemoveEventWatch(bg_watch, &in_background);
 }
 
 }

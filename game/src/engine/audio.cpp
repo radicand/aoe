@@ -207,6 +207,16 @@ void Audio::open(int freq, SDL_AudioFormat format, int channels, int /*chunksz*/
 	SDL_ResumeAudioDevice(device);
 }
 
+void Audio::pause() {
+	if (is_open())
+		SDL_PauseAudioDevice(device);
+}
+
+void Audio::resume() {
+	if (is_open())
+		SDL_ResumeAudioDevice(device);
+}
+
 void Audio::shutdown() {
 	if (!is_open())
 		return;

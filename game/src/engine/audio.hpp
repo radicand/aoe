@@ -191,6 +191,8 @@ public:
 	void open(int chunksz);
 	void open(int freq, SDL_AudioFormat format, int channels, int chunksz);
 	void shutdown();
+	void pause();
+	void resume();
 	void load(IniParser&);
 
 	/** Force stop all audio playing. */
