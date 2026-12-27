@@ -1044,6 +1044,9 @@ int Engine::mainloop() {
 		glGenTextures(1, &texture1);
 		tex1 = (ImTextureID)texture1;
 		GL::bind2d(texture1, GL_REPEAT, GL_REPEAT, GL_LINEAR, GL_LINEAR);
+		// Seed a 1x1 black pixel so texture1 is GL-complete before async atlas upload finishes.
+		const uint32_t blank_px = 0xFF000000u;
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &blank_px);
 
 		GLCHK;
 
