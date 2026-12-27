@@ -24,6 +24,7 @@ const std::vector<EntityImgInfo> entity_img_info {
 	{EntityType::worker_stone, 6, 10, 10-1, 6, 11, 11-1, 15, 15, DrsId::gif_worker_miner_die, DrsId::gif_worker_miner_decay, DrsId::gif_worker_miner_attack, DrsId::gif_worker_miner_move, DrsId::gif_worker_miner_move, DrsId::gif_worker_miner_stand},
 	{EntityType::worker_berries, 6, 10, 10-1, 6, 27, 19, 15, 15, DrsId::gif_villager_die1, DrsId::gif_villager_decay, DrsId::gif_worker_berries_attack, DrsId::gif_villager_move, DrsId::gif_villager_move, DrsId::gif_villager_stand},
 	{EntityType::worker_fish, 6, 10, 10-1, 6, 16, 10, 15, 15, DrsId::gif_worker_fish_die, DrsId::gif_worker_fish_decay, DrsId::gif_worker_fish_attack, DrsId::gif_worker_fish_move, DrsId::gif_worker_fish_move, DrsId::gif_worker_fish_stand},
+	UNIT(worker_hunt, 6, 15, 15, 10, 435, 676, 624, 332),
 	{EntityType::melee1, 6, 10, 10-1, 6, 15, 15-1, 15, 15, DrsId::gif_melee1_die, DrsId::gif_melee1_decay, DrsId::gif_melee1_attack, DrsId::gif_melee1_move, DrsId::gif_melee1_move, DrsId::gif_melee1_stand},
 	UNIT(axeman, 8, 15, 15, 10, 415, 654, 205, 311),
 	UNIT(short_swordsman, 8, 10, 15, 10, 416, 655, 206, 312),
@@ -63,6 +64,10 @@ const std::vector<EntityImgInfo> entity_img_info {
 	SHIP(war_galley, 691),
 	SHIP(trireme, 693),
 	SHIP(fire_galley, 791),
+	{EntityType::gazelle, 10, 10, 9, 1, 10, 9, 10, 10, sid(331), sid(392), sid(479), sid(478), sid(480), sid(479)},
+	{EntityType::wild_elephant, 10, 15, 14, 1, 10, 9, 10, 10, sid(324), sid(386), sid(215), sid(667), sid(667), sid(428)},
+	{EntityType::lion, 10, 10, 9, 1, 10, 9, 10, 10, sid(336), sid(397), sid(222), sid(680), sid(528), sid(497)},
+	{EntityType::alligator, 10, 10, 9, 1, 10, 9, 10, 10, sid(330), sid(391), sid(217), sid(673), sid(673), sid(673)},
 };
 
 #undef UNIT
@@ -99,6 +104,7 @@ const std::vector<EntityInfo> entity_info {
 	{EntityType::worker_stone, 5, 25, 1, 1, (unsigned)UnitIcon::villager, "Stone Miner", Resources(0, 50, 0, 0), 0},
 	{EntityType::worker_berries, 5, 25, 1, 1, (unsigned)UnitIcon::villager, "Forager", Resources(0, 50, 0, 0), 0},
 	{EntityType::worker_fish, 5, 25, 1, 1, (unsigned)UnitIcon::villager, "Fisherman", Resources(0, 50, 0, 0), 0},
+	{EntityType::worker_hunt, 5, 25, 4, 1, (unsigned)UnitIcon::villager, "Hunter", Resources(0, 50, 0, 0), 0},
 	{EntityType::melee1, 5, 40, 3, 1, (unsigned)UnitIcon::melee1, "Clubman", Resources(0, 50, 0, 0), 26},
 	{EntityType::axeman, 5, 50, 5, 1, (unsigned)UnitIcon::melee2, "Axeman", Resources(0, 50, 0, 0), 26},
 	{EntityType::short_swordsman, 5, 60, 7, 2, (unsigned)UnitIcon::melee3, "Short Swordsman", Resources(0, 35, 15, 0), 26},
@@ -138,6 +144,10 @@ const std::vector<EntityInfo> entity_info {
 	{EntityType::war_galley, 5, 160, 8, 8, (unsigned)UnitIcon::warship2, "War Galley", Resources(135, 0, 0, 0), 60},
 	{EntityType::trireme, 5, 120, 12, 12, (unsigned)UnitIcon::warship4, "Trireme", Resources(135, 0, 75, 0), 90},
 	{EntityType::fire_galley, 5, 200, 24, 24, (unsigned)UnitIcon::fire_galley, "Fire Galley", Resources(115, 0, 40, 0), 60},
+	{EntityType::gazelle, 5, 8, 0, 0, (unsigned)UnitIcon::food, "Gazelle", Resources(0, 0, 0, 0), 0},
+	{EntityType::wild_elephant, 5, 45, 10, 2, (unsigned)UnitIcon::elephant, "Elephant", Resources(0, 0, 0, 0), 0},
+	{EntityType::lion, 5, 20, 3, 1, (unsigned)UnitIcon::food, "Lion", Resources(0, 0, 0, 0), 0},
+	{EntityType::alligator, 5, 25, 4, 1, (unsigned)UnitIcon::food, "Alligator", Resources(0, 0, 0, 0), 0},
 	{EntityType::berries, 8, 150, 0, 0, (unsigned)UnitIcon::food, "Berry Bush", Resources(0, 0, 0, 0), 0},
 	{EntityType::gold, 12, 400, 0, 0, (unsigned)UnitIcon::gold, "Gold", Resources(0, 0, 0, 0), 0},
 	{EntityType::stone, 12, 250, 0, 0, (unsigned)UnitIcon::stone, "Stone", Resources(0, 0, 0, 0), 0},

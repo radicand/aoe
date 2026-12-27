@@ -637,7 +637,8 @@ static float base_unit_speed(EntityType t) noexcept {
 	case EntityType::worker_gold:
 	case EntityType::worker_stone:
 	case EntityType::worker_berries:
-	case EntityType::worker_fish:        tiles_per_sec = 1.10f; break;
+	case EntityType::worker_fish:
+	case EntityType::worker_hunt:        tiles_per_sec = 1.10f; break;
 	case EntityType::hoplite:
 	case EntityType::phalanx:
 	case EntityType::centurion:          tiles_per_sec = 0.90f; break;
@@ -668,6 +669,10 @@ static float base_unit_speed(EntityType t) noexcept {
 	case EntityType::trireme:
 	case EntityType::fire_galley:        tiles_per_sec = 1.75f; break;
 	case EntityType::bird1:              tiles_per_sec = 1.50f; break;
+	case EntityType::gazelle:            tiles_per_sec = 1.55f; break;
+	case EntityType::wild_elephant:      tiles_per_sec = 1.05f; break;
+	case EntityType::lion:               tiles_per_sec = 1.45f; break;
+	case EntityType::alligator:          tiles_per_sec = 1.15f; break;
 	default:                             tiles_per_sec = 1.20f; break;
 	}
 	return tiles_per_sec / (float)DEFAULT_TICKS_PER_SECOND;
@@ -1008,6 +1013,39 @@ void World::tick_entities() {
 				dirty = true;
 		}
 
+		// Gaia fauna AI: predators aggro nearby land units; idle fauna gently wander.
+		if (alive && ent.playerid == Player::gaia && is_fauna(ent.type)) {
+			if (ent.state == EntityState::alive && is_predator(ent.type) && ((ticks + ent.ref.first) % 15u == 0u)) {
+				float aggro_r = (ent.type == EntityType::lion) ? 5.0f : 4.2f;
+				float best_d2 = aggro_r * aggro_r;
+				Entity *prey = nullptr;
+				for (auto &pkv : entities) {
+					Entity &cand = pkv.second;
+					if (!cand.is_alive() || cand.playerid == Player::gaia || is_building(cand.type) || is_resource(cand.type) || is_boat(cand.type) || cand.type == EntityType::bird1)
+						continue;
+					float dx = cand.x - ent.x, dy = cand.y - ent.y;
+					float d2 = dx * dx + dy * dy;
+					if (d2 < best_d2) {
+						best_d2 = d2;
+						prey = &cand;
+					}
+				}
+				if (prey && ent.task_attack(*prey))
+					dirty = true;
+			} else if (ent.state == EntityState::alive && ((ticks + ent.ref.first * 17u) % 140u == 0u)) {
+				// Gentle idle graze/wander (2-4 tiles on passable land)
+				uint32_t h = (uint32_t)(ticks * 2654435761u ^ ent.ref.first * 2246822519u);
+				float ang = (float)(h & 0xFFu) * (6.2831853f / 256.0f);
+				float dist = 1.5f + (float)((h >> 8) & 0xFFu) * (2.5f / 256.0f);
+				float wx = std::clamp(ent.x + std::cos(ang) * dist, 1.5f, (float)t.w - 1.5f);
+				float wy = std::clamp(ent.y + std::sin(ang) * dist, 1.5f, (float)t.h - 1.5f);
+				if (tile_passable(wv, ent.type, (int)wx, (int)wy)) {
+					ent.task_move(wx, wy);
+					dirty = true;
+				}
+			}
+		}
+
 		if (alive && !ent.is_alive())
 			died_entities.emplace(ent.ref);
 
@@ -1020,8 +1058,9 @@ void World::tick_entities() {
 				break;
 			case EntityState::attack: {
 				Entity *t = entities.try_get(ent.target_ref);
+				const bool hunt_carcass = t && is_worker(ent.type) && is_huntable(t->type) && t->state == EntityState::decaying && t->food_left > 0;
 
-				if (!t || !t->is_alive()) {
+				if (!t || (!t->is_alive() && !hunt_carcass)) {
 					ent.task_cancel();
 					dirty = true;
 					break;
@@ -1030,13 +1069,16 @@ void World::tick_entities() {
 				if (ent.state == EntityState::attack) {
 					Entity *gt = entities.try_get(ent.target_ref);
 					const bool farm_work = gt && gt->is_alive() && gt->type == EntityType::farm && gt->playerid == ent.playerid && gt->built && is_worker(ent.type);
+					const bool carcass_work = gt && is_worker(ent.type) && is_huntable(gt->type) && gt->state == EntityState::decaying && gt->food_left > 0;
 					const bool res_work = gt && gt->is_alive() && (is_resource(gt->type) || is_fish(gt->type) || (is_tree(gt->type) && !is_stump(gt->type)))
 						&& (is_worker(ent.type) || (ent.type == EntityType::fishing_ship && is_fish(gt->type)));
-					if ((farm_work || res_work) && ent.in_range(*gt)) {
+					if ((farm_work || res_work || carcass_work) && ent.in_range(*gt)) {
 						// Decomp continuous gather: work_rate * dt (act_gath.cpp:350), decoupled from animation frames.
 						float rate = 0.45f;
 						if (farm_work)
 							rate = 0.36f;
+						else if (carcass_work)
+							rate = 0.55f;
 						else if (is_tree(gt->type))
 							rate = 0.55f;
 						else if (gt->type == EntityType::gold || gt->type == EntityType::stone)
@@ -1059,6 +1101,18 @@ void World::tick_entities() {
 									this->t.remove_building(gt->type, (unsigned)gt->x, (unsigned)gt->y);
 									if (gt->die())
 										died_entities.emplace(gt->ref);
+									ent.task_cancel();
+									dirty = true;
+								} else {
+									gt->food_left -= got;
+								}
+								dirty_entities.emplace(gt->ref);
+							} else if (carcass_work) {
+								unsigned got = std::min(take, gt->food_left);
+								wv.collect(ent.playerid, Resources(0, got, 0, 0));
+								if (gt->food_left <= got) {
+									gt->food_left = 0;
+									killed_entities.emplace(gt->ref);
 									ent.task_cancel();
 									dirty = true;
 								} else {
@@ -1123,7 +1177,8 @@ void World::tick_entities() {
 					// Gatherers are handled continuously above; skip strike-frame deposit to avoid double-collecting.
 					const bool cont_gather = (is_worker(ent.type) || (ent.type == EntityType::fishing_ship && is_fish(t->type)))
 						&& (is_resource(t->type) || is_fish(t->type) || (is_tree(t->type) && !is_stump(t->type))
-							|| (t->type == EntityType::farm && t->playerid == ent.playerid && t->built));
+							|| (t->type == EntityType::farm && t->playerid == ent.playerid && t->built)
+							|| (is_huntable(t->type) && t->state == EntityState::decaying && t->food_left > 0));
 					if (cont_gather)
 						break;
 					// prevent killing the entity twice. yes i've debug tested this can happen
@@ -1163,9 +1218,14 @@ void World::tick_entities() {
 							spawn_particle(ParticleType::explode2, t->x, t->y);
 
 						died_entities.emplace(t->ref);
-						ent.task_cancel();
-						// Immediately chain to next nearby enemy so Hoplites, Stone Throwers, and towers keep attacking.
-						try_auto_aggro(ent);
+						// Hunter stays locked on a freshly killed huntable carcass with meat so it walks up and gathers!
+						if (!(is_worker(ent.type) && is_huntable(t->type) && t->state == EntityState::decaying && t->food_left > 0)) {
+							ent.task_cancel();
+							// Immediately chain to next nearby enemy so Hoplites, Stone Throwers, and towers keep attacking.
+							try_auto_aggro(ent);
+						} else {
+							ent.task_attack(*t);
+						}
 						dirty = true;
 					}
 
@@ -2663,6 +2723,76 @@ void World::create_entities() {
 			add_resource(kind, (float)cx, (float)cy, 0);
 			placed_fish.emplace_back(cx, cy);
 			deep_placed++;
+		}
+	}
+
+	// Spawn Gaia fauna (ref AoE1 EMPIRES.DAT MAP[2]):
+	// - Near each TC (r=10..22): 1 herd of 4 Gazelles
+	// - Wilderness: 3*scale herds of 4 Gazelles, 2*scale pairs of Wild Elephants,
+	//   2*scale Lions (far from TCs), and 2*scale Alligators near coastlines.
+	auto spawn_herd = [&](EntityType kind, int cx, int cy, int count) {
+		int spawned = 0;
+		for (int attempt = 0; attempt < count * 12 && spawned < count; ++attempt) {
+			int ox = cx + (int)(re() % 5) - 2;
+			int oy = cy + (int)(re() % 5) - 2;
+			if (ox <= 1 || oy <= 1 || ox >= (int)t.w - 2 || oy >= (int)t.h - 2)
+				continue;
+			if (!stand_tile(t, ox, oy) || t.resource_at((unsigned)ox, (unsigned)oy))
+				continue;
+			add_unit(kind, Player::gaia, ox + 0.5f, oy + 0.5f, (float)unif(re));
+			spawned++;
+		}
+	};
+
+	for (auto &tc : tc_positions) {
+		int gx = 0, gy = 0;
+		if (find_resource_site(t, re, tc.first, tc.second, 2, 2, 10.0, 22.0, gx, gy))
+			spawn_herd(EntityType::gazelle, gx, gy, 4);
+	}
+
+	for (unsigned g = 0; g < 3u * area_scale; ++g) {
+		for (unsigned tries = 0; tries < 100; ++tries) {
+			int x = (int)(re() % t.w), y = (int)(re() % t.h);
+			if (stand_tile(t, x, y) && !t.resource_at((unsigned)x, (unsigned)y) && far_from_tcs(x, y, 16)) {
+				spawn_herd(EntityType::gazelle, x, y, 4);
+				break;
+			}
+		}
+	}
+	for (unsigned g = 0; g < 2u * area_scale; ++g) {
+		for (unsigned tries = 0; tries < 100; ++tries) {
+			int x = (int)(re() % t.w), y = (int)(re() % t.h);
+			if (stand_tile(t, x, y) && !t.resource_at((unsigned)x, (unsigned)y) && far_from_tcs(x, y, 18)) {
+				spawn_herd(EntityType::wild_elephant, x, y, 2);
+				break;
+			}
+		}
+	}
+	for (unsigned g = 0; g < 2u * area_scale; ++g) {
+		for (unsigned tries = 0; tries < 100; ++tries) {
+			int x = (int)(re() % t.w), y = (int)(re() % t.h);
+			if (stand_tile(t, x, y) && !t.resource_at((unsigned)x, (unsigned)y) && far_from_tcs(x, y, 22)) {
+				spawn_herd(EntityType::lion, x, y, 1 + (int)(re() % 2));
+				break;
+			}
+		}
+	}
+	if (!shore_cands.empty()) {
+		unsigned gators = 0;
+		for (auto [fx, fy] : shore_cands) {
+			if (gators >= 2u * area_scale)
+				break;
+			if (!far_from_tcs(fx, fy, 18))
+				continue;
+			for (auto &d : adj8) {
+				int lx = fx + d[0], ly = fy + d[1];
+				if (lx > 1 && ly > 1 && lx < (int)t.w - 2 && ly < (int)t.h - 2
+					&& stand_tile(t, lx, ly) && !t.resource_at((unsigned)lx, (unsigned)ly)) {
+					add_unit(EntityType::alligator, Player::gaia, lx + 0.5f, ly + 0.5f, (float)unif(re));
+					gators++;
+					break;
+				}
+			}
 		}
 	}
 

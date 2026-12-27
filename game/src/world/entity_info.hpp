@@ -39,6 +39,7 @@ enum class EntityType {
 	worker_stone,
 	worker_berries,
 	worker_fish,
+	worker_hunt,
 	melee1,
 	axeman,
 	short_swordsman,
@@ -78,6 +79,10 @@ enum class EntityType {
 	war_galley,
 	trireme,
 	fire_galley,
+	gazelle,
+	wild_elephant,
+	lion,
+	alligator,
 	berries,
 	gold,
 	stone,
@@ -99,6 +104,8 @@ enum class EntityType {
 
 constexpr unsigned farm_base_food = 250;
 constexpr unsigned fish_base_food = 250;
+constexpr unsigned gazelle_base_food = 150;
+constexpr unsigned wild_elephant_base_food = 300;
 
 static inline EntityType desert_tree(unsigned pos) {
 	return (EntityType)((unsigned)EntityType::desert_tree1 + pos % 4);
@@ -125,7 +132,19 @@ static bool constexpr is_resource(EntityType t) {
 }
 
 static bool constexpr is_worker(EntityType t) {
-	return t >= EntityType::villager && t <= EntityType::worker_fish;
+	return t >= EntityType::villager && t <= EntityType::worker_hunt;
+}
+
+static bool constexpr is_fauna(EntityType t) {
+	return t >= EntityType::gazelle && t <= EntityType::alligator;
+}
+
+static bool constexpr is_huntable(EntityType t) {
+	return t == EntityType::gazelle || t == EntityType::wild_elephant;
+}
+
+static bool constexpr is_predator(EntityType t) {
+	return t == EntityType::lion || t == EntityType::alligator;
 }
 
 static bool constexpr is_tree(EntityType t) {
@@ -141,7 +160,7 @@ static bool constexpr is_boat(EntityType t) {
 }
 
 static bool constexpr is_unit(EntityType t) {
-	return t >= EntityType::bird1 && t <= EntityType::fire_galley;
+	return t >= EntityType::bird1 && t <= EntityType::alligator;
 }
 
 static bool constexpr is_tower(EntityType t) {

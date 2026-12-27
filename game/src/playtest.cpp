@@ -244,7 +244,7 @@ void dump_state(Engine &e, const std::string &path, bool full) {
 	for (const Entity &ent : gv.entities) {
 		if (!ent.is_alive() && ent.state != EntityState::build && ent.state != EntityState::build_follow)
 			continue;
-		if (!full && (is_resource(ent.type) || ent.type == EntityType::bird1)) {
+		if (!full && (is_resource(ent.type) || ent.type == EntityType::bird1 || is_fauna(ent.type))) {
 			if (is_resource(ent.type))
 				gaia++;
 			continue;
@@ -361,7 +361,7 @@ void finish_wait(Engine &e) {
 		unsigned me = PlaytestAccess::cv(e).playerindex;
 		bool moving = false;
 		for (const Entity &u : gv.entities) {
-			if (!u.is_alive() || u.playerid != me || is_building(u.type) || is_resource(u.type) || u.type == EntityType::bird1)
+			if (!u.is_alive() || u.playerid != me || is_building(u.type) || is_resource(u.type) || u.type == EntityType::bird1 || is_fauna(u.type))
 				continue;
 			if (u.state == EntityState::moving || u.state == EntityState::build_follow || u.state == EntityState::attack_follow)
 				moving = true;
@@ -1303,7 +1303,7 @@ void run_cmd(Engine &e, const std::string &line) {
 			}
 		}
 		for (const Entity &u : gv.entities) {
-			if (!u.is_alive() || is_building(u.type) || is_resource(u.type) || u.type == EntityType::bird1)
+			if (!u.is_alive() || is_building(u.type) || is_resource(u.type) || u.type == EntityType::bird1 || is_fauna(u.type))
 				continue;
 			int x = (int)u.x, y = (int)u.y;
 			if (x < 0 || y < 0 || (unsigned)x >= gv.t.w || (unsigned)y >= gv.t.h) {
@@ -1327,10 +1327,10 @@ void run_cmd(Engine &e, const std::string &line) {
 			return st == EntityState::moving || st == EntityState::attack_follow || st == EntityState::build_follow;
 		};
 		for (const Entity &a : gv.entities) {
-			if (!a.is_alive() || !is_unit(a.type) || a.type == EntityType::bird1)
+			if (!a.is_alive() || !is_unit(a.type) || a.type == EntityType::bird1 || is_fauna(a.type))
 				continue;
 			for (const Entity &b : gv.entities) {
-				if (!b.is_alive() || !is_unit(b.type) || b.type == EntityType::bird1 || !(a.ref < b.ref))
+				if (!b.is_alive() || !is_unit(b.type) || b.type == EntityType::bird1 || is_fauna(b.type) || !(a.ref < b.ref))
 					continue;
 				float dx = b.x - a.x, dy = b.y - a.y;
 				// Moving units may pass through each other; require radius separation on stands and never allow exact stacking.

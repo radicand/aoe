@@ -832,7 +832,10 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 
 	if (!resource_ent) {
 		// 8, 744 -> 8,102
-		snprintf(buf, sizeof buf, "%u/%u", ent->stats.hp, ent->stats.maxhp);
+		if (is_huntable(ent->type))
+			snprintf(buf, sizeof buf, "%u/%u  Food %u", ent->stats.hp, ent->stats.maxhp, ent->food_left);
+		else
+			snprintf(buf, sizeof buf, "%u/%u", ent->stats.hp, ent->stats.maxhp);
 		bkg->AddText(ImVec2(menubar_left + 10 * scale, top + (constructing ? 92 : 98) * scale), IM_COL32_WHITE, buf);
 	}
 

@@ -83,6 +83,7 @@ static int entity_los(EntityType t) noexcept {
 	case EntityType::worker_stone:
 	case EntityType::worker_berries:
 	case EntityType::worker_fish:
+	case EntityType::worker_hunt:
 		return 5;
 	case EntityType::scout:
 	case EntityType::scout_ship:

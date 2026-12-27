@@ -113,11 +113,12 @@ void UICache::load_entities() {
 			float x0 = tpos.x - tc.hotspot_x;
 			float y0 = tpos.y - tc.hotspot_y;
 
+			auto &dst_vec = (is_huntable(ent.type) && ent.food_left > 0) ? entities : entities_deceased;
 			if (ent.xflip) {
 				x0 = tpos.x - tc.bnds.w + tc.hotspot_x;
-				entities_deceased.emplace_back(ent.ref, tc.ref, x0, y0, tc.bnds.w, tc.bnds.h, tc.s1, tc.t0, tc.s0, tc.t1, tpos.y, ent.xflip);
+				dst_vec.emplace_back(ent.ref, tc.ref, x0, y0, tc.bnds.w, tc.bnds.h, tc.s1, tc.t0, tc.s0, tc.t1, tpos.y, ent.xflip);
 			} else {
-				entities_deceased.emplace_back(ent.ref, tc.ref, x0, y0, tc.bnds.w, tc.bnds.h, tc.s0, tc.t0, tc.s1, tc.t1, tpos.y, ent.xflip);
+				dst_vec.emplace_back(ent.ref, tc.ref, x0, y0, tc.bnds.w, tc.bnds.h, tc.s0, tc.t0, tc.s1, tc.t1, tpos.y, ent.xflip);
 			}
 		}
 	}

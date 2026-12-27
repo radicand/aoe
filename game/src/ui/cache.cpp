@@ -267,7 +267,7 @@ void UICache::mouse_right_process() {
 
 			if (Entity *te = e->gv.try_get(t)) {
 				const unsigned me = e->cv.playerindex;
-				bool is_atk = te->playerid != me && te->playerid != Player::gaia && !is_resource(te->type);
+				bool is_atk = te->playerid != me && (te->playerid != Player::gaia || is_fauna(te->type)) && !is_resource(te->type);
 				target_flashes.push_back({t, te->x, te->y, ImGui::GetTime(), 0.65, is_atk});
 			}
 

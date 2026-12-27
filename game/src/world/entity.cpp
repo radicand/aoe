@@ -24,7 +24,7 @@ EntityView::EntityView(const Entity &e) : ref(e.ref), type(e.type), playerid(e.p
 
 Entity::Entity(IdPoolRef ref) : ref(ref), type(EntityType::town_center), playerid(0), x(0), y(0), angle(0), target_ref(invalid_ref), target_x(0), target_y(0), subimage(0), state(EntityState::alive), xflip(false), autotask(false), stats(entity_info.at((unsigned)type)), build_progress(0), food_left(0) {}
 
-Entity::Entity(IdPoolRef ref, EntityType type, unsigned playerid, float x, float y, float angle, EntityState state) : ref(ref), type(type), playerid(playerid), x(x), y(y), angle(angle), target_ref(invalid_ref), target_x(0), target_y(0), subimage(0), state(state), xflip(false), autotask(false), stats(entity_info.at((unsigned)type)), build_progress(0), food_left(type == EntityType::farm ? farm_base_food : is_fish(type) ? fish_base_food : 0) {}
+Entity::Entity(IdPoolRef ref, EntityType type, unsigned playerid, float x, float y, float angle, EntityState state) : ref(ref), type(type), playerid(playerid), x(x), y(y), angle(angle), target_ref(invalid_ref), target_x(0), target_y(0), subimage(0), state(state), xflip(false), autotask(false), stats(entity_info.at((unsigned)type)), build_progress(0), food_left(type == EntityType::farm ? farm_base_food : is_fish(type) ? fish_base_food : type == EntityType::gazelle ? gazelle_base_food : type == EntityType::wild_elephant ? wild_elephant_base_food : 0) {}
 
 Entity::Entity(IdPoolRef ref, EntityType type, float x, float y, unsigned subimage) : ref(ref), type(type), playerid(0), x(x), y(y), angle(0), target_ref(invalid_ref), target_x(0), target_y(0), subimage(subimage), state(EntityState::alive), xflip(false), autotask(false), stats(entity_info.at((unsigned)type)), build_progress(0), food_left(is_fish(type) ? fish_base_food : 0) {}
 
@@ -244,7 +244,8 @@ bool Entity::attack(WorldView &wv) noexcept {
 	// stop attacking if dead or same player (except working a completed friendly farm or priest healing friendly unit)
 	const bool farming_own = t->type == EntityType::farm && t->playerid == playerid && t->built && t->food_left > 0 && is_worker(type);
 	const bool healing_own = type == EntityType::priest && t->playerid == playerid && !aoe::is_building(t->type) && !is_resource(t->type) && t->stats.hp < t->stats.maxhp;
-	if (!t->is_alive() || (t->playerid == playerid && !farming_own && !healing_own)) {
+	const bool hunting_carcass = is_worker(type) && is_huntable(t->type) && t->state == EntityState::decaying && t->food_left > 0;
+	if ((!t->is_alive() && !hunting_carcass) || (t->playerid == playerid && !farming_own && !healing_own)) {
 		target_ref = invalid_ref;
 		return set_state(EntityState::alive);
 	}
@@ -547,10 +548,28 @@ bool Entity::hit(WorldView &wv, Entity &aggressor) noexcept {
 			break;
 		}
 
-		if (stats.hp <= atk)
+		if (stats.hp <= atk) {
+			if (is_huntable(type)) {
+				// Decomp t_c_obj.cpp:674: a predator kill leaves 0 food on the carcass.
+				if (is_predator(aggressor.type))
+					food_left = 0;
+				stats.hp = 0;
+				return set_state(EntityState::decaying);
+			}
 			return die();
+		}
 
 		stats.hp = std::max(stats.hp - atk, 0u);
+		// Gazelles flee away from attackers; elephants & predators retaliate.
+		if (type == EntityType::gazelle) {
+			float fdx = x - aggressor.x, fdy = y - aggressor.y;
+			float fl = std::sqrt(fdx * fdx + fdy * fdy);
+			if (fl < 0.01f) { fdx = 1.0f; fdy = 0.0f; fl = 1.0f; }
+			float fx = std::clamp(x + (fdx / fl) * 5.0f, 1.5f, (float)wv.terrain().w - 1.5f);
+			float fy = std::clamp(y + (fdy / fl) * 5.0f, 1.5f, (float)wv.terrain().h - 1.5f);
+			task_move(fx, fy);
+			return true;
+		}
 		break;
 	}
 
@@ -603,7 +622,8 @@ bool Entity::task_attack(Entity &e) noexcept {
 	// TODO add buildings that can attack
 	const bool priest_heal = type == EntityType::priest && playerid == e.playerid
 		&& !aoe::is_building(e.type) && !is_resource(e.type) && e.stats.hp < e.stats.maxhp;
-	if (!is_alive() || is_building() || is_resource(type) || !e.is_alive() || (playerid == e.playerid && !priest_heal))
+	const bool hunt_carcass = is_worker(type) && is_huntable(e.type) && e.state == EntityState::decaying && e.food_left > 0;
+	if (!is_alive() || is_building() || is_resource(type) || (!e.is_alive() && !hunt_carcass) || (playerid == e.playerid && !priest_heal))
 		return false;
 	if (is_stump(e.type))
 		return false;
@@ -646,6 +666,8 @@ bool Entity::task_attack(Entity &e) noexcept {
 				newtype = EntityType::worker_wood1;
 				break;
 			}
+		} else if (is_fauna(e.type)) {
+			newtype = EntityType::worker_hunt;
 		}
 
 		set_type(newtype);
@@ -798,6 +820,7 @@ static void combat_radius(const Entity &e, float &rx, float &ry) noexcept {
 static float weapon_range(EntityType t) noexcept {
 	switch (t) {
 	case EntityType::slinger: return 4.0f;
+	case EntityType::worker_hunt: return 3.0f;
 	case EntityType::bowman: return 5.0f;
 	case EntityType::improved_bowman: return 6.0f;
 	case EntityType::composite_bowman: return 7.0f;
@@ -835,7 +858,7 @@ static float min_weapon_range(EntityType t) noexcept {
 }
 
 bool Entity::in_range(const Entity &e) const noexcept {
-	if (is_resource(e.type)) {
+	if (is_resource(e.type) || (is_worker(type) && is_huntable(e.type) && e.state == EntityState::decaying)) {
 		float dx = e.x - x, dy = e.y - y;
 		return dx * dx + dy * dy < 1.55f * 1.55f;
 	}

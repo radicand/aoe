@@ -583,7 +583,7 @@ unsigned housing_of(EntityType t) {
 }
 
 unsigned pop_of(EntityType t) {
-	return is_building(t) || is_resource(t) || t == EntityType::bird1 ? 0u : 1u;
+	return is_building(t) || is_resource(t) || t == EntityType::bird1 || is_fauna(t) ? 0u : 1u;
 }
 
 static bool prereqs_met(const uint32_t *techs, const TechInfo &t) {
