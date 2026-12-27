@@ -140,7 +140,7 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 		local(16, 34, iron ? 1 : 0);
 		break;
 	case EntityType::siege_workshop:
-		local(19, 38, iron ? 1 : 0);
+		local_age(19, 38, iron ? 1 : 0);
 		if (native_pack)
 			anim(9492, 8, 0.10, -26, -54);
 		break;
