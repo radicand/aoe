@@ -415,12 +415,82 @@ void UICache::load_entities() {
 			default:                         gif = info.slp_alive;         sim_mult = std::max(1u, info.alive);         break;
 			}
 
+			// Live ship water-layer effects (drawn beneath the hull sprite): trailing V-wake, calm ripples, and far-side oars
+			const bool ship_moving = is_boat(ent.type) && (ent.state == EntityState::moving || ent.state == EntityState::attack_follow);
+			if (a.native_pack && is_boat(ent.type) && bkg) {
+				// Exact tilepos() world-to-isometric projection: +x -> (+32,+16), +y -> (+32,-16)
+				const float fx = std::cos(ent.angle), fy = std::sin(ent.angle);
+				const float rx = -fy, ry = fx; // starboard unit vector in world space
+				const float fdx = (fx + fy) * 32.0f, fdy = (fx - fy) * 16.0f;
+				const float rdx = (rx + ry) * 32.0f, rdy = (rx - ry) * 16.0f;
+				auto iso_pt = [&](float along_t, float side_t, float z_lift) -> ImVec2 {
+					return ImVec2(tpos.x + fdx * along_t + rdx * side_t,
+						tpos.y + 4.0f + fdy * along_t + rdy * side_t - z_lift);
+				};
+
+				const double row_phase = seconds * (ship_moving ? 5.2 : 1.5) + (double)(ent.ref.first % 19) * 0.65;
+				const float half_len = (ent.type == EntityType::trireme) ? 0.72f
+					: (ent.type == EntityType::war_galley || ent.type == EntityType::fire_galley ? 0.62f
+					: (ent.type == EntityType::transport_ship || ent.type == EntityType::scout_ship ? 0.54f : 0.46f));
+				const float half_beam = (ent.type == EntityType::transport_ship || ent.type == EntityType::trade_ship) ? 0.24f : 0.20f;
+
+				if (ship_moving) {
+					// 1. Trailing V-shaped foam wake chevrons behind the stern on the water plane
+					for (int w = 0; w < 5; ++w) {
+						float age = std::fmod((float)(seconds * 1.35 + w * 0.20 + (ent.ref.first % 7) * 0.13), 1.0f);
+						float back = -(half_len * 0.72f + age * 1.15f);
+						float spread = half_beam * 0.85f + age * 0.56f;
+						int alpha = (int)std::clamp((1.0f - age) * 205.0f, 0.0f, 205.0f);
+						ImVec2 apex = iso_pt(back + 0.18f, 0.0f, 0.0f);
+						ImVec2 lpt  = iso_pt(back, -spread, 0.0f);
+						ImVec2 rpt  = iso_pt(back,  spread, 0.0f);
+						bkg->AddLine(apex, lpt, IM_COL32(230, 250, 255, alpha), 2.0f);
+						bkg->AddLine(apex, rpt, IM_COL32(230, 250, 255, alpha), 2.0f);
+					}
+					// 2. Far-side sweeping oars (pointing away from camera: side*rdy < 0) drawn cleanly behind the hull
+					int oars = (ent.type == EntityType::trireme) ? 6
+						: (ent.type == EntityType::war_galley || ent.type == EntityType::fire_galley ? 5
+						: (ent.type == EntityType::scout_ship ? 4
+						: (ent.type == EntityType::transport_ship ? 3 : 2)));
+					float sweep = (float)std::sin(row_phase);
+					float dip = (float)std::cos(row_phase);
+					float oar_reach = (ent.type == EntityType::trireme) ? 0.36f : 0.30f;
+					for (int side : {-1, 1}) {
+						if ((float)side * rdy >= 0.0f) continue; // near-side oars are drawn over the gunwale in show_projectiles
+						for (int oi = 0; oi < oars; ++oi) {
+							float frac = oars > 1 ? ((float)oi / (float)(oars - 1) - 0.5f) : 0.0f;
+							float along = frac * half_len * 1.10f;
+							ImVec2 pivot = iso_pt(along, (float)side * half_beam * 0.82f, 2.0f);
+							ImVec2 tip   = iso_pt(along + sweep * 0.18f, (float)side * (half_beam + oar_reach), dip > 0.0f ? -1.5f : 2.5f * (-dip));
+							bkg->AddLine(pivot, tip, IM_COL32(102, 68, 36, 240), 2.1f);
+							if (dip > 0.05f) {
+								int sa = (int)std::clamp(dip * 205.0f, 0.0f, 205.0f);
+								float sr = 2.2f + dip * 3.0f;
+								bkg->AddEllipse(tip, ImVec2(sr, sr * 0.5f), IM_COL32(235, 250, 255, sa), 0.0f, 10, 1.3f);
+							}
+						}
+					}
+				} else {
+					// Calm isometric waterline ripple around parked hull
+					float rp = 0.5f + 0.5f * (float)std::sin(row_phase);
+					ImVec2 wc = iso_pt(0.0f, 0.0f, 0.0f);
+					bkg->AddEllipse(wc, ImVec2(half_len * 36.0f + rp * 4.0f, half_len * 18.0f + rp * 2.0f),
+						IM_COL32(215, 240, 252, (int)(85.0f * (1.0f - rp * 0.55f))), 0.0f, 18, 1.2f);
+				}
+			}
+
 			const ImageSet &s_unit = a.anim_at(gif);
 			unsigned draw_frame = (unsigned)ent.subimage;
 			unsigned actual_total = s_unit.count();
 			if (actual_total >= 5 && actual_total % 5 == 0) {
 				unsigned actual_mult = actual_total / 5;
-				if (actual_mult != sim_mult) {
+				if (is_boat(ent.type) && actual_mult > 1) {
+					// Ships have sim_mult==1 (subimage stores facing 0..4); advance AnimKind::ship smoothly from seconds!
+					unsigned face = std::min(4u, (unsigned)ent.subimage);
+					double rate = ship_moving ? 6.0 : 2.0;
+					unsigned k = (unsigned)(seconds * rate + (double)(ent.ref.first % 13)) % actual_mult;
+					draw_frame = face * actual_mult + k;
+				} else if (actual_mult != sim_mult) {
 					unsigned face = std::min(4u, (unsigned)(ent.subimage / (float)sim_mult));
 					float local_frac = std::fmod(ent.subimage, (float)sim_mult) / (float)sim_mult;
 					draw_frame = face * actual_mult + std::min(actual_mult - 1, (unsigned)(local_frac * actual_mult));
@@ -588,6 +658,69 @@ void UICache::show_projectiles() {
 			const bool heavy = kind == 2;
 			bkg->AddLine(tail, head, heavy ? IM_COL32(255, 220, 120, 245) : IM_COL32(245, 235, 200, 235), heavy ? 2.6f : 1.7f);
 			bkg->AddCircleFilled(head, heavy ? 2.8f : 1.8f, IM_COL32(255, 245, 210, 255));
+		}
+	}
+	// Foreground ship rowing: near-side oars projecting over the gunwale + bow spray cutting the water (native pack only).
+	if (e->assets && e->assets->native_pack) {
+		const double seconds = anim_seconds();
+		for (const Entity &ent : e->gv.entities) {
+			if (!ent.is_alive() || !is_boat(ent.type))
+				continue;
+			if (ent.state != EntityState::moving && ent.state != EntityState::attack_follow)
+				continue;
+			uint8_t fog_v = tile_fog((int)ent.x, (int)ent.y);
+			if (fog_v == 0 || (fog_v == 1 && ent.playerid != me))
+				continue;
+
+			uint8_t sh = e->gv.t.h_at((unsigned)std::clamp((int)ent.x, 0, (int)e->gv.t.w - 1), (unsigned)std::clamp((int)ent.y, 0, (int)e->gv.t.h - 1));
+			ImVec2 tpos = e->mappos(ent.x, ent.y, left, top, sh);
+			const float fx = std::cos(ent.angle), fy = std::sin(ent.angle);
+			const float rx = -fy, ry = fx;
+			const float fdx = (fx + fy) * 32.0f, fdy = (fx - fy) * 16.0f;
+			const float rdx = (rx + ry) * 32.0f, rdy = (rx - ry) * 16.0f;
+			auto iso_pt = [&](float along_t, float side_t, float z_lift) -> ImVec2 {
+				return ImVec2(tpos.x + fdx * along_t + rdx * side_t,
+					tpos.y + 4.0f + fdy * along_t + rdy * side_t - z_lift);
+			};
+
+			const double row_phase = seconds * 5.2 + (double)(ent.ref.first % 19) * 0.65;
+			const float half_len = (ent.type == EntityType::trireme) ? 0.72f
+				: (ent.type == EntityType::war_galley || ent.type == EntityType::fire_galley ? 0.62f
+				: (ent.type == EntityType::transport_ship || ent.type == EntityType::scout_ship ? 0.54f : 0.46f));
+			const float half_beam = (ent.type == EntityType::transport_ship || ent.type == EntityType::trade_ship) ? 0.24f : 0.20f;
+			const float sweep = (float)std::sin(row_phase);
+			const float dip = (float)std::cos(row_phase);
+			const float oar_reach = (ent.type == EntityType::trireme) ? 0.36f : 0.30f;
+
+			// Bow foam V-crest parting cleanly around the prow
+			float bow_pulse = 0.70f + 0.30f * (float)std::sin(row_phase * 2.0);
+			ImVec2 prow   = iso_pt(half_len * 0.96f, 0.0f, 0.0f);
+			ImVec2 bow_l  = iso_pt(half_len * 0.62f, -half_beam * (1.15f + 0.30f * bow_pulse), 0.0f);
+			ImVec2 bow_r  = iso_pt(half_len * 0.62f,  half_beam * (1.15f + 0.30f * bow_pulse), 0.0f);
+			bkg->AddLine(prow, bow_l, IM_COL32(238, 252, 255, 195), 2.0f);
+			bkg->AddLine(prow, bow_r, IM_COL32(238, 252, 255, 195), 2.0f);
+
+			// Near-side sweeping wooden oars (side*rdy >= 0 -> facing camera over the near hull rail)
+			int oars = (ent.type == EntityType::trireme) ? 6
+				: (ent.type == EntityType::war_galley || ent.type == EntityType::fire_galley ? 5
+				: (ent.type == EntityType::scout_ship ? 4
+				: (ent.type == EntityType::transport_ship ? 3 : 2)));
+			for (int side : {-1, 1}) {
+				if ((float)side * rdy < 0.0f) continue;
+				for (int oi = 0; oi < oars; ++oi) {
+					float frac = oars > 1 ? ((float)oi / (float)(oars - 1) - 0.5f) : 0.0f;
+					float along = frac * half_len * 1.10f;
+					ImVec2 pivot = iso_pt(along, (float)side * half_beam * 0.80f, 2.5f);
+					ImVec2 tip   = iso_pt(along + sweep * 0.18f, (float)side * (half_beam + oar_reach), dip > 0.0f ? -1.5f : 2.5f * (-dip));
+					bkg->AddLine(pivot, tip, IM_COL32(118, 80, 42, 245), 2.2f);
+					bkg->AddLine(ImVec2(pivot.x, pivot.y - 0.8f), ImVec2(tip.x, tip.y - 0.8f), IM_COL32(168, 124, 74, 180), 1.0f);
+					if (dip > 0.05f) {
+						int sa = (int)std::clamp(dip * 210.0f, 0.0f, 210.0f);
+						float sr = 2.4f + dip * 3.2f;
+						bkg->AddEllipse(tip, ImVec2(sr, sr * 0.5f), IM_COL32(238, 252, 255, sa), 0.0f, 10, 1.4f);
+					}
+				}
+			}
 		}
 	}
 }
