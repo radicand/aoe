@@ -11,10 +11,12 @@ static const unsigned civ_culture[civ_count] = { 0, 1, 2, 0, 1, 2, 1, 0, 2, 3, 3
 // distance between the Egyptian sprite and the same sprite of another culture
 static const int culture_offset[5] = { 0, 44, 144, 88, 44 };
 static const int culture_offset_native[5] = { 0, 44, 144, 88, 9000 };
+static const int culture_offset_bronze_native[5] = { 0, 1000, 2000, 3000, 9000 };
 
 std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned age, double seconds, unsigned wall_facet, bool native_pack) {
 	const unsigned culture = civ_culture[civ % civ_count];
 	const int off = native_pack ? culture_offset_native[culture] : culture_offset[culture];
+	const int bronze_off = 10000 + culture_offset_bronze_native[culture];
 	const bool bronze = age >= 3, iron = age >= 4;
 
 	std::vector<BldLayer> layers;
@@ -27,6 +29,12 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 	auto local = [&](int base, int color, unsigned frame) {
 		shared(base + off, color ? color + off : 0, frame);
 	};
+	auto local_age = [&](int base, int color, unsigned retail_frame) {
+		if (native_pack)
+			shared((iron ? off : bronze_off) + base, 0, 0);
+		else
+			local(base, color, retail_frame);
+	};
 	auto anim = [&](int slp, unsigned frames, double duration, int dx, int dy) {
 		layers.push_back({slp, (unsigned)(seconds / duration) % frames, dx, dy, false, true});
 	};
@@ -36,7 +44,7 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 	switch (type) {
 	case EntityType::town_center:
 		if (bronze) {
-			local(18, 36, iron ? (native_pack ? 1 : 2) : 0);
+			local_age(18, 36, iron ? 2 : 0);
 			if (native_pack) {
 				anim(347, 10, 0.08, 0, -24);
 				anim(491, 12, 0.11, 0, -38);
@@ -55,7 +63,7 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 		break;
 	case EntityType::barracks:
 		if (bronze)
-			local(17, 35, iron);
+			local_age(17, 35, iron);
 		else if (native_pack && tool)
 			shared(9254, 0, 0);
 		else
@@ -66,7 +74,7 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 	case EntityType::house:
 		if (native_pack) {
 			if (bronze) {
-				local(21, 40, iron ? 1 : 0);
+				local_age(21, 40, iron ? 2 : 1);
 				anim(491, 12, 0.13, -6, -42);
 			} else if (tool) {
 				shared(9218, 0, 0);
@@ -87,11 +95,11 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 		if (native_pack && !tool)
 			shared(9220, 0, 0);
 		else
-			local(20, 39, iron);
+			local_age(20, 39, iron);
 		break;
 	case EntityType::storage_pit:
 		if (bronze)
-			local(26, 45, iron);
+			local_age(26, 45, iron);
 		else if (native_pack && tool)
 			shared(9527, 0, 0);
 		else
@@ -101,18 +109,21 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 		break;
 	case EntityType::dock:
 		if (bronze)
-			local(15, 37, iron);
+			local_age(15, 37, iron);
 		else if (native_pack && !tool)
 			shared(9355, 0, 0);
 		else
 			shared(355, 231, 0);
 		break;
 	case EntityType::archery_range:
-		local(27, 46, iron);
+		if (native_pack && !bronze)
+			shared(9227, 0, 0);
+		else
+			local_age(27, 46, iron);
 		break;
 	case EntityType::stable:
 		if (bronze)
-			local(28, 47, iron ? 1 : 0);
+			local_age(28, 47, iron ? 1 : 0);
 		else
 			shared(609, 0, 0);
 		break;
@@ -121,7 +132,7 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 		break;
 	case EntityType::market:
 		if (bronze)
-			local(24, 43, iron);
+			local_age(24, 43, iron);
 		else
 			shared(500, 234, 0);
 		break;
@@ -134,14 +145,14 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 			anim(9492, 8, 0.10, -26, -54);
 		break;
 	case EntityType::temple:
-		local(29, 48, iron);
+		local_age(29, 48, iron);
 		if (native_pack) {
 			anim(347, 10, 0.08, -22, -16);
 			anim(491, 12, 0.12, -22, -30);
 		}
 		break;
 	case EntityType::government_center:
-		local(22, 41, iron);
+		local_age(22, 41, iron);
 		break;
 	case EntityType::watch_tower:
 	case EntityType::sentry_tower:
@@ -238,9 +249,9 @@ std::set<int> building_slps(bool native_pack) {
 	return ids;
 }
 
-int building_icon_sheet(unsigned civ) {
+int building_icon_sheet(unsigned civ, bool native_pack) {
 	unsigned c = civ_culture[civ % civ_count];
-	return 50704 + (int)(c >= 4 ? 1 : c);
+	return 50704 + (int)(c >= 4 ? (native_pack ? 4 : 1) : c);
 }
 
 unsigned building_icon(EntityType type, unsigned age) {

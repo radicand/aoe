@@ -69,8 +69,8 @@ public:
 	void derive_missing_icons(
 		const std::map<io::DrsId, Animation*> &loaded_anims,
 		const std::map<io::DrsId, gfx::Image*> &loaded_imgs,
-		Animation (&building_icons)[4],
-		bool (&has_bld_icons)[4],
+		Animation (&building_icons)[5],
+		bool (&has_bld_icons)[5],
 		Animation &unit_icons,
 		bool &has_unit_icons,
 		Animation &tech_icons,

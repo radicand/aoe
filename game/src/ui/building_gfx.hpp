@@ -33,8 +33,8 @@ unsigned wall_facet(bool x_prev, bool x_next, bool y_prev, bool y_next);
 /** Every sprite the functions above can return. */
 std::set<int> building_slps(bool native_pack = false);
 
-/** Culture sheet for building buttons: INTERFAC 50704 + culture. */
-int building_icon_sheet(unsigned civ);
+/** Culture sheet for building buttons: INTERFAC 50704 + culture (50708 for Roman on native packs). */
+int building_icon_sheet(unsigned civ, bool native_pack = false);
 
 /** button_pict + building_facet for this building at the player's age. */
 unsigned building_icon(EntityType type, unsigned age);

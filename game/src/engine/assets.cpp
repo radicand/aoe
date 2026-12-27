@@ -174,14 +174,14 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		load_bkg(bkg_achievements, DrsId::bkg_achievements);
 	}
 
-	Animation gif_menu_btn_small0, gif_menu_btn_medium0, gif_menubar0, gif_building_icons[4], gif_task_icons, gif_tech_icons, gif_unit_icons, gif_hpbar;
+	Animation gif_menu_btn_small0, gif_menu_btn_medium0, gif_menubar0, gif_building_icons[5], gif_task_icons, gif_tech_icons, gif_unit_icons, gif_hpbar;
 	Animation gif_moveto, gif_explode1, gif_explode2;
 	Image img_dialog0, img_dialog_editor;
 	std::unique_ptr<SDL_Palette, decltype(&SDL_DestroyPalette)> pal(nullptr, SDL_DestroyPalette);
 	if (has_legacy)
 		pal = drs_ui->open_pal(DrsId::pal_default);
 
-	bool has_bld_icons[4] = {false, false, false, false};
+	bool has_bld_icons[5] = {false, false, false, false, false};
 	bool has_unit_icons = false, has_tech_icons = false;
 	{
 		ZoneScopedN("Loading user interface");
@@ -204,11 +204,11 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		load_ui_anim(gif_cursors, DrsId::gif_cursors);
 		load_ui_img(img_dialog_editor, DrsId::img_editor);
 
-		for (int culture = 0; culture < 4; ++culture) {
+		for (int culture = 0; culture < 5; ++culture) {
 			DrsId cid = (DrsId)(50704 + culture);
 			if (native.try_load_animation(cid, gif_building_icons[culture], false))
 				has_bld_icons[culture] = true;
-			else if (has_legacy) {
+			else if (has_legacy && culture < 4) {
 				gif_building_icons[culture].load(*drs_ui, pal.get(), cid);
 				has_bld_icons[culture] = true;
 			}
@@ -422,7 +422,7 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 #undef load_img
 
 		// Auto-derive any missing 50x50 unit/building/tech icon sheets directly from loaded world sprites!
-		if (!has_unit_icons || !has_tech_icons || !has_bld_icons[0] || !has_bld_icons[1] || !has_bld_icons[2] || !has_bld_icons[3]) {
+		if (!has_unit_icons || !has_tech_icons || !has_bld_icons[0] || !has_bld_icons[1] || !has_bld_icons[2] || !has_bld_icons[3] || (has_native && !has_bld_icons[4])) {
 			std::map<DrsId, Animation*> anim_ptrs = {
 				{DrsId::gif_villager_stand, &gif_villager_stand},
 				{DrsId::gif_worker_wood_stand, &gif_worker_wood_stand},
@@ -472,8 +472,9 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		add_gifs(p, gif_menu_btn_small0, DrsId::gif_menu_btn_small0);
 		add_gifs(p, gif_menu_btn_medium0, DrsId::gif_menu_btn_medium0);
 		add_gifs(p, gif_menubar0, DrsId::gif_menubar0);
-		for (int culture = 0; culture < 4; ++culture)
-			add_gifs(p, gif_building_icons[culture], (DrsId)(50704 + culture));
+		for (int culture = 0; culture < 5; ++culture)
+			if (has_bld_icons[culture])
+				add_gifs(p, gif_building_icons[culture], (DrsId)(50704 + culture));
 		gif(gif_task_icons);
 		gif(gif_tech_icons);
 		gif(gif_unit_icons);

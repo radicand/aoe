@@ -807,12 +807,18 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 		std::vector<gfx::Surface> frames;
 		std::vector<gfx::Surface> mframes;
 		std::vector<std::pair<int, int>> hotspots;
+		const float max_atlas_scale = 1.4f;
+		const bool cap_scale = (iid < 50000 && scale > max_atlas_scale && !mask_src && !(target_lw > 0 && target_lh > 0));
 		for (int r = r0; r < r0 + rc; ++r) {
 			for (int c = c0; c < c0 + cc; ++c) {
 				gfx::Surface sub = crop_subrect(src, c * cell_w, r * cell_h, cell_w, cell_h, tint);
 				if (target_lw > 0 && target_lh > 0 && std::abs((float)cell_w / cell_h - (float)target_lw / target_lh) > 0.08f) {
 					sub = resize_bilinear(sub.get(), target_lw, target_lh);
 					scale = 1.0f;
+				} else if (cap_scale) {
+					int nw = std::max(1, (int)std::lround(cell_w * (max_atlas_scale / scale)));
+					int nh = std::max(1, (int)std::lround(cell_h * (max_atlas_scale / scale)));
+					sub = resize_bilinear(sub.get(), nw, nh);
 				}
 				frames.push_back(std::move(sub));
 				if (mask_src && mask_src->w == src->w && mask_src->h == src->h)
@@ -820,6 +826,8 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 				hotspots.emplace_back(hx, hy);
 			}
 		}
+		if (cap_scale)
+			scale = max_atlas_scale;
 
 		// Synthesize crisp multi-frame articulated animations from 1x5 (S, SW, W, NW, N) unit/fauna/ship turnarounds
 		// while keeping ground shadow pinned stationary and passing through any hand-authored multi-column sheets untouched.
@@ -1675,8 +1683,8 @@ static gfx::Surface frame_icon_50x50(SDL_Surface *subject, Rgb bg_tint, bool add
 void NativeAssetAdapter::derive_missing_icons(
 	const std::map<io::DrsId, Animation*> &loaded_anims,
 	const std::map<io::DrsId, gfx::Image*> &loaded_imgs,
-	Animation (&building_icons)[4],
-	bool (&has_bld_icons)[4],
+	Animation (&building_icons)[5],
+	bool (&has_bld_icons)[5],
 	Animation &unit_icons,
 	bool &has_unit_icons,
 	Animation &tech_icons,
@@ -1732,8 +1740,8 @@ void NativeAssetAdapter::derive_missing_icons(
 		has_unit_icons = true;
 	}
 
-	static const unsigned culture_rep_civ[4] = {0, 1, 2, 9}; // Egyptian, Greek, Babylonian, Shang
-	for (int c = 0; c < 4; ++c) {
+	static const unsigned culture_rep_civ[5] = {0, 1, 2, 9, 12}; // Egyptian, Greek, Babylonian, Shang, Roman
+	for (int c = 0; c < 5; ++c) {
 		if (has_bld_icons[c])
 			continue;
 		std::vector<gfx::Surface> frames;
@@ -1750,7 +1758,7 @@ void NativeAssetAdapter::derive_missing_icons(
 				unsigned idx = building_icon(et, age);
 				if (idx >= 50)
 					continue;
-				auto layers = building_layers(et, culture_rep_civ[c], age, 0.0, 0);
+				auto layers = building_layers(et, culture_rep_civ[c], age, 0.0, 0, true);
 				for (const BldLayer &ly : layers) {
 					if (!ly.ground && !is_legacy_color_overlay_slp(ly.slp)) {
 						if (SDL_Surface *subj = find_surf((io::DrsId)ly.slp, ly.frame))

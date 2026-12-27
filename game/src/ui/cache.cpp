@@ -418,7 +418,7 @@ void UICache::show_placement() {
 	ImU32 tint = placement_valid(type, tx, ty) ? IM_COL32(120, 255, 120, 180) : IM_COL32(255, 80, 80, 180);
 
 	const PlayerView &owner = e->gv.players.at(player_index());
-	for (const BldLayer &layer : building_layers(type, owner.init.civ, owner.age, anim_seconds(), wall_facet(false, false, false, false))) {
+	for (const BldLayer &layer : building_layers(type, owner.init.civ, owner.age, anim_seconds(), wall_facet(false, false, false, false), a.native_pack)) {
 		const ImageSet &set = a.anim_at((io::DrsId)layer.slp);
 		const gfx::ImageRef &img = a.at(set.try_at(player_index(), layer.frame < set.count() ? layer.frame : 0));
 		float x0 = tpos.x + layer.dx - img.hotspot_x;

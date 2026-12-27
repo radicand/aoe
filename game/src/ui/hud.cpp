@@ -808,7 +808,7 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 	}
 
 	Assets &a = *e->assets.get();
-	const ImageSet &s_bld = a.anim_at(is_building(ent->type) ? (io::DrsId)building_icon_sheet(civ) : io::DrsId::gif_unit_icons);
+	const ImageSet &s_bld = a.anim_at(is_building(ent->type) ? (io::DrsId)building_icon_sheet(civ, a.native_pack) : io::DrsId::gif_unit_icons);
 	const gfx::ImageRef &img = a.at(s_bld.try_at(ent->playerid, icon));
 
 	// 8,679 -> 8,37
@@ -1161,7 +1161,7 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 		} else {
 			state = HudState::buildmenu;
 			const PlayerView &pv = e->gv.players.at(ent->playerid);
-			const ImageSet &s_bld = a.anim_at((io::DrsId)building_icon_sheet(pv.init.civ));
+			const ImageSet &s_bld = a.anim_at((io::DrsId)building_icon_sheet(pv.init.civ, a.native_pack));
 			unsigned p = ent->playerid;
 			float margin = 4;
 
