@@ -1315,7 +1315,7 @@ void run_cmd(Engine &e, const std::string &line) {
 			if (is_boat(u.type) ? !water : water)
 				err = "badterrain";
 			for (const Entity &b : gv.entities) {
-				if (!b.is_alive() || !is_building(b.type))
+				if (!b.is_alive() || !is_building(b.type) || b.type == EntityType::farm)
 					continue;
 				int span = std::max(1, (int)entity_info.at((unsigned)b.type).size);
 				int x0 = (int)b.x - span / 2, y0 = (int)b.y - span / 2;

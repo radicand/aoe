@@ -61,6 +61,46 @@ public:
 
 class PlayerView;
 
+enum class AiPhase : uint8_t { opening, feudal_expand, midgame_war, lategame_conquest };
+enum class SquadState : uint8_t { staging, defending, attacking, retreating };
+
+struct AiEnemyComp {
+	unsigned infantry = 0, archers = 0, cavalry = 0, elephants = 0, siege = 0, priests = 0, towers = 0;
+};
+
+struct AiState {
+	AiPhase phase = AiPhase::opening;
+	SquadState squad_state = SquadState::staging;
+
+	unsigned tick_wait = 0;
+	unsigned macro_cycle = 0;
+
+	float home_x = 0.f, home_y = 0.f;
+	bool has_home = false;
+
+	// Fog-fair scouting & spotted enemy intelligence
+	IdPoolRef scout_ref = invalid_ref;
+	unsigned scout_wp_idx = 0;
+	unsigned gather_search_idx = 0;
+	bool has_known_enemy = false;
+	float enemy_x = 0.f, enemy_y = 0.f;
+	unsigned enemy_pid = 0;
+	uint64_t enemy_seen_tick = 0;
+	AiEnemyComp observed_enemy;
+
+	// Human-fair defense reaction delay & squad wave tracking
+	uint64_t threat_detected_tick = 0;
+	float threat_x = 0.f, threat_y = 0.f;
+	unsigned wave_launch_size = 0;
+	uint64_t wave_launch_tick = 0;
+	uint64_t last_wave_end_tick = 0;
+
+	// Per-cycle entity caches
+	std::vector<IdPoolRef> workers;
+	std::vector<IdPoolRef> military;
+	std::vector<IdPoolRef> prod_buildings;
+};
+
 class Player final {
 public:
 	PlayerSetting init;
@@ -81,12 +121,11 @@ public:
 	bool no_fog = false;
 	bool priest_speed = false;
 	bool chariot_speed = false;
+
 	// TODO add std::optional<AI> ai;
 
 	// ai stuff
-	std::vector<IdPoolRef> ai_workers;
-	unsigned ai_wait = 0;
-	unsigned ai_tick_wait = 0;
+	AiState ai;
 	unsigned autotask_wait = 0;
 
 	static constexpr unsigned gaia = 0;
@@ -106,10 +145,15 @@ public:
 	void lost_entity(IdPoolRef, bool update_score=true);
 	void new_entity(Entity&);
 
-	void tick(WorldView&);
+	void tick(WorldView&, unsigned playerid);
 private:
+	void ai_perceive(WorldView &wv, unsigned pid);
+	void ai_tactics(WorldView &wv, unsigned pid, unsigned &budget);
+	void ai_scout(WorldView &wv, unsigned pid, unsigned &budget);
+	void ai_economy(WorldView &wv, unsigned pid, unsigned &budget);
+	void ai_macro(WorldView &wv, unsigned pid, unsigned &budget);
+	void ai_train(WorldView &wv, unsigned pid, unsigned &budget);
 	void ai_gather(WorldView &wv, unsigned n, EntityType type, unsigned &budget);
-	void ai_manage(WorldView &wv);
 	void tick_autotask(WorldView&);
 };
 

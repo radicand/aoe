@@ -71,6 +71,7 @@ public:
 	Entity *try_get(IdPoolRef);
 	Entity *try_get_alive(float x, float y, EntityType);
 	Entity *nearest_gather(float x, float y, EntityType, EntityType mover, float max_dist = 1.0e9f);
+	Entity *nearest_spotted_gather(float x, float y, EntityType, EntityType mover, const std::set<IdPoolRef> &own_entities, float los_radius);
 	bool try_convert(Entity&, Entity &aggressor);
 	void collect(unsigned player, const Resources &res);
 	unsigned map_w() const;
@@ -89,6 +90,12 @@ public:
 	bool unit_claims(int x, int y, IdPoolRef ignore) const;
 	bool unit_space_free(float x, float y, EntityType mover, IdPoolRef ignore, bool include_targets = false) const;
 	bool find_free_spot(float x, float y, EntityType mover, IdPoolRef ignore, float &ox, float &oy) const;
+	uint64_t ticks() const;
+	bool is_enemy(unsigned pid, unsigned other_pid) const;
+	Entity *nearest_enemy(unsigned pid, float x, float y, float max_dist, bool units_only = false, bool buildings_only = false) const;
+	unsigned count_enemies_near(unsigned pid, float x, float y, float radius, float &out_cx, float &out_cy, bool military_only = false) const;
+	Entity *nearest_spotted_enemy(unsigned pid, const std::set<IdPoolRef> &own_entities, float los_radius, struct AiEnemyComp &out_comp) const;
+	unsigned count_resources_near(EntityType type, float x, float y, float radius) const;
 };
 
 class IServer;

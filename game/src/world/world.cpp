@@ -116,6 +116,153 @@ bool WorldView::owns_building(unsigned player, EntityType type) const {
 	return w.has_building(player, type);
 }
 
+uint64_t WorldView::ticks() const {
+	return w.ticks;
+}
+
+bool WorldView::is_enemy(unsigned pid, unsigned other_pid) const {
+	if (other_pid == Player::gaia || other_pid == pid)
+		return false;
+	if (pid >= w.players.size() || other_pid >= w.players.size())
+		return false;
+	if (!w.players[other_pid].alive)
+		return false;
+	return w.players[pid].init.team != w.players[other_pid].init.team;
+}
+
+static bool wv_is_military_unit(EntityType t) noexcept {
+	return !is_building(t) && !is_resource(t) && !is_worker(t)
+		&& t != EntityType::bird1 && t != EntityType::fishing_ship
+		&& t != EntityType::trade_ship && t != EntityType::transport_ship;
+}
+
+Entity *WorldView::nearest_enemy(unsigned pid, float x, float y, float max_dist, bool units_only, bool buildings_only) const {
+	const float max_d2 = max_dist * max_dist;
+	float best_d2 = max_d2;
+	Entity *best = nullptr;
+	for (auto it = w.entities.begin(); it != w.entities.end(); ++it) {
+		Entity &e = it->second;
+		if (!e.is_alive() || is_resource(e.type) || !is_enemy(pid, e.playerid))
+			continue;
+		if (units_only && is_building(e.type))
+			continue;
+		if (buildings_only && !is_building(e.type))
+			continue;
+		float dx = e.x - x, dy = e.y - y;
+		float d2 = dx * dx + dy * dy;
+		if (d2 <= best_d2) {
+			best_d2 = d2;
+			best = &e;
+		}
+	}
+	return best;
+}
+
+unsigned WorldView::count_enemies_near(unsigned pid, float x, float y, float radius, float &out_cx, float &out_cy, bool military_only) const {
+	const float r2 = radius * radius;
+	unsigned count = 0;
+	float sx = 0.f, sy = 0.f;
+	for (auto it = w.entities.begin(); it != w.entities.end(); ++it) {
+		const Entity &e = it->second;
+		if (!e.is_alive() || is_resource(e.type) || !is_enemy(pid, e.playerid))
+			continue;
+		if (military_only && !wv_is_military_unit(e.type))
+			continue;
+		float dx = e.x - x, dy = e.y - y;
+		if (dx * dx + dy * dy <= r2) {
+			sx += e.x;
+			sy += e.y;
+			++count;
+		}
+	}
+	if (count) {
+		out_cx = sx / (float)count;
+		out_cy = sy / (float)count;
+	} else {
+		out_cx = x;
+		out_cy = y;
+	}
+	return count;
+}
+
+Entity *WorldView::nearest_spotted_enemy(unsigned pid, const std::set<IdPoolRef> &own_entities, float los_radius, AiEnemyComp &out_comp) const {
+	out_comp = AiEnemyComp{};
+	const float r2 = los_radius * los_radius;
+	Entity *best_bld = nullptr;
+	Entity *best_tc = nullptr;
+	Entity *best_any = nullptr;
+
+	// Collect owned positions once to avoid repeated map lookups inside the entity scan.
+	std::vector<std::pair<float, float>> eyes;
+	eyes.reserve(own_entities.size());
+	for (IdPoolRef ref : own_entities) {
+		const Entity *o = w.entities.try_get(ref);
+		if (o && o->is_alive())
+			eyes.emplace_back(o->x, o->y);
+	}
+	if (eyes.empty())
+		return nullptr;
+
+	for (auto it = w.entities.begin(); it != w.entities.end(); ++it) {
+		Entity &e = it->second;
+		if (!e.is_alive() || is_resource(e.type) || !is_enemy(pid, e.playerid))
+			continue;
+		bool spotted = false;
+		for (const auto &eye : eyes) {
+			float dx = e.x - eye.first, dy = e.y - eye.second;
+			if (dx * dx + dy * dy <= r2) {
+				spotted = true;
+				break;
+			}
+		}
+		if (!spotted)
+			continue;
+
+		if (e.type == EntityType::town_center) {
+			best_tc = &e;
+		} else if (is_tower(e.type)) {
+			++out_comp.towers;
+			if (!best_bld) best_bld = &e;
+		} else if (is_building(e.type)) {
+			if (!best_bld) best_bld = &e;
+		} else if (e.type == EntityType::priest) {
+			++out_comp.priests;
+		} else if (e.type == EntityType::war_elephant || e.type == EntityType::armored_elephant || e.type == EntityType::elephant_archer) {
+			++out_comp.elephants;
+		} else if (e.type == EntityType::stone_thrower || e.type == EntityType::catapult || e.type == EntityType::heavy_catapult
+			|| e.type == EntityType::ballista || e.type == EntityType::helepolis) {
+			++out_comp.siege;
+		} else if (e.type == EntityType::bowman || e.type == EntityType::improved_bowman || e.type == EntityType::composite_bowman
+			|| e.type == EntityType::slinger || e.type == EntityType::chariot_archer
+			|| e.type == EntityType::horse_archer || e.type == EntityType::heavy_horse_archer) {
+			++out_comp.archers;
+		} else if (e.type == EntityType::scout || e.type == EntityType::chariot || e.type == EntityType::scythe_chariot
+			|| e.type == EntityType::camel_rider || e.type == EntityType::cavalry
+			|| e.type == EntityType::heavy_cavalry || e.type == EntityType::cataphract) {
+			++out_comp.cavalry;
+		} else if (e.type >= EntityType::melee1 && e.type <= EntityType::centurion) {
+			++out_comp.infantry;
+		}
+		if (!best_any)
+			best_any = &e;
+	}
+	return best_tc ? best_tc : (best_bld ? best_bld : best_any);
+}
+
+unsigned WorldView::count_resources_near(EntityType type, float x, float y, float radius) const {
+	const float r2 = radius * radius;
+	unsigned count = 0;
+	for (auto it = w.entities.begin(); it != w.entities.end(); ++it) {
+		const Entity &e = it->second;
+		if (!e.is_alive() || e.type != type)
+			continue;
+		float dx = e.x - x, dy = e.y - y;
+		if (dx * dx + dy * dy <= r2)
+			++count;
+	}
+	return count;
+}
+
 bool WorldView::unit_on(int x, int y, IdPoolRef ignore) const {
 	if (!w.alive_units.empty()) {
 		for (IdPoolRef ref : w.alive_units) {
@@ -312,6 +459,56 @@ Entity *WorldView::nearest_gather(float x, float y, EntityType t, EntityType mov
 		if (d2 > max_d2)
 			continue;
 		cands.push_back({d2, &e});
+	}
+
+	std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.d < b.d; });
+	size_t limit = std::min<size_t>(cands.size(), 8);
+	for (size_t i = 0; i < limit; ++i) {
+		const Cand &c = cands[i];
+		float sx = 0, sy = 0;
+		if (gather_stand(*this, mover, x, y, c.e->x, c.e->y, sx, sy))
+			return c.e;
+	}
+	return nullptr;
+}
+
+Entity *WorldView::nearest_spotted_gather(float x, float y, EntityType t, EntityType mover, const std::set<IdPoolRef> &own_entities, float los_radius) {
+	const double los2 = (double)los_radius * (double)los_radius;
+	std::vector<std::pair<float, float>> eyes;
+	eyes.reserve(own_entities.size());
+	for (IdPoolRef ref : own_entities) {
+		const Entity *o = w.entities.try_get(ref);
+		if (o && o->is_alive())
+			eyes.emplace_back(o->x, o->y);
+	}
+	if (eyes.empty())
+		return nullptr;
+
+	struct Cand { double d; Entity *e; };
+	std::vector<Cand> cands;
+
+	for (auto it = w.entities.begin(); it != w.entities.end(); ++it) {
+		Entity &e = it->second;
+		if (!e.is_alive())
+			continue;
+		if (is_tree(t) ? (!is_tree(e.type) || is_stump(e.type))
+			: (mover == EntityType::fishing_ship && is_fish(t)) ? !is_fish(e.type)
+			: e.type != t)
+			continue;
+
+		bool spotted = false;
+		for (const auto &eye : eyes) {
+			double ex = e.x - eye.first, ey = e.y - eye.second;
+			if (ex * ex + ey * ey <= los2) {
+				spotted = true;
+				break;
+			}
+		}
+		if (!spotted)
+			continue;
+
+		double dx = e.x - x, dy = e.y - y;
+		cands.push_back({dx * dx + dy * dy, &e});
 	}
 
 	std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.d < b.d; });
@@ -1281,7 +1478,7 @@ void World::tick_players() {
 		Player &p = players[i];
 		if (p.alive) {
 			alive_teams.emplace(p.init.team);
-			p.tick(wv);
+			p.tick(wv, i);
 		}
 	}
 
