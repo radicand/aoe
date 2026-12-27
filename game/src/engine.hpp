@@ -128,6 +128,7 @@ private:
 	bool assets_good;
 	// TODO move this to a game class or smth
 	bool show_chat;
+	bool chat_focus = false;
 	bool m_show_achievements;
 	bool show_timeline;
 	bool show_diplomacy;

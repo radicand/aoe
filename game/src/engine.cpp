@@ -1079,6 +1079,7 @@ void Engine::kbp_game(GameKey k) {
 	switch (k) {
 	case GameKey::toggle_chat:
 		show_chat = true;
+		chat_focus = true;
 		break;
 	case GameKey::toggle_pause:
 		client->send_gamespeed_control(NetGamespeedType::toggle_pause);

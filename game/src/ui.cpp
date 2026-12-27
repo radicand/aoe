@@ -422,7 +422,10 @@ void Engine::show_chat_line(ui::Frame &f) {
 		}
 
 		chat_line.clear();
-		ImGui::SetKeyboardFocusHere(-1);
+		if (show_chat)
+			show_chat = false;
+		else
+			ImGui::SetKeyboardFocusHere(-1);
 	}
 }
 

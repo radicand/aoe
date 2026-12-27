@@ -4,7 +4,7 @@ namespace aoe {
 
 ScenarioSettings::ScenarioSettings()
 	: players(), owners()
-	, fixed_start(true), explored(false), all_technologies(false), cheating(false)
+	, fixed_start(true), explored(false), all_technologies(false), cheating(true)
 	, square(true), wrap(false), restricted(true), reorder(false), width(120), height(120)
 	, popcap(100)
 	, age(1), seed(1), villagers(3), type(TerrainType::normal)

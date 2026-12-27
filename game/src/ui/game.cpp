@@ -391,6 +391,8 @@ void UICache::show_multiplayer_game() {
 	if (menu_btn(e->tex1, a, "Chat", btn_left, scale, true)) {
 		e->sfx.play_sfx(SfxId::ui_click);
 		e->show_chat = !e->show_chat;
+		if (e->show_chat)
+			e->chat_focus = true;
 	}
 
 	menubar_bottom += menubar_h;
@@ -418,6 +420,10 @@ void UICache::show_multiplayer_game() {
 					ImGui::SetScrollHereY(1.0f);
 				}
 
+				if (e->chat_focus) {
+					ImGui::SetKeyboardFocusHere();
+					e->chat_focus = false;
+				}
 				e->show_chat_line(f);
 				ImGui::SameLine();
 				if (ImGui::Button("Close")) {

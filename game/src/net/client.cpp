@@ -163,6 +163,8 @@ void LocalClient::send_gamespeed_control(NetGamespeedType type) {
 
 void LocalClient::send_chat_text(const std::string &s) {
 	w.add_event(invalid_ref, WorldEventType::chat, EventChat(playerindex, s));
+	if (eng)
+		eng->add_chat_text(s);
 }
 
 void LocalClient::send_start_game() {
