@@ -7,6 +7,7 @@
 #include "../ui/building_gfx.hpp"
 
 #include <algorithm>
+#include <fstream>
 #include <iterator>
 #include <set>
 #include <utility>
@@ -117,10 +118,27 @@ Assets::Assets(Engine &eng, const std::string &path)
 	load_audio(eng, info);
 }
 
+static std::string find_expansion_root(const std::string &base) {
+	static const char *rel_paths[] = { "", "/../../AOEX/GAME", "/../AOEX/GAME" };
+	for (const char *rel : rel_paths) {
+		std::string cand = base + rel;
+		std::ifstream f(cand + "/data2/INTERFAC.DRS", std::ios::binary);
+		if (f.good())
+			return cand;
+		std::ifstream f2(cand + "/data2/Interfac.drs", std::ios::binary);
+		if (f2.good())
+			return cand;
+	}
+	return {};
+}
+
 void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 	ZoneScoped;
 
+	const std::string exp_root = find_expansion_root(path);
 	DRS drs_ui(path + "/data/Interfac.drs");
+	if (!exp_root.empty())
+		drs_ui.set_overlay(exp_root + "/data2/Interfac.drs");
 
 	Background bkg_main, bkg_singleplayer, bkg_multiplayer, bkg_editor_menu, bkg_victory, bkg_defeat, bkg_mission, bkg_achievements;
 	gfx::ImagePacker p;
@@ -215,6 +233,8 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		ZoneScopedN("Loading game entities data");
 
 		DRS drs_graphics(path + "/data/graphics.drs"); // NOTE official installer uses lowercase g in graphics
+		if (!exp_root.empty())
+			drs_graphics.set_overlay(exp_root + "/data2/Graphics.drs");
 
 #define load_gif(id) id.load(drs_graphics, pal.get(), DrsId::id)
 		load_gif(gif_bld_fire1);
@@ -284,13 +304,27 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 			412, 413, 414, 415, 416, 417, 420, 421, 422, 423, 424, 426, 427, 429,
 			436, 437, 438, 439, 442, 445, 473, 583, 584,
 			629, 639, 647, 650, 651, 652, 653, 654, 655, 656, 659, 660,
-			661, 662, 663, 665, 666, 669, 677, 678, 679, 681, 684, 691, 692, 693, 694
+			661, 662, 663, 665, 666, 669, 677, 678, 679, 681, 684, 691, 692, 693, 694,
+			// Rise of Rome units: Slinger, Camel Rider, Scythe Chariot, Armored Elephant, Fire Galley
+			760, 761, 764, 766, 768, 769, 771, 773, 776, 777, 781, 783, 789, 790, 791, 794, 796
 		};
 		std::set<int> ids(building_slps());
 		ids.insert(std::begin(extra_ids), std::end(extra_ids));
 		for (int id : ids) {
+			int use_id = id;
+			if (!drs_graphics.has((DrsId)use_id)) {
+				// Fallback to base AoE SLPs when DATA2/Graphics.drs is not mounted (e.g. sandboxed CI).
+				switch (id) {
+				case 783: use_id = 413; break; case 796: use_id = 652; break; case 766: use_id = 203; break; case 773: use_id = 308; break;
+				case 777: use_id = 424; break; case 790: use_id = 663; break; case 761: use_id = 211; break; case 769: use_id = 320; break;
+				case 781: use_id = 426; break; case 794: use_id = 665; break; case 764: use_id = 213; break; case 771: use_id = 322; break;
+				case 776: use_id = 429; break; case 789: use_id = 669; break; case 760: use_id = 216; break; case 768: use_id = 325; break;
+				case 791: use_id = 693; break;
+				default: break;
+				}
+			}
 			extra_anims.emplace_back(id, Animation());
-			extra_anims.back().second.load(drs_graphics, pal.get(), (DrsId)id);
+			extra_anims.back().second.load(drs_graphics, pal.get(), (DrsId)use_id);
 		}
 
 		load_gif(gif_explode1);
@@ -487,6 +521,8 @@ void Assets::load_audio(Engine &eng, UI_TaskInfo &info) {
 	info.next("Load game audio");
 
 	DRS drs_sounds(path + "/data/sounds.drs");
+	if (std::string exp_root = find_expansion_root(path); !exp_root.empty())
+		drs_sounds.set_overlay(exp_root + "/data2/Sounds.drs");
 
 	eng.sfx.load_taunt(TauntId::max, drs_sounds.open_wav(DrsId::sfx_priest_convert2));
 
@@ -566,6 +602,25 @@ void Assets::load_str(Engine &eng, UI_TaskInfo &info) {
 
 	// load strings
 	old_lang.load(pe);
+
+	// Overlay Rise of Rome strings & civs if available
+	std::string exp_root = find_expansion_root(path);
+	bool loaded_exp = false;
+	if (!exp_root.empty()) {
+		for (const char *dll_name : { "/LANGUA_1.DLL", "/languagex.dll" }) {
+			try {
+				io::PE pex(exp_root + dll_name);
+				if ((unsigned)pex.type() >= (unsigned)PE_Type::peopt) {
+					old_lang.load_expansion(pex);
+					loaded_exp = true;
+					break;
+				}
+			} catch (...) {
+			}
+		}
+	}
+	if (!loaded_exp)
+		old_lang.ensure_ror_civs();
 }
 
 const ImageRef &Assets::at(DrsId id) const {

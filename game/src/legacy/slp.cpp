@@ -23,6 +23,8 @@ struct SlpFrameInfo final {
 
 Slp DRS::open_slp(DrsId k) {
 	ZoneScoped;
+	if (overlay && overlay->has(k))
+		return overlay->open_slp(k);
 	uint32_t id = (uint32_t)k;
 	DrsItem key{ id, 0, 0 };
 	auto it = items.find(key);

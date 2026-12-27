@@ -265,6 +265,10 @@ enum class StrId {
 	civ_shang = 10240,
 	civ_yamato = 10241,
 	civ_choson = 10242,
+	civ_roman = 10243,
+	civ_carthaginian = 10244,
+	civ_palmyran = 10245,
+	civ_macedonian = 10246,
 
 	/* Units */
 	unit_unknown = 1205,

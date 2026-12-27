@@ -17,6 +17,8 @@ static const char JASC_PAL[] = {
 
 std::unique_ptr<SDL_Palette, decltype(&SDL_DestroyPalette)> DRS::open_pal(DrsId k) {
 	ZoneScoped;
+	if (overlay && overlay->has(k))
+		return overlay->open_pal(k);
 	std::unique_ptr<SDL_Palette, decltype(&SDL_DestroyPalette)> p(nullptr, SDL_DestroyPalette);
 
 	uint32_t id = (uint32_t)k;

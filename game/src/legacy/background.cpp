@@ -10,6 +10,8 @@ namespace io {
 
 DrsBkg DRS::open_bkg(DrsId k) {
 	ZoneScoped;
+	if (overlay && overlay->has(k))
+		return overlay->open_bkg(k);
 	uint32_t id = (uint32_t)k;
 	DrsItem key{ id, 0, 0 };
 	auto it = items.find(key);

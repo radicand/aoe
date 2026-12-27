@@ -125,6 +125,11 @@ enum class UnitIcon {
 	siege5,
 	cavalry4,
 	tower,
+	slinger,
+	camel_rider,
+	armored_elephant,
+	scythe_chariot,
+	fire_galley,
 };
 
 enum class DrsId {
@@ -380,10 +385,14 @@ public:
 class DRS final {
 	CI_fstream cf;
 	std::set<DrsItem> items;
+	std::unique_ptr<DRS> overlay;
 public:
 	DRS(const std::string &path);
 	DRS(const DRS&) = delete;
 	DRS(DRS&&) = delete;
+
+	void set_overlay(const std::string &path);
+	bool has(DrsId id) const noexcept;
 
 	DrsBkg open_bkg(DrsId id);
 	Slp open_slp(DrsId id);
@@ -463,6 +472,8 @@ public:
 	std::vector<std::string> age_names;
 
 	void load(PE &dll);
+	void load_expansion(PE &dll);
+	void ensure_ror_civs();
 
 	void collect_civs(std::vector<std::string>&);
 

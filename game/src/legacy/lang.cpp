@@ -31,19 +31,19 @@ void LanguageData::civ_add(PE &dll, res_id &tbl, StrId civid) {
 	}
 
 	this->tbl[civid] = load_string(dll, civid);
+	civ_names.emplace_back(civname);
 
 	// adjust for next group
 	tbl += max;
 }
 
 void LanguageData::collect_civs(std::vector<std::string> &lst) {
-	lst.clear();
-	for (auto kv : civs)
-		lst.emplace_back(kv.first);
+	lst = civ_names;
 }
 
 void LanguageData::load(PE &dll) {
 	civs.clear();
+	civ_names.clear();
 	tbl.clear();
 	age_names.clear();
 
@@ -93,8 +93,45 @@ void LanguageData::load(PE &dll) {
 	civ_add(dll, tbl, StrId::civ_shang);
 	civ_add(dll, tbl, StrId::civ_yamato);
 	civ_add(dll, tbl, StrId::civ_choson);
+}
 
-	collect_civs(civ_names);
+void LanguageData::ensure_ror_civs() {
+	if (civ_names.size() >= 16)
+		return;
+	struct FallbackCiv { const char *name; std::vector<const char*> rulers; };
+	static const FallbackCiv ror[4] = {
+		{ "Roman",        { "Julius Caesar", "Augustus", "Scipio", "Marcus Aurelius", "Trajan", "Hadrian" } },
+		{ "Carthaginian", { "Hannibal", "Hamilcar", "Hasdrubal", "Dido", "Mago", "Hanno" } },
+		{ "Palmyran",     { "Zenobia", "Odaenathus", "Vaballathus", "Hairan", "Zabdas", "Longinus" } },
+		{ "Macedonian",   { "Alexander", "Philip II", "Ptolemy", "Antigonus", "Seleucus", "Cassander" } },
+	};
+	for (const FallbackCiv &c : ror) {
+		std::string nm(c.name);
+		if (civs.find(nm) == civs.end()) {
+			auto &v = civs[nm];
+			for (const char *r : c.rulers)
+				v.emplace_back(r);
+			civ_names.emplace_back(nm);
+		}
+	}
+}
+
+void LanguageData::load_expansion(PE &dll) {
+	// Overlay RoR string IDs (units, techs, civ names)
+	for (unsigned id : {
+		5107u, 5108u, 5109u, 5110u, 5111u, // RoR units
+		6000u, 6001u, 6003u, 6004u, 6005u, // RoR build/train commands
+		8095u, 8096u, 8097u, 8098u, 8099u, 8100u,
+		10243u, 10244u, 10245u, 10246u
+	}) {
+		try {
+			std::string s = dll.load_string((res_id)id);
+			if (!s.empty())
+				tbl[(StrId)id] = s;
+		} catch (...) {
+		}
+	}
+	ensure_ror_civs();
 }
 
 std::string LanguageData::find(StrId id) {

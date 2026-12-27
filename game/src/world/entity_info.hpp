@@ -45,6 +45,7 @@ enum class EntityType {
 	broad_swordsman,
 	long_swordsman,
 	legion,
+	slinger,
 	bowman,
 	improved_bowman,
 	composite_bowman,
@@ -58,6 +59,9 @@ enum class EntityType {
 	heavy_cavalry,
 	cataphract,
 	war_elephant,
+	camel_rider,
+	scythe_chariot,
+	armored_elephant,
 	hoplite,
 	phalanx,
 	centurion,
@@ -73,6 +77,7 @@ enum class EntityType {
 	scout_ship,
 	war_galley,
 	trireme,
+	fire_galley,
 	berries,
 	gold,
 	stone,
@@ -132,11 +137,11 @@ static bool constexpr is_stump(EntityType t) {
 }
 
 static bool constexpr is_boat(EntityType t) {
-	return t >= EntityType::fishing_ship && t <= EntityType::trireme;
+	return t >= EntityType::fishing_ship && t <= EntityType::fire_galley;
 }
 
 static bool constexpr is_unit(EntityType t) {
-	return t >= EntityType::bird1 && t <= EntityType::trireme;
+	return t >= EntityType::bird1 && t <= EntityType::fire_galley;
 }
 
 static bool constexpr is_tower(EntityType t) {

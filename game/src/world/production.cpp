@@ -1,50 +1,55 @@
 #include "production.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace aoe {
 
 static constexpr EntityType none = EntityType::max;
 
+// Rise of Rome (1998) tech tree extracted deterministically from DATA2/EMPIRES.DAT (VER 3.7, 16 civs, 127 techs).
+// Civ bit order (0..15): Egyptian, Greek, Babylonian, Assyrian, Minoan, Hittite, Phoenician, Sumerian,
+// Persian, Shang, Yamato, Choson, Roman, Carthaginian, Palmyran, Macedonian.
 static const std::vector<TechInfo> techs {
 	{0, "Dock", none, 0, Resources(), 1, civ_all, {-1,-1,-1,-1}, 0, false, 69},
 	{1, "Light Transport", EntityType::dock, 0, Resources(), 2, civ_all, {101,0,-1,-1}, 2, false, 21},
-	{2, "Catapult Tower", EntityType::granary, 150, Resources(0, 1800, 0, 750), 4, 0x8ef, {15,106,103,-1}, 3, true, 89},
+	{2, "Catapult Tower", EntityType::granary, 150, Resources(0, 1800, 0, 750), 4, 0xe8ef, {15,106,103,-1}, 3, true, 89},
 	{3, "Small War Ship", EntityType::dock, 0, Resources(), 2, civ_all, {101,0,-1,-1}, 2, false, 24},
-	{4, "Fishing Ship", EntityType::dock, 30, Resources(100, 50, 0, 0), 3, 0xfdf, {0,102,-1,-1}, 2, true, 20},
-	{5, "Medium War Ship", EntityType::dock, 75, Resources(75, 150, 0, 0), 3, civ_all, {0,102,-1,-1}, 2, true, 24},
-	{6, "Merchant Ship", EntityType::dock, 60, Resources(75, 200, 0, 0), 3, 0xf7f, {0,102,-1,-1}, 2, true, 23},
-	{7, "Trireme", EntityType::dock, 100, Resources(100, 250, 0, 0), 4, 0xddb, {5,103,-1,-1}, 2, true, 26},
-	{8, "Heavy Transport", EntityType::dock, 75, Resources(125, 150, 0, 0), 4, 0x0553, {0,103,-1,-1}, 2, true, 25},
-	{9, "Trireme with Catapult", EntityType::dock, 100, Resources(100, 300, 0, 0), 4, 0x0553, {7,103,-1,-1}, 2, true, 27},
+	{4, "Fishing Ship", EntityType::dock, 30, Resources(100, 50, 0, 0), 3, 0xffdf, {0,102,-1,-1}, 2, true, 20},
+	{5, "War Galley", EntityType::dock, 75, Resources(75, 150, 0, 0), 3, civ_all, {0,102,-1,-1}, 2, true, 24},
+	{6, "Merchant Ship", EntityType::dock, 60, Resources(75, 200, 0, 0), 3, civ_all, {0,102,-1,-1}, 2, true, 23},
+	{7, "Trireme", EntityType::dock, 100, Resources(100, 250, 0, 0), 4, 0xfddb, {5,103,-1,-1}, 2, true, 26},
+	{8, "Heavy Transport", EntityType::dock, 75, Resources(125, 150, 0, 0), 4, 0xb553, {0,103,-1,-1}, 2, false, 25},
+	{9, "Trireme with Catapult", EntityType::dock, 100, Resources(100, 300, 0, 0), 4, 0x9553, {7,103,-1,-1}, 2, false, 27},
 	{10, "Granary", none, 0, Resources(), 1, civ_all, {-1,-1,-1,-1}, 0, false, 69},
 	{11, "Stone Wall", EntityType::granary, 10, Resources(0, 50, 0, 0), 2, civ_all, {10,101,-1,-1}, 2, true, 29},
 	{12, "Sentry Tower", EntityType::granary, 30, Resources(0, 120, 0, 50), 3, civ_all, {102,16,-1,-1}, 2, true, 49},
 	{13, "Medium Wall", EntityType::granary, 60, Resources(0, 180, 0, 100), 3, civ_all, {11,102,-1,-1}, 2, true, 31},
-	{14, "Fortifications", EntityType::granary, 75, Resources(0, 300, 0, 175), 4, 0xbef, {13,103,-1,-1}, 2, true, 35},
-	{15, "Guard Tower", EntityType::granary, 75, Resources(0, 300, 0, 100), 4, 0xbef, {12,103,-1,-1}, 2, true, 77},
+	{14, "Fortifications", EntityType::granary, 75, Resources(0, 300, 0, 175), 4, 0x5bef, {13,103,-1,-1}, 2, true, 35},
+	{15, "Guard Tower", EntityType::granary, 75, Resources(0, 300, 0, 100), 4, 0xebef, {12,103,-1,-1}, 2, true, 77},
 	{16, "Watch Tower", EntityType::granary, 10, Resources(0, 50, 0, 0), 2, civ_all, {10,101,-1,-1}, 2, true, 34},
-	{17, "Temple", none, 0, Resources(), 3, civ_all, {-1,-1,-1,-1}, 0, false, 69},
-	{18, "Afterlife", EntityType::temple, 75, Resources(0, 0, 275, 0), 4, 0x0f4f, {17,103,-1,-1}, 2, true, 10},
-	{19, "Monotheism", EntityType::temple, 75, Resources(0, 0, 350, 0), 4, 0x0b4d, {17,103,-1,-1}, 2, true, 63},
-	{20, "Fanaticism", EntityType::temple, 60, Resources(0, 0, 150, 0), 4, 0x0b4f, {17,103,-1,-1}, 2, true, 8},
-	{21, "Mysticism", EntityType::temple, 50, Resources(0, 0, 120, 0), 3, 0x0bcf, {17,102,-1,-1}, 2, true, 15},
-	{22, "Astrology", EntityType::temple, 50, Resources(0, 0, 150, 0), 3, 0x0b6f, {17,102,-1,-1}, 2, true, 62},
-	{23, "Jihad", EntityType::temple, 60, Resources(0, 0, 120, 0), 4, 0x0b4d, {17,103,-1,-1}, 2, true, 13},
-	{24, "Polytheism", EntityType::temple, 50, Resources(0, 0, 120, 0), 3, 0x0fdf, {17,102,-1,-1}, 2, true, 64},
-	{25, "Juggernaught", EntityType::dock, 180, Resources(900, 2000, 0, 0), 4, 0x0553, {9,35,103,-1}, 3, true, 83},
+	{17, "Temple", none, 0, Resources(), 3, 0x7fff, {-1,-1,-1,-1}, 0, false, 69},
+	{18, "Afterlife", EntityType::temple, 75, Resources(0, 0, 275, 0), 4, 0x6f4f, {17,103,-1,-1}, 2, true, 10},
+	{19, "Monotheism", EntityType::temple, 75, Resources(0, 0, 350, 0), 4, 0x1b4d, {17,103,-1,-1}, 2, true, 63},
+	{20, "Fanaticism", EntityType::temple, 60, Resources(0, 0, 150, 0), 4, 0x5b4f, {17,103,-1,-1}, 2, true, 8},
+	{21, "Mysticism", EntityType::temple, 50, Resources(0, 0, 120, 0), 3, 0x3bcf, {17,102,-1,-1}, 2, true, 15},
+	{22, "Astrology", EntityType::temple, 50, Resources(0, 0, 150, 0), 3, 0x4b6f, {17,102,-1,-1}, 2, true, 62},
+	{23, "Jihad", EntityType::temple, 60, Resources(0, 0, 120, 0), 4, 0x7b4d, {17,103,-1,-1}, 2, true, 13},
+	{24, "Polytheism", EntityType::temple, 50, Resources(0, 0, 120, 0), 3, 0x3fdf, {17,102,-1,-1}, 2, true, 64},
+	{25, "Juggernaught", EntityType::dock, 180, Resources(900, 2000, 0, 0), 4, 0x1553, {9,35,103,-1}, 3, false, 83},
 	{26, "Market", none, 0, Resources(), 2, civ_all, {-1,-1,-1,-1}, 0, false, 69},
-	{27, "Helepolis", EntityType::siege_workshop, 150, Resources(1000, 1500, 0, 0), 4, 0x0a9a, {58,110,103,-1}, 3, true, 84},
-	{28, "Wheel", EntityType::market, 75, Resources(75, 175, 0, 0), 3, 0x0eff, {26,102,-1,-1}, 2, true, 14},
-	{30, "Coinage", EntityType::market, 60, Resources(0, 200, 100, 0), 4, 0x0c7e, {108,103,-1,-1}, 2, true, 16},
-	{31, "Plow", EntityType::market, 75, Resources(75, 250, 0, 0), 3, 0x0eff, {81,102,-1,-1}, 2, true, 32},
-	{32, "Artisanship", EntityType::market, 80, Resources(150, 170, 0, 0), 3, 0x0eff, {107,102,-1,-1}, 2, true, 72},
+	{27, "Helepolis", EntityType::siege_workshop, 150, Resources(1000, 1500, 0, 0), 4, 0x3a1a, {58,110,103,-1}, 3, true, 84},
+	{28, "Wheel", EntityType::market, 75, Resources(75, 175, 0, 0), 3, 0x7eff, {26,102,-1,-1}, 2, true, 14},
+	{30, "Coinage", EntityType::market, 60, Resources(0, 200, 100, 0), 4, 0xbc7e, {108,103,-1,-1}, 2, true, 16},
+	{31, "Plow", EntityType::market, 75, Resources(75, 250, 0, 0), 3, 0xbeff, {81,102,-1,-1}, 2, true, 32},
+	{32, "Artisanship", EntityType::market, 80, Resources(150, 170, 0, 0), 3, 0xfeff, {107,102,-1,-1}, 2, true, 72},
 	{33, "Government", none, 0, Resources(), 3, civ_all, {-1,-1,-1,-1}, 0, false, 69},
-	{34, "Nobility", EntityType::government_center, 70, Resources(0, 175, 120, 0), 3, 0x07f7, {33,102,-1,-1}, 2, true, 3},
-	{35, "Engineering", EntityType::government_center, 70, Resources(100, 200, 0, 0), 4, 0x05f7, {33,103,-1,-1}, 2, true, 5},
-	{36, "Heavy Catapult Upgrade", EntityType::siege_workshop, 150, Resources(900, 1800, 0, 0), 4, 0x0be, {54,111,103,-1}, 3, true, 82},
-	{37, "Alchemy", EntityType::government_center, 100, Resources(0, 250, 200, 0), 4, 0x05f7, {33,103,-1,-1}, 2, true, 9},
-	{38, "Heavy Horse Archer", EntityType::archery_range, 150, Resources(0, 1750, 800, 0), 4, 0x7a0, {60,49,103,-1}, 3, true, 79},
+	{34, "Nobility", EntityType::government_center, 70, Resources(0, 175, 120, 0), 3, 0x77f7, {33,102,-1,-1}, 2, true, 3},
+	{35, "Engineering", EntityType::government_center, 70, Resources(100, 200, 0, 0), 4, 0x35f7, {33,103,-1,-1}, 2, true, 5},
+	{36, "Heavy Catapult Upgrade", EntityType::siege_workshop, 150, Resources(900, 1800, 0, 0), 4, 0x50be, {54,111,103,-1}, 3, true, 82},
+	{37, "Alchemy", EntityType::government_center, 100, Resources(0, 250, 200, 0), 4, 0xe5f7, {33,103,-1,-1}, 2, true, 9},
+	{38, "Heavy Horse Archer", EntityType::archery_range, 150, Resources(0, 1750, 800, 0), 4, 0xc7a0, {60,49,103,-1}, 3, true, 79},
 	{39, "Storage Pit", none, 0, Resources(), 1, civ_all, {-1,-1,-1,-1}, 0, false, 69},
 	{40, "Leather Armor Infantry", EntityType::storage_pit, 30, Resources(0, 75, 0, 0), 2, civ_all, {39,101,-1,-1}, 2, true, 37},
 	{41, "Leather Armor Archers", EntityType::storage_pit, 30, Resources(0, 100, 0, 0), 2, civ_all, {39,101,-1,-1}, 2, true, 38},
@@ -53,69 +58,79 @@ static const std::vector<TechInfo> techs {
 	{44, "Scale Armor Archers", EntityType::storage_pit, 60, Resources(0, 125, 50, 0), 3, civ_all, {41,102,-1,-1}, 2, true, 41},
 	{45, "Scale Armor Cavalry", EntityType::storage_pit, 60, Resources(0, 150, 50, 0), 3, civ_all, {42,102,-1,-1}, 2, true, 42},
 	{46, "Toolworking", EntityType::storage_pit, 40, Resources(0, 100, 0, 0), 2, civ_all, {101,39,-1,-1}, 2, true, 69},
-	{47, "Bronze Shield", EntityType::storage_pit, 50, Resources(0, 150, 180, 0), 3, 0x0ff6, {102,39,-1,-1}, 2, true, 19},
-	{48, "Chain Mail Infantry", EntityType::storage_pit, 75, Resources(0, 125, 100, 0), 4, 0x07b3, {43,103,-1,-1}, 2, true, 43},
-	{49, "Chain Mail Archers", EntityType::storage_pit, 75, Resources(0, 150, 100, 0), 4, 0x07b3, {44,103,-1,-1}, 2, true, 44},
-	{50, "Chain Mail Cavalry", EntityType::storage_pit, 75, Resources(0, 175, 100, 0), 4, 0x07b3, {45,103,-1,-1}, 2, true, 28},
+	{47, "Bronze Shield", EntityType::storage_pit, 50, Resources(0, 150, 180, 0), 3, 0xfff6, {102,39,-1,-1}, 2, true, 19},
+	{48, "Chain Mail Infantry", EntityType::storage_pit, 75, Resources(0, 125, 100, 0), 4, 0xd7b3, {43,103,-1,-1}, 2, true, 43},
+	{49, "Chain Mail Archers", EntityType::storage_pit, 75, Resources(0, 150, 100, 0), 4, 0xd7b3, {44,103,-1,-1}, 2, true, 44},
+	{50, "Chain Mail Cavalry", EntityType::storage_pit, 75, Resources(0, 175, 100, 0), 4, 0xd7b3, {45,103,-1,-1}, 2, true, 28},
 	{51, "Metalworking", EntityType::storage_pit, 75, Resources(0, 200, 120, 0), 3, civ_all, {46,102,-1,-1}, 2, true, 33},
-	{52, "Metallurgy", EntityType::storage_pit, 100, Resources(0, 300, 180, 0), 4, 0x0f39, {51,103,-1,-1}, 2, true, 36},
+	{52, "Metallurgy", EntityType::storage_pit, 100, Resources(0, 300, 180, 0), 4, 0x9f39, {51,103,-1,-1}, 2, true, 36},
 	{53, "Siege Workshop", none, 0, Resources(), 3, civ_all, {-1,-1,-1,-1}, 0, false, 69},
-	{54, "Heavy Catapult", EntityType::siege_workshop, 100, Resources(250, 300, 0, 0), 4, 0x03be, {53,103,-1,-1}, 2, true, 59},
+	{54, "Heavy Catapult", EntityType::siege_workshop, 100, Resources(250, 300, 0, 0), 4, 0x53be, {53,103,-1,-1}, 2, true, 59},
 	{55, "Archery Range", none, 0, Resources(), 2, civ_all, {-1,-1,-1,-1}, 0, false, 69},
-	{56, "Improved Bow", EntityType::archery_range, 60, Resources(80, 140, 0, 0), 3, 0xf55, {55,102,-1,-1}, 2, true, 51},
-	{57, "Composite Bow", EntityType::archery_range, 100, Resources(100, 180, 0, 0), 3, 0x0777, {56,102,-1,-1}, 2, true, 52},
-	{58, "Ballista", EntityType::siege_workshop, 0, Resources(), 4, 0xa1a, {53,103,-1,-1}, 2, false, 53},
-	{59, "Chariot Archer", EntityType::archery_range, 0, Resources(), 3, 0x2ed, {55,102,28,-1}, 3, false, 54},
-	{60, "Horse Archer", EntityType::archery_range, 0, Resources(), 4, 0xfac, {55,103,-1,-1}, 2, false, 55},
-	{61, "Elephant Archer", EntityType::archery_range, 0, Resources(), 4, 0x161, {55,103,-1,-1}, 2, false, 56},
+	{56, "Improved Bow", EntityType::archery_range, 60, Resources(80, 140, 0, 0), 3, 0xff55, {55,102,-1,-1}, 2, true, 51},
+	{57, "Composite Bow", EntityType::archery_range, 100, Resources(100, 180, 0, 0), 3, 0xc755, {56,102,-1,-1}, 2, true, 52},
+	{58, "Ballista", EntityType::siege_workshop, 0, Resources(), 4, 0xfa1a, {53,103,-1,-1}, 2, false, 53},
+	{59, "Chariot Archer", EntityType::archery_range, 0, Resources(), 3, 0x42ed, {55,102,28,-1}, 3, false, 54},
+	{60, "Horse Archer", EntityType::archery_range, 0, Resources(), 4, 0xefac, {55,103,-1,-1}, 2, false, 55},
+	{61, "Elephant Archer", EntityType::archery_range, 0, Resources(), 4, 0x2161, {55,103,-1,-1}, 2, false, 56},
 	{62, "Barracks", none, 0, Resources(), 1, civ_all, {-1,-1,-1,-1}, 0, false, 69},
 	{63, "Axe", EntityType::barracks, 40, Resources(0, 100, 0, 0), 2, civ_all, {62,101,-1,-1}, 2, true, 45},
 	{64, "Short Sword", EntityType::barracks, 50, Resources(0, 120, 50, 0), 3, civ_all, {63,102,-1,-1}, 2, true, 46},
-	{65, "Broad Sword", EntityType::barracks, 80, Resources(0, 140, 50, 0), 3, 0xbfc, {64,102,-1,-1}, 2, true, 47},
-	{66, "Long Sword", EntityType::barracks, 90, Resources(0, 160, 50, 0), 4, 0x09de, {65,103,-1,-1}, 2, true, 48},
+	{65, "Broad Sword", EntityType::barracks, 80, Resources(0, 140, 50, 0), 3, 0xfbfc, {64,102,-1,-1}, 2, true, 47},
+	{66, "Long Sword", EntityType::barracks, 90, Resources(0, 160, 50, 0), 4, 0x39dc, {65,103,-1,-1}, 2, true, 48},
 	{67, "Stable", none, 0, Resources(), 2, civ_all, {-1,-1,-1,-1}, 0, false, 69},
-	{68, "Chariot", EntityType::stable, 0, Resources(), 3, 0x2ed, {67,102,28,-1}, 3, false, 54},
-	{69, "Cavalry", EntityType::stable, 0, Resources(), 3, 0xf7e, {67,102,-1,-1}, 2, false, 55},
-	{70, "War Elephant", EntityType::stable, 0, Resources(), 4, 0x1e1, {67,103,-1,-1}, 2, false, 56},
-	{71, "Heavy Cavalry", EntityType::stable, 90, Resources(0, 350, 125, 0), 4, 0xf0a, {67,103,-1,-1}, 2, true, 57},
-	{72, "Academy", none, 0, Resources(), 3, 0xeff, {-1,-1,-1,-1}, 0, false, 69},
-	{73, "Phalanx", EntityType::academy, 90, Resources(0, 300, 100, 0), 4, 0x4f2, {72,103,-1,-1}, 2, true, 61},
+	{68, "Chariot", EntityType::stable, 0, Resources(), 3, 0x52ed, {67,102,28,-1}, 3, false, 54},
+	{69, "Cavalry", EntityType::stable, 0, Resources(), 3, 0xff7e, {67,102,-1,-1}, 2, false, 55},
+	{70, "War Elephant", EntityType::stable, 0, Resources(), 4, 0xe1e1, {67,103,-1,-1}, 2, false, 56},
+	{71, "Heavy Cavalry", EntityType::stable, 90, Resources(0, 350, 125, 0), 4, 0xef0a, {67,103,-1,-1}, 2, true, 57},
+	{72, "Academy", none, 0, Resources(), 3, 0xfeff, {-1,-1,-1,-1}, 0, false, 69},
+	{73, "Phalanx", EntityType::academy, 90, Resources(0, 300, 100, 0), 4, 0xf4f2, {72,103,-1,-1}, 2, true, 61},
 	{74, "Tool Age buildings", none, 0, Resources(), 1, civ_all, {0,10,39,62}, 2, false, 0},
 	{75, "Bronze Age buildings", none, 0, Resources(), 2, civ_all, {26,55,67,-1}, 2, false, 0},
 	{76, "Iron Age buildings", none, 0, Resources(), 3, civ_all, {17,33,53,72}, 2, false, 0},
-	{77, "Legion", EntityType::barracks, 150, Resources(0, 1400, 600, 0), 4, 0x94c, {66,20,103,-1}, 3, true, 80},
-	{78, "Cataphract", EntityType::stable, 150, Resources(0, 2000, 850, 0), 4, 0xf08, {71,52,103,-1}, 3, true, 85},
-	{79, "Centurion", EntityType::academy, 150, Resources(0, 1800, 700, 0), 4, 0x05f2, {73,113,103,-1}, 3, true, 81},
-	{80, "Irrigation", EntityType::market, 100, Resources(100, 300, 0, 0), 4, civ_all, {31,103,-1,-1}, 2, true, 91},
+	{77, "Legion", EntityType::barracks, 150, Resources(0, 1400, 600, 0), 4, 0x194c, {66,20,103,-1}, 3, true, 80},
+	{78, "Cataphract", EntityType::stable, 150, Resources(0, 2000, 850, 0), 4, 0x8f08, {71,52,103,-1}, 3, true, 85},
+	{79, "Centurion", EntityType::academy, 150, Resources(0, 1800, 700, 0), 4, 0xb4f2, {73,113,103,-1}, 3, true, 81},
+	{80, "Irrigation", EntityType::market, 100, Resources(100, 300, 0, 0), 4, 0xaeff, {31,103,-1,-1}, 2, true, 91},
 	{81, "Domestication", EntityType::market, 40, Resources(50, 200, 0, 0), 2, civ_all, {26,101,-1,-1}, 2, true, 90},
 	{88, "Enable Granary", none, 0, Resources(), 1, civ_all, {105,-1,-1,-1}, 1, false, 0},
 	{89, "Enable Storage Pit", none, 0, Resources(), 1, civ_all, {105,-1,-1,-1}, 1, false, 0},
 	{90, "Enable Dock", none, 0, Resources(), 1, civ_all, {105,-1,-1,-1}, 1, false, 0},
 	{91, "Enable Barracks", none, 0, Resources(), 1, civ_all, {105,-1,-1,-1}, 1, false, 0},
-	{92, "Enable Academy", none, 0, Resources(), 3, 0xeff, {102,67,-1,-1}, 2, false, 0},
+	{92, "Enable Academy", none, 0, Resources(), 3, 0xfeff, {102,67,-1,-1}, 2, false, 0},
 	{93, "Enable Government Center", none, 0, Resources(), 3, civ_all, {102,26,-1,-1}, 2, false, 0},
 	{94, "Enable Market", none, 0, Resources(), 2, civ_all, {101,10,-1,-1}, 2, false, 0},
 	{95, "Enable Archery Range", none, 0, Resources(), 2, civ_all, {101,62,-1,-1}, 2, false, 0},
 	{96, "Enable Siege Workshop", none, 0, Resources(), 3, civ_all, {102,55,-1,-1}, 2, false, 0},
 	{97, "Enable Stable", none, 0, Resources(), 2, civ_all, {101,62,-1,-1}, 2, false, 0},
-	{98, "Enable Temple", none, 0, Resources(), 3, civ_all, {102,26,-1,-1}, 2, false, 0},
+	{98, "Enable Temple", none, 0, Resources(), 3, 0x7fff, {102,26,-1,-1}, 2, false, 0},
 	{100, "Stone Age", none, 0, Resources(), 1, civ_all, {-1,-1,-1,-1}, 0, false, 70},
 	{101, "Tool Age", EntityType::town_center, 120, Resources(0, 500, 0, 0), 1, civ_all, {74,100,-1,-1}, 2, true, 65},
 	{102, "Bronze Age", EntityType::town_center, 140, Resources(0, 800, 0, 0), 2, civ_all, {75,101,-1,-1}, 2, true, 66},
 	{103, "Iron Age", EntityType::town_center, 160, Resources(0, 1000, 800, 0), 3, civ_all, {76,102,-1,-1}, 2, true, 67},
 	{105, "Stone buildings", none, 0, Resources(), 1, civ_all, {-1,-1,-1,-1}, 0, false, 0},
-	{106, "Ballistics", EntityType::government_center, 60, Resources(0, 200, 50, 0), 4, 0x0cff, {33,103,-1,-1}, 2, true, 53},
+	{106, "Ballistics", EntityType::government_center, 60, Resources(0, 200, 50, 0), 4, 0xfcff, {33,103,-1,-1}, 2, true, 53},
 	{107, "Woodworking", EntityType::market, 60, Resources(75, 120, 0, 0), 2, civ_all, {26,101,-1,-1}, 2, true, 76},
 	{108, "Gold Mining", EntityType::market, 50, Resources(100, 120, 0, 0), 2, civ_all, {26,101,-1,-1}, 2, true, 74},
 	{109, "Stone Mining", EntityType::market, 30, Resources(0, 100, 0, 50), 2, civ_all, {26,101,-1,-1}, 2, true, 17},
-	{110, "Craftsmanship", EntityType::market, 100, Resources(200, 240, 0, 0), 4, 0x0e7f, {32,103,-1,-1}, 2, true, 73},
-	{111, "Siegecraft", EntityType::market, 60, Resources(0, 190, 0, 100), 4, 0x0cbe, {109,103,-1,-1}, 2, true, 60},
-	{112, "Architecture", EntityType::government_center, 50, Resources(175, 150, 0, 0), 3, 0x0fb7, {33,102,-1,-1}, 2, true, 75},
-	{113, "Aristocracy", EntityType::government_center, 60, Resources(0, 175, 150, 0), 4, 0x04f7, {33,103,-1,-1}, 2, true, 71},
+	{110, "Craftsmanship", EntityType::market, 100, Resources(200, 240, 0, 0), 4, 0x3e7f, {32,103,-1,-1}, 2, true, 73},
+	{111, "Siegecraft", EntityType::market, 60, Resources(0, 190, 0, 100), 4, 0x5cbe, {109,103,-1,-1}, 2, true, 60},
+	{112, "Architecture", EntityType::government_center, 50, Resources(175, 150, 0, 0), 3, 0xffb7, {33,102,-1,-1}, 2, true, 75},
+	{113, "Aristocracy", EntityType::government_center, 60, Resources(0, 175, 150, 0), 4, 0xb4f7, {33,103,-1,-1}, 2, true, 71},
 	{114, "Writing", EntityType::government_center, 60, Resources(0, 200, 75, 0), 3, civ_all, {33,102,-1,-1}, 2, true, 4},
 	{115, "Town Center rebuild", none, 0, Resources(), 3, civ_all, {33,-1,-1,-1}, 1, false, 0},
 	{116, "Wonder", none, 0, Resources(), 4, civ_all, {103,-1,-1,-1}, 1, false, 0},
-	{117, "Iron Shield", EntityType::storage_pit, 75, Resources(0, 200, 320, 0), 4, 0x077b, {103,47,-1,-1}, 2, true, 58},
+	{117, "Iron Shield", EntityType::storage_pit, 75, Resources(0, 200, 320, 0), 4, 0xf772, {103,47,-1,-1}, 2, true, 58},
+	// Rise of Rome (1998) expansion techs 118..126
+	{118, "Fire Galley", EntityType::dock, 0, Resources(), 4, 0x62ac, {0,103,5,-1}, 3, false, 0},
+	{119, "Medicine", EntityType::temple, 50, Resources(0, 0, 150, 0), 4, 0x3bdf, {17,103,-1,-1}, 2, true, 97},
+	{120, "Martyrdom", EntityType::temple, 100, Resources(0, 0, 600, 0), 4, 0x3bcd, {17,103,-1,-1}, 2, true, 95},
+	{121, "Logistics", EntityType::government_center, 60, Resources(0, 180, 100, 0), 3, 0xbfff, {33,102,-1,-1}, 2, true, 96},
+	{122, "Tower Shield", EntityType::storage_pit, 100, Resources(0, 250, 400, 0), 4, 0xb372, {103,47,117,-1}, 3, true, 98},
+	{123, "Slinger", EntityType::barracks, 0, Resources(), 2, 0xffd7, {101,-1,-1,-1}, 1, false, 0},
+	{124, "Camel Rider", EntityType::stable, 0, Resources(), 3, 0x63fd, {102,-1,-1,-1}, 1, false, 0},
+	{125, "Armored Elephant", EntityType::stable, 150, Resources(0, 1000, 1200, 0), 4, 0xe160, {67,70,103,117}, 4, true, 99},
+	{126, "Scythe Chariot", EntityType::stable, 150, Resources(1200, 0, 800, 0), 4, 0x52e5, {67,68,103,34}, 4, true, 100},
 };
 
 static const std::vector<TrainRule> trains {
@@ -123,37 +138,42 @@ static const std::vector<TrainRule> trains {
 	{EntityType::melee1, EntityType::barracks, -1, 1, civ_all},
 	{EntityType::axeman, EntityType::barracks, 63, 2, civ_all},
 	{EntityType::short_swordsman, EntityType::barracks, 64, 3, civ_all},
-	{EntityType::broad_swordsman, EntityType::barracks, 65, 3, 0xbfc},
-	{EntityType::long_swordsman, EntityType::barracks, 66, 4, 0x09de},
-	{EntityType::legion, EntityType::barracks, 77, 4, 0x94c},
+	{EntityType::broad_swordsman, EntityType::barracks, 65, 3, 0xfbfc},
+	{EntityType::long_swordsman, EntityType::barracks, 66, 4, 0x39dc},
+	{EntityType::legion, EntityType::barracks, 77, 4, 0x194c},
+	{EntityType::slinger, EntityType::barracks, 123, 2, 0xffd7},
 	{EntityType::bowman, EntityType::archery_range, -1, 2, civ_all},
-	{EntityType::improved_bowman, EntityType::archery_range, 56, 3, 0xf55},
-	{EntityType::composite_bowman, EntityType::archery_range, 57, 3, 0x0777},
-	{EntityType::chariot_archer, EntityType::archery_range, 59, 3, 0x2ed},
-	{EntityType::horse_archer, EntityType::archery_range, 60, 4, 0xfac},
-	{EntityType::heavy_horse_archer, EntityType::archery_range, 38, 4, 0x7a0},
-	{EntityType::elephant_archer, EntityType::archery_range, 61, 4, 0x161},
+	{EntityType::improved_bowman, EntityType::archery_range, 56, 3, 0xff55},
+	{EntityType::composite_bowman, EntityType::archery_range, 57, 3, 0xc755},
+	{EntityType::chariot_archer, EntityType::archery_range, 59, 3, 0x42ed},
+	{EntityType::horse_archer, EntityType::archery_range, 60, 4, 0xefac},
+	{EntityType::heavy_horse_archer, EntityType::archery_range, 38, 4, 0xc7a0},
+	{EntityType::elephant_archer, EntityType::archery_range, 61, 4, 0x2161},
 	{EntityType::scout, EntityType::stable, -1, 2, civ_all},
-	{EntityType::chariot, EntityType::stable, 68, 3, 0x2ed},
-	{EntityType::cavalry, EntityType::stable, 69, 3, 0xf7e},
-	{EntityType::heavy_cavalry, EntityType::stable, 71, 4, 0xf0a},
-	{EntityType::cataphract, EntityType::stable, 78, 4, 0xf08},
-	{EntityType::war_elephant, EntityType::stable, 70, 4, 0x1e1},
-	{EntityType::hoplite, EntityType::academy, -1, 3, 0xeff},
-	{EntityType::phalanx, EntityType::academy, 73, 4, 0x4f2},
-	{EntityType::centurion, EntityType::academy, 79, 4, 0x05f2},
+	{EntityType::chariot, EntityType::stable, 68, 3, 0x52ed},
+	{EntityType::scythe_chariot, EntityType::stable, 126, 4, 0x52e5},
+	{EntityType::camel_rider, EntityType::stable, 124, 3, 0x63fd},
+	{EntityType::cavalry, EntityType::stable, 69, 3, 0xff7e},
+	{EntityType::heavy_cavalry, EntityType::stable, 71, 4, 0xef0a},
+	{EntityType::cataphract, EntityType::stable, 78, 4, 0x8f08},
+	{EntityType::war_elephant, EntityType::stable, 70, 4, 0xe1e1},
+	{EntityType::armored_elephant, EntityType::stable, 125, 4, 0xe160},
+	{EntityType::hoplite, EntityType::academy, -1, 3, 0xfeff},
+	{EntityType::phalanx, EntityType::academy, 73, 4, 0xf4f2},
+	{EntityType::centurion, EntityType::academy, 79, 4, 0xb4f2},
 	{EntityType::stone_thrower, EntityType::siege_workshop, -1, 3, civ_all},
-	{EntityType::catapult, EntityType::siege_workshop, 54, 4, 0x3be},
-	{EntityType::heavy_catapult, EntityType::siege_workshop, 36, 4, 0x0be},
-	{EntityType::ballista, EntityType::siege_workshop, 58, 4, 0xa1a},
-	{EntityType::helepolis, EntityType::siege_workshop, 27, 4, 0x0a9a},
-	{EntityType::priest, EntityType::temple, -1, 3, civ_all},
-	{EntityType::fishing_ship, EntityType::dock, -1, 1, civ_all},
-	{EntityType::trade_ship, EntityType::dock, 6, 3, 0xf7f},
+	{EntityType::catapult, EntityType::siege_workshop, 54, 4, 0x53be},
+	{EntityType::heavy_catapult, EntityType::siege_workshop, 36, 4, 0x50be},
+	{EntityType::ballista, EntityType::siege_workshop, 58, 4, 0xfa1a},
+	{EntityType::helepolis, EntityType::siege_workshop, 27, 4, 0x3a1a},
+	{EntityType::priest, EntityType::temple, -1, 3, 0x7fff},
+	{EntityType::fishing_ship, EntityType::dock, 4, 3, 0xffdf},
+	{EntityType::trade_ship, EntityType::dock, 6, 3, civ_all},
 	{EntityType::transport_ship, EntityType::dock, 1, 2, civ_all},
 	{EntityType::scout_ship, EntityType::dock, 3, 2, civ_all},
 	{EntityType::war_galley, EntityType::dock, 5, 3, civ_all},
-	{EntityType::trireme, EntityType::dock, 7, 4, 0xddb},
+	{EntityType::trireme, EntityType::dock, 7, 4, 0xfddb},
+	{EntityType::fire_galley, EntityType::dock, 118, 4, 0x62ac},
 };
 
 static const std::vector<BuildRule> builds {
@@ -167,14 +187,14 @@ static const std::vector<BuildRule> builds {
 	{EntityType::stable, 97, 2, civ_all, EntityType::barracks},
 	{EntityType::farm, 26, 2, civ_all, EntityType::max},
 	{EntityType::market, 94, 2, civ_all, EntityType::granary},
-	{EntityType::academy, 92, 3, 0xeff, EntityType::stable},
+	{EntityType::academy, 92, 3, 0xfeff, EntityType::stable},
 	{EntityType::siege_workshop, 96, 3, civ_all, EntityType::archery_range},
-	{EntityType::temple, 98, 3, civ_all, EntityType::market},
+	{EntityType::temple, 98, 3, 0x7fff, EntityType::market},
 	{EntityType::government_center, 93, 3, civ_all, EntityType::market},
 	{EntityType::watch_tower, 16, 2, civ_all, EntityType::granary},
 	{EntityType::sentry_tower, 12, 3, civ_all, EntityType::granary},
-	{EntityType::guard_tower, 15, 4, 0xbef, EntityType::granary},
-	{EntityType::ballista_tower, 2, 4, 0x8ef, EntityType::granary},
+	{EntityType::guard_tower, 15, 4, 0xebef, EntityType::granary},
+	{EntityType::ballista_tower, 2, 4, 0xe8ef, EntityType::granary},
 	{EntityType::wall, -1, 2, civ_all, EntityType::granary},
 	{EntityType::stone_wall, 11, 2, civ_all, EntityType::granary},
 	{EntityType::fortified_wall, 13, 3, civ_all, EntityType::granary},
@@ -261,8 +281,221 @@ const char *tech_description(unsigned id) {
 	case 113: return "Academy units move +25% faster";
 	case 114: return "Shares line of sight with allies";
 	case 117: return "+1 pierce armor";
+	case 118: return "Enables Fire Galley";
+	case 119: return "Priests heal +2x faster";
+	case 120: return "Priests sacrifice to instantly convert target";
+	case 121: return "Barracks units take 1/2 population";
+	case 122: return "+1 pierce armor (total +3)";
+	case 123: return "Enables Slinger at Barracks";
+	case 124: return "Enables Camel Rider at Stable";
+	case 125: return "Upgrades War Elephant to Armored Elephant";
+	case 126: return "Upgrades Chariot to Scythe Chariot";
 	default: return "";
 	}
+}
+
+static const char *const civ_bonus_lines[16][3] = {
+	{ "Chariot/Ch.Archer +33% HP", "Priests +3 range & LOS", "Gold Miners +20% gather" },
+	{ "Academy units +30% speed", "Warships +30% speed", "" },
+	{ "Walls & Towers 2x HP", "Stone Miners +20% gather", "Priests recharge faster" },
+	{ "Villagers +30% speed", "Archers fire +25% faster", "" },
+	{ "All ships -30% cost", "Composite Bow +2 range/LOS", "Farms +60 food" },
+	{ "Catapult line 2x HP", "Archers +1 attack", "Warships +4 range & LOS" },
+	{ "Elephants -25% cost", "Woodcutters +30% gather", "" },
+	{ "Villagers +15 HP (40)", "Farms +250 food (2x)", "Catapults fire +30% faster" },
+	{ "Elephants +50% speed", "Hunters +30% gather", "Farms -75 food" },
+	{ "Villagers cost 35 food", "Walls 2x HP", "" },
+	{ "Cavalry/HorseArch -25% cost", "Ships +30% HP", "Villagers +30% speed" },
+	{ "Long Sword & Legion +80 HP", "Towers +2 range & LOS", "Priests -30% cost" },
+	{ "Buildings -15% (not Wonder)", "Towers -50% cost", "Swordsmen attack faster" },
+	{ "Elephants & Academy +25% HP", "Transports +30% speed", "Fire Galley +25% attack" },
+	{ "Villagers 75f, +20% work", "Camel Riders +25% speed", "Free Tribute (0% tax)" },
+	{ "Siege units -50% cost", "Non-Priest units +2 LOS", "4x conversion resistance" },
+};
+
+const char *civ_bonus_line(unsigned civ, unsigned line) {
+	if (civ >= 16 || line >= 3)
+		return "";
+	return civ_bonus_lines[civ][line];
+}
+
+const char *civ_bonus_summary(unsigned civ) {
+	static const char *const summaries[16] = {
+		"Egyptian: Chariots +33% HP; Priests +3 range/LOS; Gold +20% gather",
+		"Greek: Academy units & Warships +30% speed",
+		"Babylonian: Walls & Towers 2x HP; Stone +20% gather; Priests faster recharge",
+		"Assyrian: Villagers +30% speed; Archers fire +25% faster",
+		"Minoan: Ships -30% cost; Composite Bowman +2 range/LOS; Farms +60 food",
+		"Hittite: Catapults 2x HP; Archers +1 attack; Warships +4 range/LOS",
+		"Phoenician: Elephants -25% cost; Woodcutters +30% gather",
+		"Sumerian: Villagers +15 HP; Farms 2x food; Catapults fire +30% faster",
+		"Persian: Elephants +50% speed; Hunters +30% gather; Farms -75 food",
+		"Shang: Villagers 35 food (-30%); Walls 2x HP",
+		"Yamato: Cavalry/Chariot/Horse Archer -25% cost; Ships +30% HP; Villagers +30% speed",
+		"Choson: Long Sword/Legion +80 HP; Towers +2 range/LOS; Priests -30% cost",
+		"Roman: Buildings -15% cost (not Wonder); Towers -50% cost; Swordsmen attack faster",
+		"Carthaginian: Elephants & Academy +25% HP; Transports +30% speed; Fire Galley +25% atk",
+		"Palmyran: Villagers 75f, +20% work, +1 armor; Camels +25% speed; Free Tribute",
+		"Macedonian: Siege -50% cost; Non-Priests +2 LOS; 4x conversion resistance",
+	};
+	return civ < 16 ? summaries[civ] : "";
+}
+
+static Resources scale_res(Resources r, float mult) {
+	r.wood = (unsigned)std::lround(r.wood * mult);
+	r.food = (unsigned)std::lround(r.food * mult);
+	r.gold = (unsigned)std::lround(r.gold * mult);
+	r.stone = (unsigned)std::lround(r.stone * mult);
+	return r;
+}
+
+static bool is_archer_unit(EntityType t) {
+	return t >= EntityType::bowman && t <= EntityType::elephant_archer;
+}
+
+static bool is_warship_unit(EntityType t) {
+	return t == EntityType::scout_ship || t == EntityType::war_galley
+		|| t == EntityType::trireme || t == EntityType::fire_galley;
+}
+
+static bool is_catapult_unit(EntityType t) {
+	return t == EntityType::stone_thrower || t == EntityType::catapult || t == EntityType::heavy_catapult;
+}
+
+static bool is_academy_unit(EntityType t) {
+	return t == EntityType::hoplite || t == EntityType::phalanx || t == EntityType::centurion;
+}
+
+static bool is_elephant_unit(EntityType t) {
+	return t == EntityType::war_elephant || t == EntityType::armored_elephant || t == EntityType::elephant_archer;
+}
+
+Resources civ_unit_cost(unsigned civ, EntityType unit) {
+	Resources c = entity_info.at((unsigned)unit).cost;
+	switch (civ) {
+	case 4: // Minoan: ships -30%
+		if (is_boat(unit)) return scale_res(c, 0.70f);
+		break;
+	case 6: // Phoenician: elephants -25%
+		if (is_elephant_unit(unit)) return scale_res(c, 0.75f);
+		break;
+	case 9: // Shang: villagers 35 food
+		if (unit == EntityType::villager) { c.food = 35; return c; }
+		break;
+	case 10: // Yamato: cavalry/scout/chariot/horse archer -25%
+		if (unit == EntityType::scout || unit == EntityType::cavalry || unit == EntityType::heavy_cavalry
+			|| unit == EntityType::cataphract || unit == EntityType::chariot || unit == EntityType::scythe_chariot
+			|| unit == EntityType::horse_archer || unit == EntityType::heavy_horse_archer || unit == EntityType::camel_rider)
+			return scale_res(c, 0.75f);
+		break;
+	case 11: // Choson: priests -30% (0.68x -> 85g)
+		if (unit == EntityType::priest) return scale_res(c, 0.68f);
+		break;
+	case 14: // Palmyran: villagers 75 food (1.5x)
+		if (unit == EntityType::villager) { c.food = 75; return c; }
+		break;
+	case 15: // Macedonian: siege workshop -50%
+		if (is_catapult_unit(unit) || unit == EntityType::ballista || unit == EntityType::helepolis)
+			return scale_res(c, 0.50f);
+		break;
+	default:
+		break;
+	}
+	return c;
+}
+
+Resources civ_building_cost(unsigned civ, EntityType building) {
+	Resources c = entity_info.at((unsigned)building).cost;
+	if (civ == 12) { // Roman
+		if (is_tower(building))
+			return scale_res(c, 0.50f);
+		if (building != EntityType::wonder && !is_wall(building))
+			return scale_res(c, 0.85f);
+	}
+	return c;
+}
+
+unsigned civ_unit_maxhp(unsigned civ, EntityType type, unsigned base_hp) {
+	switch (civ) {
+	case 0: // Egyptian: chariots +33% HP
+		if (type == EntityType::chariot || type == EntityType::scythe_chariot || type == EntityType::chariot_archer)
+			return (unsigned)std::lround(base_hp * 1.33f);
+		break;
+	case 2: // Babylonian: walls & towers 2x HP
+		if (is_wall(type) || is_tower(type))
+			return base_hp * 2u;
+		break;
+	case 5: // Hittite: catapults 2x HP
+		if (is_catapult_unit(type))
+			return base_hp * 2u;
+		break;
+	case 7: // Sumerian: villagers +15 HP
+		if (is_worker(type))
+			return base_hp + 15u;
+		break;
+	case 9: // Shang: walls 2x HP
+		if (is_wall(type))
+			return base_hp * 2u;
+		break;
+	case 10: // Yamato: ships +30% HP
+		if (is_boat(type))
+			return (unsigned)std::lround(base_hp * 1.30f);
+		break;
+	case 11: // Choson: Long Swordsman & Legion +80 HP
+		if (type == EntityType::long_swordsman || type == EntityType::legion)
+			return base_hp + 80u;
+		break;
+	case 13: // Carthaginian: elephants & academy +25% HP
+		if (is_elephant_unit(type) || is_academy_unit(type))
+			return (unsigned)std::lround(base_hp * 1.25f);
+		break;
+	default:
+		break;
+	}
+	return base_hp;
+}
+
+float civ_speed_mult(unsigned civ, EntityType type) {
+	switch (civ) {
+	case 1: // Greek: academy & warships +30%
+		if (is_academy_unit(type) || is_warship_unit(type)) return 1.30f;
+		break;
+	case 3: // Assyrian: villagers +30%
+	case 10: // Yamato: villagers +30%
+		if (is_worker(type)) return 1.30f;
+		break;
+	case 8: // Persian: elephants +50%
+		if (is_elephant_unit(type)) return 1.50f;
+		break;
+	case 13: // Carthaginian: transports +30%
+		if (type == EntityType::transport_ship) return 1.30f;
+		break;
+	case 14: // Palmyran: camel riders +25%
+		if (type == EntityType::camel_rider) return 1.25f;
+		break;
+	default:
+		break;
+	}
+	return 1.0f;
+}
+
+float civ_gather_mult(unsigned civ, EntityType resource) {
+	switch (civ) {
+	case 0: // Egyptian: gold +20%
+		if (resource == EntityType::gold) return 1.20f;
+		break;
+	case 2: // Babylonian: stone +20%
+		if (resource == EntityType::stone) return 1.20f;
+		break;
+	case 6: // Phoenician: wood +30%
+		if (is_tree(resource)) return 1.30f;
+		break;
+	case 14: // Palmyran: all villagers work +20% faster
+		return 1.20f;
+	default:
+		break;
+	}
+	return 1.0f;
 }
 
 unsigned farm_max_food(const uint32_t *techs) {
@@ -275,12 +508,57 @@ unsigned farm_max_food(const uint32_t *techs) {
 	return total;
 }
 
+unsigned civ_farm_food(unsigned civ, const uint32_t *techs) {
+	int total = (int)farm_max_food(techs);
+	if (civ == 4) total += 60;       // Minoan
+	else if (civ == 7) total += 250; // Sumerian
+	else if (civ == 8) total -= 75;  // Persian
+	return (unsigned)std::max(50, total);
+}
+
+unsigned civ_attack_bonus(unsigned civ, EntityType type) {
+	if (civ == 5 && is_archer_unit(type)) // Hittite: +1 archer attack
+		return 1u;
+	if (civ == 13 && type == EntityType::fire_galley) // Carthaginian: +25% fire galley attack
+		return 6u;
+	return 0u;
+}
+
+float civ_reload_mult(unsigned civ, EntityType type) {
+	if (civ == 3 && is_archer_unit(type)) // Assyrian: archers fire faster
+		return 0.78f;
+	if (civ == 7 && is_catapult_unit(type)) // Sumerian: catapults fire faster
+		return 0.70f;
+	if (civ == 12 && (type == EntityType::short_swordsman || type == EntityType::broad_swordsman
+		|| type == EntityType::long_swordsman || type == EntityType::legion)) // Roman: swordsmen attack faster
+		return 0.80f;
+	return 1.0f;
+}
+
+float civ_range_bonus(unsigned civ, EntityType type) {
+	if (civ == 0 && type == EntityType::priest) return 3.0f;
+	if (civ == 4 && type == EntityType::composite_bowman) return 2.0f;
+	if (civ == 5 && is_warship_unit(type)) return 4.0f;
+	if (civ == 11 && is_tower(type)) return 2.0f;
+	return 0.0f;
+}
+
+int civ_los_bonus(unsigned civ, EntityType type) {
+	int bonus = 0;
+	if (civ == 0 && type == EntityType::priest) bonus += 3;
+	if (civ == 4 && type == EntityType::composite_bowman) bonus += 2;
+	if (civ == 5 && is_warship_unit(type)) bonus += 4;
+	if (civ == 11 && is_tower(type)) bonus += 2;
+	if (civ == 15 && !is_building(type) && !is_resource(type) && type != EntityType::priest) bonus += 2;
+	return bonus;
+}
+
 const std::vector<TechInfo> &all_techs() { return techs; }
 const std::vector<TrainRule> &train_rules() { return trains; }
 const std::vector<BuildRule> &build_rules() { return builds; }
 
 bool civ_allows(uint16_t mask, unsigned civ) {
-	if (civ >= 12)
+	if (civ >= 16)
 		return false;
 	return (mask & (1u << civ)) != 0;
 }
@@ -322,6 +600,8 @@ static bool prereqs_met(const uint32_t *techs, const TechInfo &t) {
 }
 
 bool can_build(unsigned civ, unsigned age, const uint32_t *techs, EntityType building, bool has_required) {
+	if (is_superseded_building(building, techs))
+		return false;
 	for (const BuildRule &r : builds) {
 		if (r.building != building)
 			continue;
@@ -337,6 +617,8 @@ bool can_build(unsigned civ, unsigned age, const uint32_t *techs, EntityType bui
 }
 
 bool can_train(unsigned civ, unsigned age, const uint32_t *techs, EntityType building, EntityType unit) {
+	if (is_superseded_unit(unit, techs))
+		return false;
 	for (const TrainRule &r : trains) {
 		if (r.unit != unit)
 			continue;
@@ -374,6 +656,8 @@ const char *research_block(unsigned civ, unsigned age, const uint32_t *techs, En
 }
 
 const char *train_block(unsigned civ, unsigned age, const uint32_t *techs, EntityType building, EntityType unit, unsigned pop, unsigned pop_cap) {
+	if (is_superseded_unit(unit, techs))
+		return "Replaced by upgrade";
 	for (const TrainRule &r : trains) {
 		if (r.unit != unit)
 			continue;
@@ -393,6 +677,8 @@ const char *train_block(unsigned civ, unsigned age, const uint32_t *techs, Entit
 }
 
 const char *build_block(unsigned civ, unsigned age, const uint32_t *techs, EntityType building, bool has_required) {
+	if (is_superseded_building(building, techs))
+		return "Replaced by upgrade";
 	for (const BuildRule &r : builds) {
 		if (r.building != building)
 			continue;
@@ -428,6 +714,8 @@ EntityType upgrade_unit(EntityType from, unsigned tech) {
 	case 27: return from == EntityType::ballista ? EntityType::helepolis : from;
 	case 5: return from == EntityType::scout_ship ? EntityType::war_galley : from;
 	case 7: return from == EntityType::war_galley ? EntityType::trireme : from;
+	case 125: return from == EntityType::war_elephant ? EntityType::armored_elephant : from;
+	case 126: return from == EntityType::chariot ? EntityType::scythe_chariot : from;
 	default: return from;
 	}
 }
@@ -442,6 +730,24 @@ EntityType upgrade_building(EntityType from, unsigned tech) {
 	case 14: return from == EntityType::stone_wall || from == EntityType::fortified_wall ? EntityType::fortified_wall : from;
 	default: return from;
 	}
+}
+
+bool is_superseded_unit(EntityType unit, const uint32_t *techs) {
+	if (!techs)
+		return false;
+	for (const TechInfo &t : all_techs())
+		if (tech_known(techs, t.id) && upgrade_unit(unit, t.id) != unit)
+			return true;
+	return false;
+}
+
+bool is_superseded_building(EntityType building, const uint32_t *techs) {
+	if (!techs)
+		return false;
+	for (const TechInfo &t : all_techs())
+		if (tech_known(techs, t.id) && upgrade_building(building, t.id) != building)
+			return true;
+	return false;
 }
 
 unsigned age_tech(unsigned age) {

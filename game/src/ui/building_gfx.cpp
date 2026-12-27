@@ -2,12 +2,14 @@
 
 namespace aoe {
 
-static constexpr unsigned civ_count = 12;
+static constexpr unsigned civ_count = 16;
 
-// Egyptian, Greek, Babylonian, Assyrian, Minoan, Hittite, Phoenician, Sumerian, Persian, Shang, Yamato, Choson
-static const unsigned civ_culture[civ_count] = { 0, 1, 2, 0, 1, 2, 1, 0, 2, 3, 3, 3 };
+// Egyptian, Greek, Babylonian, Assyrian, Minoan, Hittite, Phoenician, Sumerian,
+// Persian, Shang, Yamato, Choson, Roman, Carthaginian, Palmyran, Macedonian
+// Cultures: 0=Egyptian, 1=Greek, 2=Babylonian, 3=East Asian, 4=Roman (uses Roman icon sheet 50721; falls back to Greek buildings when no dedicated Roman SLP)
+static const unsigned civ_culture[civ_count] = { 0, 1, 2, 0, 1, 2, 1, 0, 2, 3, 3, 3, 4, 4, 4, 4 };
 // distance between the Egyptian sprite and the same sprite of another culture
-static const int culture_offset[4] = { 0, 44, 144, 88 };
+static const int culture_offset[5] = { 0, 44, 144, 88, 44 };
 
 std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned age, double seconds, unsigned wall_facet) {
 	const unsigned culture = civ_culture[civ % civ_count];
@@ -185,7 +187,8 @@ std::set<int> building_slps() {
 }
 
 int building_icon_sheet(unsigned civ) {
-	return 50704 + (int)civ_culture[civ % civ_count];
+	unsigned c = civ_culture[civ % civ_count];
+	return 50704 + (int)(c >= 4 ? 1 : c);
 }
 
 unsigned building_icon(EntityType type, unsigned age) {

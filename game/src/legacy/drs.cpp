@@ -24,7 +24,7 @@ struct DrsHdr final {
 	uint32_t listend;
 };
 
-DRS::DRS(const std::string &path) : cf(path.c_str()), items() {
+DRS::DRS(const std::string &path) : cf(path.c_str()), items(), overlay() {
 	ZoneScoped;
 
 	DrsHdr hdr{ 0 };
@@ -67,6 +67,21 @@ DRS::DRS(const std::string &path) : cf(path.c_str()), items() {
 	}
 
 	//printf("items read: %llu\n", (unsigned long long)items.size());
+}
+
+void DRS::set_overlay(const std::string &path) {
+	try {
+		overlay = std::make_unique<DRS>(path);
+	} catch (...) {
+		overlay.reset();
+	}
+}
+
+bool DRS::has(DrsId id) const noexcept {
+	if (overlay && overlay->has(id))
+		return true;
+	DrsItem key{ (uint32_t)id, 0, 0 };
+	return items.find(key) != items.end();
 }
 
 }

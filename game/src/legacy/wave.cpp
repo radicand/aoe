@@ -14,6 +14,8 @@ namespace io {
 
 std::vector<uint8_t> DRS::open_wav(DrsId k) {
 	ZoneScoped;
+	if (overlay && overlay->has(k))
+		return overlay->open_wav(k);
 	uint32_t id = (uint32_t)k;
 	DrsItem key{ id, 0, 0 };
 	auto it = items.find(key);
