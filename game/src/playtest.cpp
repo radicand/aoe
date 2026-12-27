@@ -1471,6 +1471,8 @@ void run_cmd(Engine &e, const std::string &line) {
 			want = EntityType::fish_tuna;
 		else if (kind == "fish_salmon")
 			want = EntityType::fish_salmon;
+		else if (kind == "gazelle" || kind == "hunt")
+			want = EntityType::gazelle;
 		else if (kind != "berries" && kind != "berry") {
 			ack("error gather kind");
 			return;
@@ -1548,11 +1550,13 @@ void run_cmd(Engine &e, const std::string &line) {
 		unsigned me = PlaytestAccess::cv(e).playerindex;
 		const Entity *found = nullptr;
 		for (const Entity &ent : gv.entities) {
-			if (!ent.is_alive())
+			if (!ent.is_alive() && !ent.is_harvestable_carcass())
 				continue;
 			if (kind == "fish_shore" && ent.type == EntityType::fish_shore) { found = &ent; break; }
 			if (kind == "fish_deep" && (ent.type == EntityType::fish_tuna || ent.type == EntityType::fish_salmon)) { found = &ent; break; }
 			if (kind == "farm" && ent.type == EntityType::farm && ent.playerid == me) { found = &ent; break; }
+			if (kind == "gazelle" && ent.type == EntityType::gazelle) { found = &ent; break; }
+			if (kind == "carcass" && ent.is_harvestable_carcass()) { found = &ent; break; }
 		}
 		if (!found) {
 			ack("error focus " + kind);

@@ -20,32 +20,62 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 	std::vector<BldLayer> layers;
 
 	auto shared = [&](int base, int color, unsigned frame) {
-		layers.push_back({base, frame, 0, 0, false});
-		if (color)
-			layers.push_back({color, frame, 0, 0, false});
+		layers.push_back({base, frame, 0, 0, false, false});
+		if (color && !native_pack)
+			layers.push_back({color, frame, 0, 0, false, false});
 	};
 	auto local = [&](int base, int color, unsigned frame) {
 		shared(base + off, color ? color + off : 0, frame);
 	};
 	auto anim = [&](int slp, unsigned frames, double duration, int dx, int dy) {
-		layers.push_back({slp, (unsigned)(seconds / duration) % frames, dx, dy, false});
+		layers.push_back({slp, (unsigned)(seconds / duration) % frames, dx, dy, false, true});
 	};
+
+	const bool tool = age >= 2;
 
 	switch (type) {
 	case EntityType::town_center:
-		if (bronze)
-			local(18, 36, iron ? 2 : 0);
-		else
-			shared(280, 230, age >= 2 ? 2 : 1);
+		if (bronze) {
+			local(18, 36, iron ? (native_pack ? 1 : 2) : 0);
+			if (native_pack) {
+				anim(347, 10, 0.08, 0, -24);
+				anim(491, 12, 0.11, 0, -38);
+			}
+		} else if (native_pack && tool) {
+			shared(9280, 0, 0);
+			anim(347, 10, 0.08, 0, -22);
+			anim(491, 12, 0.11, 0, -36);
+		} else {
+			shared(280, 230, tool ? 2 : 1);
+			if (native_pack) {
+				anim(347, 10, 0.08, 0, -18);
+				anim(491, 12, 0.11, 0, -32);
+			}
+		}
 		break;
 	case EntityType::barracks:
 		if (bronze)
 			local(17, 35, iron);
+		else if (native_pack && tool)
+			shared(9254, 0, 0);
 		else
 			shared(254, 229, 0);
+		if (native_pack)
+			anim(9492, 8, 0.10, -22, -62);
 		break;
 	case EntityType::house:
-		if (age >= 2) {
+		if (native_pack) {
+			if (bronze) {
+				local(21, 40, iron ? 1 : 0);
+				anim(491, 12, 0.13, -6, -42);
+			} else if (tool) {
+				shared(9218, 0, 0);
+				anim(491, 12, 0.13, -4, -38);
+			} else {
+				shared(218, 233, 0);
+				anim(491, 12, 0.13, 2, -32);
+			}
+		} else if (age >= 2) {
 			local(21, 40, age - 2);
 		} else {
 			shared(218, 233, 0);
@@ -54,17 +84,26 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 		}
 		break;
 	case EntityType::granary:
-		local(20, 39, iron);
+		if (native_pack && !tool)
+			shared(9220, 0, 0);
+		else
+			local(20, 39, iron);
 		break;
 	case EntityType::storage_pit:
 		if (bronze)
 			local(26, 45, iron);
+		else if (native_pack && tool)
+			shared(9527, 0, 0);
 		else
 			shared(527, 235, 0);
+		if (native_pack && bronze)
+			anim(491, 12, 0.12, 8, -42);
 		break;
 	case EntityType::dock:
 		if (bronze)
 			local(15, 37, iron);
+		else if (native_pack && !tool)
+			shared(9355, 0, 0);
 		else
 			shared(355, 231, 0);
 		break;
@@ -73,7 +112,7 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 		break;
 	case EntityType::stable:
 		if (bronze)
-			local(28, 47, 0);
+			local(28, 47, iron ? 1 : 0);
 		else
 			shared(609, 0, 0);
 		break;
@@ -87,13 +126,19 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 			shared(500, 234, 0);
 		break;
 	case EntityType::academy:
-		local(16, 34, 0);
+		local(16, 34, iron ? 1 : 0);
 		break;
 	case EntityType::siege_workshop:
-		local(19, 38, 0);
+		local(19, 38, iron ? 1 : 0);
+		if (native_pack)
+			anim(9492, 8, 0.10, -26, -54);
 		break;
 	case EntityType::temple:
 		local(29, 48, iron);
+		if (native_pack) {
+			anim(347, 10, 0.08, -22, -16);
+			anim(491, 12, 0.12, -22, -30);
+		}
 		break;
 	case EntityType::government_center:
 		local(22, 41, iron);
@@ -104,25 +149,31 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 			shared(688, 237, 0);
 		else
 			shared(593, 236, 0);
-		anim(347, 10, 0.05, 0, -78);
-		anim(347, 10, 0.05, 16, -84);
-		anim(347, 10, 0.05, -24, -85);
-		anim(347, 10, 0.05, -9, -94);
+		if (native_pack) {
+			anim(9492, 8, 0.09, 2, -88);
+		} else {
+			anim(347, 10, 0.05, 0, -78);
+			anim(347, 10, 0.05, 16, -84);
+			anim(347, 10, 0.05, -24, -85);
+			anim(347, 10, 0.05, -9, -94);
+		}
 		break;
 	case EntityType::guard_tower:
 	case EntityType::ballista_tower:
-		local(31, 50, 0);
+		local(31, 50, (native_pack && type == EntityType::ballista_tower) ? 1 : 0);
+		if (native_pack)
+			anim(9492, 8, 0.09, 2, -96);
 		break;
 	case EntityType::wall:
-		// the color layer (598) only has blank frames
-		layers.push_back({602, wall_facet, 0, 0, true});
+		if (!native_pack)
+			layers.push_back({602, wall_facet, 0, 0, true, false});
 		shared(599, 0, wall_facet);
 		break;
 	case EntityType::stone_wall:
 	case EntityType::fortified_wall: {
 		const bool medium = type == EntityType::stone_wall;
-		layers.push_back({(medium ? 56 : 57) + off, wall_facet, 0, 0, true});
-		// the base game has no color layer for East Asian walls
+		if (!native_pack)
+			layers.push_back({(medium ? 56 : 57) + off, wall_facet, 0, 0, true, false});
 		local(medium ? 25 : 23, culture == 3 ? 0 : medium ? 44 : 42, wall_facet);
 		break;
 	}

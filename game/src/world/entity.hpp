@@ -159,6 +159,10 @@ public:
 		return state != EntityState::dying && state != EntityState::decaying;
 	}
 
+	constexpr bool is_harvestable_carcass() const noexcept {
+		return is_huntable(type) && state == EntityState::decaying && food_left > 0;
+	}
+
 	bool task_cancel(bool user=false) noexcept;
 
 	bool task_move(float x, float y) noexcept;

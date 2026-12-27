@@ -448,17 +448,24 @@ Entity *WorldView::nearest_gather(float x, float y, EntityType t, EntityType mov
 
 	for (auto it = w.entities.begin(); it != w.entities.end(); ++it) {
 		Entity &e = it->second;
-		if (!e.is_alive())
-			continue;
-		if (is_tree(t) ? (!is_tree(e.type) || is_stump(e.type))
-			: (mover == EntityType::fishing_ship && is_fish(t)) ? !is_fish(e.type)
-			: e.type != t)
-			continue;
+		if (is_huntable(t)) {
+			if (!is_huntable(e.type) || e.food_left == 0 || (!e.is_alive() && !e.is_harvestable_carcass()))
+				continue;
+		} else {
+			if (!e.is_alive())
+				continue;
+			if (is_tree(t) ? (!is_tree(e.type) || is_stump(e.type))
+				: (mover == EntityType::fishing_ship && is_fish(t)) ? !is_fish(e.type)
+				: e.type != t)
+				continue;
+		}
 		double dx = e.x - x, dy = e.y - y;
 		double d2 = dx * dx + dy * dy;
 		if (d2 > max_d2)
 			continue;
-		cands.push_back({d2, &e});
+		// Prefer already-dead carcasses over live fleeing prey when hunting
+		double score = (is_huntable(t) && e.is_harvestable_carcass()) ? d2 * 0.25 : d2;
+		cands.push_back({score, &e});
 	}
 
 	std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.d < b.d; });

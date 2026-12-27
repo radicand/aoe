@@ -50,6 +50,9 @@ public:
 	/** Try loading a multi-frame / player-colored animation natively. */
 	bool try_load_animation(io::DrsId id, Animation &out_anim, bool synthesize_if_missing);
 
+	/** Canonical deduplication key for native animations sharing the same sprite sheet & synthesized action. */
+	std::string canonical_anim_key(io::DrsId id) const;
+
 	/** Synthesize or load all 7 terrain & border sets from terrain/atlas.png (or 4 flat PNGs / procedural). */
 	bool load_terrain_sets(
 		Animation &trn_desert,

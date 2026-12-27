@@ -433,7 +433,7 @@ static BackgroundColors default_bevel_for(io::DrsId id) {
 static bool is_legacy_color_overlay_slp(int id) {
 	if (id >= 229 && id <= 237)
 		return true;
-	for (int off : {0, 44, 88, 144}) {
+	for (int off : {0, 44, 88, 144, 9000}) {
 		for (int c : {34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 50})
 			if (id == c + off)
 				return true;
@@ -443,7 +443,7 @@ static bool is_legacy_color_overlay_slp(int id) {
 
 static bool is_wall_shadow_slp(int id) {
 	if (id == 602) return true;
-	for (int off : {0, 44, 88, 144})
+	for (int off : {0, 44, 88, 144, 9000})
 		if (id == 56 + off || id == 57 + off)
 			return true;
 	return false;
@@ -696,6 +696,41 @@ bool NativeAssetAdapter::try_load_background(io::DrsId id, gfx::Image &out_img, 
 	return true;
 }
 
+static int classify_unit_anim_kind(int id_i) {
+	if (id_i == 473 || id_i == 639 || id_i == 647 || id_i == 691 || id_i == 692 || id_i == 693 || id_i == 791) return 11; // ship
+	if (id_i == 479 || id_i == 428 || id_i == 497) return 10; // graze
+	if (id_i == 478 || id_i == 480 || id_i == 667 || id_i == 680 || id_i == 528 || id_i == 673) return 2; // move
+	if (id_i == 625 || id_i == 627) return 4; // chop
+	if (id_i == 633) return 5; // mine
+	if (id_i == 628) return 6; // build
+	if (id_i == 632) return 7; // forage
+	if ((id_i >= 650 && id_i <= 685) || id_i == 789 || id_i == 790 || id_i == 794 || id_i == 796) return 2; // move
+	if ((id_i >= 202 && id_i <= 227) || id_i == 624 || id_i == 629 || id_i == 631 || id_i == 634
+		|| id_i == 760 || id_i == 761 || id_i == 764 || id_i == 766) return 3; // attack
+	if ((id_i >= 308 && id_i <= 343) || id_i == 768 || id_i == 769 || id_i == 771 || id_i == 773) return 8; // die
+	if (id_i >= 373 && id_i <= 402 && id_i != 386 && id_i != 392) return 9; // decay
+	if ((id_i >= 412 && id_i <= 445) || id_i == 776 || id_i == 777 || id_i == 781 || id_i == 783) return 1; // stand
+	return 0;
+}
+
+std::string NativeAssetAdapter::canonical_anim_key(io::DrsId id) const {
+	if (!active)
+		return {};
+	int iid = (int)id;
+	if (is_legacy_color_overlay_slp(iid) || is_wall_shadow_slp(iid))
+		return "stub_1x1";
+	const auto *spec = find_spec(iid, "slp");
+	if (!spec || !spec->count("file"))
+		return {};
+	auto get = [&](const char *k) -> std::string {
+		auto it = spec->find(k);
+		return it != spec->end() ? it->second : "";
+	};
+	int ak = (get("cols") == "1" && get("rows") == "5") ? classify_unit_anim_kind(iid) : 0;
+	return get("file") + "|" + get("cols") + "|" + get("rows") + "|" + get("cell")
+		+ "|" + get("scale") + "|" + get("hotspot_x") + "|" + get("hotspot_y") + "|" + std::to_string(ak);
+}
+
 bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, bool synthesize_if_missing) {
 	if (!active)
 		return false;
@@ -786,12 +821,186 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 			}
 		}
 
+		// Synthesize crisp multi-frame articulated animations from 1x5 (S, SW, W, NW, N) unit/fauna/ship turnarounds
+		// while keeping ground shadow pinned stationary and passing through any hand-authored multi-column sheets untouched.
+		if (cc == 1 && rc == 5 && frames.size() == 5 && mframes.empty() && iid < 50000) {
+			enum class AnimKind { none, stand, move, attack, work_chop, work_mine, work_build, work_forage, die, decay, graze, ship };
+			auto classify = [&](int id_i) -> AnimKind {
+				// Ships
+				if (id_i == 473 || id_i == 639 || id_i == 647 || id_i == 691 || id_i == 692 || id_i == 693 || id_i == 791)
+					return AnimKind::ship;
+				// Fauna grazing / idle
+				if (id_i == 479 || id_i == 428 || id_i == 497)
+					return AnimKind::graze;
+				// Fauna move
+				if (id_i == 478 || id_i == 480 || id_i == 667 || id_i == 680 || id_i == 528 || id_i == 673)
+					return AnimKind::move;
+				// Worker specialized actions
+				if (id_i == 625 || id_i == 627) return AnimKind::work_chop;
+				if (id_i == 633) return AnimKind::work_mine;
+				if (id_i == 628) return AnimKind::work_build;
+				if (id_i == 632) return AnimKind::work_forage;
+				// Move SLPs
+				if ((id_i >= 650 && id_i <= 685) || id_i == 789 || id_i == 790 || id_i == 794 || id_i == 796)
+					return AnimKind::move;
+				// Attack SLPs
+				if ((id_i >= 202 && id_i <= 227) || id_i == 624 || id_i == 629 || id_i == 631 || id_i == 634
+					|| id_i == 760 || id_i == 761 || id_i == 764 || id_i == 766)
+					return AnimKind::attack;
+				// Die SLPs
+				if ((id_i >= 308 && id_i <= 343) || id_i == 768 || id_i == 769 || id_i == 771 || id_i == 773)
+					return AnimKind::die;
+				// Decay SLPs (non-carcass units lie flat)
+				if (id_i >= 373 && id_i <= 402 && id_i != 386 && id_i != 392)
+					return AnimKind::decay;
+				// Stand / idle
+				if (id_i >= 412 && id_i <= 445)
+					return AnimKind::stand;
+				if (id_i == 776 || id_i == 777 || id_i == 781 || id_i == 783)
+					return AnimKind::stand;
+				return AnimKind::none;
+			};
+
+			AnimKind ak = classify(iid);
+			if (ak != AnimKind::none) {
+				const int mult = (ak == AnimKind::stand) ? 2 : (ak == AnimKind::decay ? 1 : 4);
+				std::vector<gfx::Surface> exp_frames;
+				std::vector<std::pair<int, int>> exp_hotspots;
+				exp_frames.reserve(5u * (size_t)mult);
+				exp_hotspots.reserve(5u * (size_t)mult);
+
+				auto warp_frame = [&](SDL_Surface *src_f, int face_idx, int k) -> gfx::Surface {
+					int w = src_f->w, h = src_f->h;
+					gfx::Surface dst = make_rgba(w, h);
+					int foot_y = std::clamp((int)std::lround(hy * scale), h / 2, h - 2);
+					float ph = (float)k / (float)std::max(1, mult) * 6.2831853f;
+					float dir_x = (face_idx == 0 || face_idx == 4) ? 0.0f : -1.0f;
+
+					if (ak == AnimKind::die || ak == AnimKind::decay) {
+						// Progressive topple onto the ground around foot pivot (0 -> 88 deg)
+						float deg = (ak == AnimKind::decay) ? 86.0f : (float)(k + 1) * (86.0f / (float)mult);
+						float rad = deg * (3.14159265f / 180.0f);
+						float cs = std::cos(rad), sn = std::sin(rad);
+						float piv_x = w * 0.5f, piv_y = (float)foot_y;
+						for (int y = 0; y < h; ++y) {
+							for (int x = 0; x < w; ++x) {
+								float rx = x - piv_x, ry = (y - piv_y) * 1.15f;
+								int sx = (int)std::lround(piv_x + rx * cs + ry * sn);
+								int sy = (int)std::lround(piv_y - rx * sn + ry * cs);
+								if (sx >= 0 && sx < w && sy >= 0 && sy < foot_y) {
+									const uint32_t *srow = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(src_f->pixels) + sy * src_f->pitch);
+									uint8_t r, g, b, a;
+									unpack_rgba(srow[sx], r, g, b, a);
+									if (a > 16)
+										put_px(dst.get(), x, y, (uint8_t)(r * 0.85f), (uint8_t)(g * 0.82f), (uint8_t)(b * 0.80f), a);
+								}
+							}
+						}
+						return dst;
+					}
+
+					// First copy pinned ground shadow pixels (y >= foot_y - 2) unchanged
+					for (int y = std::max(0, foot_y - 2); y < h; ++y) {
+						const uint32_t *srow = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(src_f->pixels) + y * src_f->pitch);
+						for (int x = 0; x < w; ++x) {
+							uint8_t r, g, b, a;
+							unpack_rgba(srow[x], r, g, b, a);
+							if (a > 0 && a < 140 && r < 40 && g < 40 && b < 40)
+								put_px(dst.get(), x, y, r, g, b, a);
+						}
+					}
+
+					// Articulated body pixel warp above foot_y
+					float bob = 0.0f;
+					if (ak == AnimKind::move) bob = -std::abs(std::sin(ph)) * 3.8f;
+					else if (ak == AnimKind::stand) bob = (k == 1) ? -1.4f : 0.0f;
+					else if (ak == AnimKind::ship) bob = std::sin(ph) * 2.6f;
+
+					for (int y = 0; y < h; ++y) {
+						float u = std::clamp((float)(foot_y - y) / (float)std::max(1, foot_y), 0.0f, 1.0f); // 0=feet, 1=head
+						for (int x = 0; x < w; ++x) {
+							float off_x = 0.0f, off_y = bob;
+							if (ak == AnimKind::move) {
+								// Lower legs (u < 0.38): opposite-phase scissor stride for left vs right half
+								if (u < 0.38f) {
+									float side = (x < w / 2) ? 1.0f : -1.0f;
+									float stride = std::sin(ph) * side;
+									off_x += stride * 4.5f * (1.0f - u / 0.38f);
+									off_y -= std::max(0.0f, stride) * 3.2f * (1.0f - u / 0.38f);
+								} else {
+									// Upper torso leans slightly forward into stride + counter-sway
+									off_x += std::sin(ph) * 1.6f * (u - 0.38f);
+								}
+							} else if (ak == AnimKind::graze) {
+								// Unmistakable quadruped head-dip grazing cycle (frames 1..2 dip down to nibble)
+								float dip = (k == 1 || k == 2) ? 1.0f : (k == 3 ? 0.4f : 0.0f);
+								float head_side = (face_idx == 0) ? 1.0f : (face_idx == 4 ? 0.2f : std::clamp((float)(w * 0.65f - x) / (w * 0.55f), 0.0f, 1.0f));
+								off_y += dip * head_side * u * 9.5f;
+								off_x -= dip * head_side * u * 3.5f * (face_idx == 0 ? 0.0f : 1.0f);
+							} else if (ak == AnimKind::attack || ak == AnimKind::work_chop || ak == AnimKind::work_mine || ak == AnimKind::work_build || ak == AnimKind::work_forage) {
+								// Dramatic wind-up (k=0) -> strike lunge (k=1..2) -> recovery (k=3)
+								float swing = (k == 0) ? -0.7f : (k == 1 ? 0.45f : (k == 2 ? 1.0f : 0.15f));
+								if (ak == AnimKind::work_forage) {
+									// Deep kneeling bend forward
+									off_y += std::max(0.0f, swing) * u * 8.0f;
+									off_x += std::max(0.0f, swing) * dir_x * u * 4.5f;
+								} else {
+									off_x += swing * (dir_x != 0.0f ? dir_x : 0.6f) * u * 7.0f;
+									off_y += (k == 2 ? 3.5f : (k == 0 ? -2.8f : 0.0f)) * u;
+								}
+							} else if (ak == AnimKind::ship) {
+								// Gentle sail billow on upper half
+								off_x += std::sin(ph) * 2.0f * u;
+							}
+
+							int sx = (int)std::lround(x - off_x);
+							int sy = (int)std::lround(y - off_y);
+							if (sx >= 0 && sx < w && sy >= 0 && sy < h) {
+								const uint32_t *srow = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(src_f->pixels) + sy * src_f->pitch);
+								uint8_t r, g, b, a;
+								unpack_rgba(srow[sx], r, g, b, a);
+								if (a > 16 && !(sy >= foot_y - 2 && a < 140 && r < 40 && g < 40 && b < 40))
+									blend_px(dst.get(), x, y, r, g, b, a);
+							}
+						}
+					}
+
+					// Crisp animated tool/weapon motion arc on strike frame (k == 2) so chopping/mining/building/combat pops!
+					if (k == 2 && (ak == AnimKind::work_chop || ak == AnimKind::work_mine || ak == AnimKind::work_build || ak == AnimKind::attack)) {
+						int cx = w / 2 + (int)(dir_x * w * 0.22f);
+						int cy = (int)(foot_y * 0.46f);
+						Rgb arc_c = (ak == AnimKind::work_mine) ? Rgb{255, 224, 120}
+							: (ak == AnimKind::work_build ? Rgb{235, 196, 128}
+							: (ak == AnimKind::work_chop ? Rgb{235, 235, 225} : Rgb{255, 240, 200}));
+						for (int step = -7; step <= 7; ++step) {
+							float ang = step * 0.16f;
+							int px = cx + (int)std::lround(std::cos(ang) * 11.0f * (dir_x < 0 ? -1.0f : 1.0f));
+							int py = cy + (int)std::lround(std::sin(ang) * 13.0f);
+							uint8_t a = (uint8_t)std::clamp(210 - std::abs(step) * 20, 40, 210);
+							blend_px(dst.get(), px, py, arc_c.r, arc_c.g, arc_c.b, a);
+							blend_px(dst.get(), px + 1, py, arc_c.r, arc_c.g, arc_c.b, (uint8_t)(a * 0.7f));
+						}
+					}
+					return dst;
+				};
+
+				for (int fi = 0; fi < 5; ++fi) {
+					for (int k = 0; k < mult; ++k) {
+						exp_frames.push_back(warp_frame(frames[(size_t)fi].get(), fi, k));
+						exp_hotspots.emplace_back(hx, hy);
+					}
+				}
+				frames = std::move(exp_frames);
+				hotspots = std::move(exp_hotspots);
+			}
+		}
+
 		build_animation_from_frames(frames, mframes.empty() ? nullptr : &mframes, hotspots, scale, pc_mode, out_anim);
 		return true;
 	}
 
-	// Cultural building fallback: if culture 1/2/3 (+44/+88/+144) is missing, clone culture 0 (+0) with subtle material tint.
-	for (int off : {44, 88, 144}) {
+	// Cultural building fallback: if culture 1/2/3/4 (+44/+88/+144/+9000) is missing, clone culture 0 (+0).
+	for (int off : {44, 88, 144, 9000}) {
 		int base_id = iid - off;
 		if (base_id >= 15 && base_id <= 57 && !is_legacy_color_overlay_slp(iid)) {
 			if (find_spec(base_id, "slp") || load_cached_png("sprites/" + std::to_string(base_id) + ".png")) {
@@ -896,6 +1105,30 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 			hotspots.emplace_back(20, 11);
 		}
 		pc_mode = "none";
+	} else if (iid == 9492) {
+		// Animated waving player-colored building pennant (8 frames, 20x16, magenta for auto team-color recolor)
+		for (int i = 0; i < 8; ++i) {
+			gfx::Surface fl = make_rgba(20, 16);
+			float ph = (float)i / 8.0f * 6.2831853f;
+			// Vertical wooden flagpole at x=2
+			for (int y = 2; y < 15; ++y)
+				put_px(fl.get(), 2, y, 88, 62, 36, 255);
+			// Waving swallowtail pennant x=3..17
+			for (int x = 3; x <= 17; ++x) {
+				float u = (float)(x - 3) / 14.0f;
+				int wy = (int)std::lround(std::sin(ph - u * 4.2f) * (1.8f * u));
+				int half_h = std::max(1, (int)std::lround(3.5f * (1.0f - u * 0.55f)));
+				for (int dy = -half_h; dy <= half_h; ++dy) {
+					int y = 5 + wy + dy;
+					float shade = 0.85f + 0.15f * std::cos(ph - u * 4.2f);
+					uint8_t m = (uint8_t)std::clamp((int)(235.0f * shade), 140, 255);
+					put_px(fl.get(), x, y, m, 0, m, 255);
+				}
+			}
+			frames.push_back(std::move(fl));
+			hotspots.emplace_back(2, 14);
+		}
+		pc_mode = "auto";
 	} else if (iid == 2 || iid == 3 || iid == 4 || iid == 347 || iid == 450 || iid == 452 || iid == 491 || iid == 409 || iid == 410) {
 		const bool smoke = (iid == 491);
 		const bool torch = (iid == 347);

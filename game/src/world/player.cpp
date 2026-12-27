@@ -100,7 +100,7 @@ void Player::tick_autotask(WorldView &wv) {
 			if (e->state == EntityState::build || e->state == EntityState::build_follow)
 				continue;
 			Entity *cur = e->target_ref == invalid_ref ? nullptr : wv.try_get(e->target_ref);
-			bool working = cur && cur->is_alive() && !is_stump(cur->type)
+			bool working = cur && (cur->is_alive() || cur->is_harvestable_carcass()) && !is_stump(cur->type)
 				&& (e->state == EntityState::attack || e->state == EntityState::attack_follow);
 			if (working)
 				continue;
@@ -116,6 +116,7 @@ void Player::tick_autotask(WorldView &wv) {
 				case EntityType::worker_stone: tt = EntityType::stone; max_d = 9.f; break;
 				case EntityType::worker_berries: tt = EntityType::berries; max_d = 9.f; break;
 				case EntityType::worker_fish: tt = EntityType::fish_shore; max_d = 9.f; break;
+				case EntityType::worker_hunt: tt = EntityType::gazelle; max_d = 12.f; break;
 				default: break;
 				}
 			}

@@ -452,7 +452,22 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 
 		drs_ids[DrsId::img_editor] = p.add_img(0, 0, img_dialog_editor.surface.get(), img_dialog_editor.pixel_scale);
 
-#define gif(id) add_gifs(p, id, DrsId::id)
+		std::map<std::string, ImageSet> packed_cache;
+		auto pack_gif = [&](Animation &a, DrsId id) {
+			std::string key = native.canonical_anim_key(id);
+			if (!key.empty()) {
+				auto it = packed_cache.find(key);
+				if (it != packed_cache.end()) {
+					drs_gifs[id] = it->second;
+					return;
+				}
+			}
+			add_gifs(p, a, id);
+			if (!key.empty())
+				packed_cache[key] = drs_gifs[id];
+		};
+
+#define gif(id) pack_gif(id, DrsId::id)
 		add_gifs(p, gif_cursors, DrsId::gif_cursors);
 		add_gifs(p, gif_menu_btn_small0, DrsId::gif_menu_btn_small0);
 		add_gifs(p, gif_menu_btn_medium0, DrsId::gif_menu_btn_medium0);
@@ -513,19 +528,19 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		gif(gif_worker_fish_die);
 		gif(gif_worker_fish_decay);
 
-		add_gifs(p, gif_melee1_stand, DrsId::gif_melee1_stand);
-		add_gifs(p, gif_melee1_move, DrsId::gif_melee1_move);
-		add_gifs(p, gif_melee1_attack, DrsId::gif_melee1_attack);
-		add_gifs(p, gif_melee1_die, DrsId::gif_melee1_die);
-		add_gifs(p, gif_melee1_decay, DrsId::gif_melee1_decay);
+		pack_gif(gif_melee1_stand, DrsId::gif_melee1_stand);
+		pack_gif(gif_melee1_move, DrsId::gif_melee1_move);
+		pack_gif(gif_melee1_attack, DrsId::gif_melee1_attack);
+		pack_gif(gif_melee1_die, DrsId::gif_melee1_die);
+		pack_gif(gif_melee1_decay, DrsId::gif_melee1_decay);
 
-		add_gifs(p, gif_priest_stand, DrsId::gif_priest_stand);
-		add_gifs(p, gif_priest_move, DrsId::gif_priest_move);
-		add_gifs(p, gif_priest_attack, DrsId::gif_priest_attack);
-		add_gifs(p, gif_priest_die, DrsId::gif_priest_die);
-		add_gifs(p, gif_priest_decay, DrsId::gif_priest_decay);
+		pack_gif(gif_priest_stand, DrsId::gif_priest_stand);
+		pack_gif(gif_priest_move, DrsId::gif_priest_move);
+		pack_gif(gif_priest_attack, DrsId::gif_priest_attack);
+		pack_gif(gif_priest_die, DrsId::gif_priest_die);
+		pack_gif(gif_priest_decay, DrsId::gif_priest_decay);
 		for (auto &kv : extra_anims)
-			add_gifs(p, kv.second, (DrsId)kv.first);
+			pack_gif(kv.second, (DrsId)kv.first);
 
 		gif(gif_moveto);
 		gif(gif_explode1);

@@ -98,7 +98,12 @@ void UICache::load_entities() {
 
 			const ImageSet &s_tc = a.anim_at(gif);
 			unsigned actual_total = s_tc.count();
-			if (actual_total >= 5 && actual_total % 5 == 0) {
+			if (is_huntable(ent.type) && actual_total >= 2 && actual_total <= 3) {
+				// Butchered carcass progression: 0=skinned meat, 1=picked-clean ribcage
+				unsigned max_f = (ent.type == EntityType::wild_elephant) ? wild_elephant_base_food : gazelle_base_food;
+				float ratio = max_f ? (float)ent.food_left / (float)max_f : 0.0f;
+				frame = (ratio > 0.35f) ? 0u : std::min(actual_total - 1u, 1u);
+			} else if (actual_total >= 5 && actual_total % 5 == 0) {
 				unsigned sim_mult = std::max(1u, info.slp_decay == info.slp_die && info.dying > 0 ? info.dying : info.decaying);
 				unsigned actual_mult = actual_total / 5;
 				if (actual_mult != sim_mult) {
@@ -159,12 +164,14 @@ void UICache::load_entities() {
 
 			float z = tpos.y;
 			for (const BldLayer &layer : building_layers(ent.type, civ, age, seconds, facet, a.native_pack)) {
-				// Retail Watch/Sentry Tower corner braziers (347) and Stone Age House campfire/smoke (347, 491)
-				// use hardcoded pixel offsets tailored to retail DRS sprites; skip them for native packs.
-				if (a.native_pack && (layer.slp == 347 || layer.slp == 491))
-					continue;
 				const ImageSet &set = a.anim_at((io::DrsId)layer.slp);
-				unsigned frame = layer.frame < set.count() ? layer.frame : 0;
+				unsigned frame = 0;
+				if (set.count() > 0) {
+					if (layer.animated)
+						frame = (layer.frame + ent.ref.first * 3u) % set.count();
+					else
+						frame = std::min(layer.frame, set.count() - 1u);
+				}
 				add(ent, set.try_at(ent.playerid, frame), tpos.x + layer.dx, tpos.y + layer.dy, layer.ground ? z_ground + tpos.y : z);
 				if (!layer.ground)
 					z += 0.01f;
@@ -338,7 +345,7 @@ void UICache::load_entities() {
 			default: break;
 			}
 
-			if (sail) {
+			if (sail && !a.native_pack) {
 				const ImageSet &s_hull = a.anim_at(ent.img_info().slp_alive), &s_sail = a.anim_at((io::DrsId)sail);
 				const bool hull_9 = ent.type == EntityType::trireme && s_hull.count() >= 9;
 				unsigned face = (unsigned)ent.subimage * (hull_9 ? 2 : 1);

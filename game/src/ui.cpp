@@ -745,7 +745,7 @@ void UICache::collect(std::vector<IdPoolRef> &dst, float off_x, float off_y, boo
 	for (size_t i = 0; i < entities.size(); ++i) {
 		VisualEntity &v = entities[i];
 		float pad = 0.0f;
-		if (Entity *ent = e->gv.try_get(v.ref); ent && (is_resource(ent->type) || is_fish(ent->type) || is_tree(ent->type)))
+		if (Entity *ent = e->gv.try_get(v.ref); ent && (is_resource(ent->type) || is_fish(ent->type) || is_tree(ent->type) || ent->is_harvestable_carcass()))
 			pad = 10.0f;
 
 		if (off_x >= v.x - pad && off_x < v.x + v.w + pad && off_y >= v.y - pad && off_y < v.y + v.h + pad)
@@ -765,7 +765,7 @@ void UICache::collect(std::vector<IdPoolRef> &dst, float off_x, float off_y, boo
 
 		// Rectangular sprites intentionally clear `mask`; also allow bounding-box clicks on resources/fish/trees.
 		Entity *ent = e->gv.try_get(v.ref);
-		bool skip_mask = r.mask.empty() || (ent && (is_resource(ent->type) || is_fish(ent->type) || is_tree(ent->type)));
+		bool skip_mask = r.mask.empty() || (ent && (is_resource(ent->type) || is_fish(ent->type) || is_tree(ent->type) || ent->is_harvestable_carcass()));
 		if (!skip_mask) {
 			// ignore if out of range
 			if (y < 0 || y >= (int)r.mask.size()) {
@@ -808,7 +808,7 @@ void UICache::collect(std::vector<IdPoolRef> &dst, float off_x, float off_y, boo
 
 		if (filter) {
 			Entity *ent = e->gv.try_get(v.ref);
-			if (ent  && ent->is_alive())
+			if (ent && (ent->is_alive() || ent->is_harvestable_carcass()))
 				dst.emplace_back(v.ref);
 		} else {
 			dst.emplace_back(v.ref);
@@ -896,11 +896,11 @@ void UICache::show_entities() {
 
 	// push deceased entities first to make sure they are always below any other entities
 	for (VisualEntity &v : entities_deceased) {
-		lst->AddImage(e->tex1, ImVec2((int)v.x, (int)v.y), ImVec2(int(v.x + v.w), int(v.y + v.h)), ImVec2(v.s0, v.t0), ImVec2(v.s1, v.t1));
+		lst->AddImage(e->tex1, ImVec2(v.x, v.y), ImVec2(v.x + v.w, v.y + v.h), ImVec2(v.s0, v.t0), ImVec2(v.s1, v.t1));
 	}
 
 	for (VisualEntity &v : entities) {
-		lst->AddImage(e->tex1, ImVec2((int)v.x, (int)v.y), ImVec2(int(v.x + v.w), int(v.y + v.h)), ImVec2(v.s0, v.t0), ImVec2(v.s1, v.t1));
+		lst->AddImage(e->tex1, ImVec2(v.x, v.y), ImVec2(v.x + v.w, v.y + v.h), ImVec2(v.s0, v.t0), ImVec2(v.s1, v.t1));
 	}
 }
 

@@ -263,11 +263,20 @@ void UICache::mouse_right_process() {
 		collect(targets, mx, my);
 
 		if (!targets.empty()) {
+			const unsigned me = e->cv.playerindex;
+			// Prefer the first actionable target (skip friendly non-building units standing in front of a carcass/resource)
 			IdPoolRef t = targets.front();
+			for (IdPoolRef cand : targets) {
+				if (Entity *ce = e->gv.try_get(cand)) {
+					if (ce->playerid == me && !is_building(ce->type) && !is_resource(ce->type))
+						continue;
+					t = cand;
+					break;
+				}
+			}
 
 			if (Entity *te = e->gv.try_get(t)) {
-				const unsigned me = e->cv.playerindex;
-				bool is_atk = te->playerid != me && (te->playerid != Player::gaia || is_fauna(te->type)) && !is_resource(te->type);
+				bool is_atk = te->playerid != me && (te->playerid != Player::gaia || (is_fauna(te->type) && te->is_alive())) && !is_resource(te->type);
 				target_flashes.push_back({t, te->x, te->y, ImGui::GetTime(), 0.65, is_atk});
 			}
 

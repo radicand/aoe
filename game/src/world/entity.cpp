@@ -277,7 +277,7 @@ bool Entity::attack(WorldView &wv) noexcept {
 			return try_state(EntityState::attack);
 		if (state != EntityState::attack && !wv.unit_space_free(x, y, type, ref, false)) {
 			float fx = x, fy = y;
-			bool got = is_resource(t->type)
+			bool got = (is_resource(t->type) || t->is_harvestable_carcass())
 				? gather_stand(wv, type, x, y, t->x, t->y, fx, fy, ref)
 				: wv.find_free_spot(x, y, type, ref, fx, fy);
 			if (got) {
@@ -637,6 +637,8 @@ bool Entity::task_attack(Entity &e) noexcept {
 	// also set target_x, target_y in case the entity cannot be found anymore
 	this->target_x = e.x;
 	this->target_y = e.y;
+	this->path.clear();
+	this->path_i = 0;
 
 	lookat(e.x, e.y);
 

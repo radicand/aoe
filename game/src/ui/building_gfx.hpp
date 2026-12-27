@@ -13,6 +13,7 @@ struct BldLayer final {
 	unsigned frame;
 	int dx, dy;
 	bool ground; // drawn below all units (original draw level < 20)
+	bool animated = false; // wrap frame modulo set.count() with per-entity phase
 };
 
 /**
