@@ -53,6 +53,7 @@ void NetPkg::entity_add(const EntityView &e, NetEntityControlType type) {
 	writef("HHB", (uint16_t)e.train_left, (uint16_t)e.train_count, (uint8_t)e.train_type);
 	writef("HH", (uint16_t)e.research_left, (uint16_t)e.research_id);
 	writef("BI", (uint8_t)(e.built ? 1 : 0), (uint32_t)e.food_left);
+	writef("2I", (uint32_t)e.target_ref.first, (uint32_t)e.target_ref.second);
 }
 
 void NetPkg::set_entity_kill(IdPoolRef ref) {
@@ -143,7 +144,7 @@ NetEntityMod NetPkg::get_entity_mod() {
 		EntityView ev;
 		args.clear();
 
-		pos += read("H2I2FHHHBbbBHHHHBHHBI", args, pos);
+		pos += read("H2I2FHHHBbbBHHHHBHHBI2I", args, pos);
 
 		ev.type = (EntityType)u16(0);
 		ev.ref.first = u32(1); ev.ref.second = u32(2);
@@ -171,6 +172,8 @@ NetEntityMod NetPkg::get_entity_mod() {
 		ev.research_id = u16(18);
 		ev.built = u8(19) != 0;
 		ev.food_left = u32(20);
+		ev.target_ref.first = u32(21);
+		ev.target_ref.second = u32(22);
 
 		return NetEntityMod(ev, type);
 	}

@@ -18,9 +18,9 @@ static void combat_radius(const Entity &e, float &rx, float &ry) noexcept;
 static float weapon_range(EntityType t) noexcept;
 static float min_weapon_range(EntityType t) noexcept;
 
-EntityView::EntityView() : ref(invalid_ref), type(EntityType::town_center), playerid(0), x(0), y(0), angle(0), subimage(0), state(EntityState::alive), xflip(false), stats(entity_info.at((unsigned)type)), train_left(0), train_count(0), train_type(EntityType::villager), research_left(0), research_id(0), food_left(0), built(true) {}
+EntityView::EntityView() : ref(invalid_ref), type(EntityType::town_center), playerid(0), x(0), y(0), angle(0), subimage(0), state(EntityState::alive), xflip(false), stats(entity_info.at((unsigned)type)), train_left(0), train_count(0), train_type(EntityType::villager), research_left(0), research_id(0), food_left(0), built(true), target_ref(invalid_ref) {}
 
-EntityView::EntityView(const Entity &e) : ref(e.ref), type(e.type), playerid(e.playerid), x(e.x), y(e.y), angle(e.angle), subimage(e.subimage), state(e.state), xflip(e.xflip), stats(e.stats), train_left(e.train_left), train_count(e.train_count), train_type(e.train_type), research_left(e.research_left), research_id(e.research_id), food_left(e.food_left), built(e.built) {}
+EntityView::EntityView(const Entity &e) : ref(e.ref), type(e.type), playerid(e.playerid), x(e.x), y(e.y), angle(e.angle), subimage(e.subimage), state(e.state), xflip(e.xflip), stats(e.stats), train_left(e.train_left), train_count(e.train_count), train_type(e.train_type), research_left(e.research_left), research_id(e.research_id), food_left(e.food_left), built(e.built), target_ref(e.target_ref) {}
 
 Entity::Entity(IdPoolRef ref) : ref(ref), type(EntityType::town_center), playerid(0), x(0), y(0), angle(0), target_ref(invalid_ref), target_x(0), target_y(0), subimage(0), state(EntityState::alive), xflip(false), autotask(false), stats(entity_info.at((unsigned)type)), build_progress(0), food_left(0) {}
 
@@ -28,7 +28,7 @@ Entity::Entity(IdPoolRef ref, EntityType type, unsigned playerid, float x, float
 
 Entity::Entity(IdPoolRef ref, EntityType type, float x, float y, unsigned subimage) : ref(ref), type(type), playerid(0), x(x), y(y), angle(0), target_ref(invalid_ref), target_x(0), target_y(0), subimage(subimage), state(EntityState::alive), xflip(false), autotask(false), stats(entity_info.at((unsigned)type)), build_progress(0), food_left(is_fish(type) ? fish_base_food : 0) {}
 
-Entity::Entity(const EntityView &ev) : ref(ev.ref), type(ev.type), playerid(ev.playerid), x(ev.x), y(ev.y), angle(ev.angle), target_ref(invalid_ref), target_x(0), target_y(0), subimage(ev.subimage), state(ev.state), xflip(ev.xflip), autotask(false), stats(ev.stats), build_progress(0), train_left(ev.train_left), train_count(ev.train_count), train_type(ev.train_type), research_left(ev.research_left), research_id(ev.research_id), food_left(ev.food_left), built(ev.built) {}
+Entity::Entity(const EntityView &ev) : ref(ev.ref), type(ev.type), playerid(ev.playerid), x(ev.x), y(ev.y), angle(ev.angle), target_ref(ev.target_ref), target_x(0), target_y(0), subimage(ev.subimage), state(ev.state), xflip(ev.xflip), autotask(false), stats(ev.stats), build_progress(0), train_left(ev.train_left), train_count(ev.train_count), train_type(ev.train_type), research_left(ev.research_left), research_id(ev.research_id), food_left(ev.food_left), built(ev.built) {}
 
 bool Entity::die() noexcept {
 	if (!is_alive())

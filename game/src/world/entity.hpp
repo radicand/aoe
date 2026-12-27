@@ -55,6 +55,7 @@ public:
 	unsigned research_id = 0;
 	unsigned food_left = 0;
 	bool built = true;
+	IdPoolRef target_ref = invalid_ref;
 	
 	EntityView();
 	EntityView(const Entity&);

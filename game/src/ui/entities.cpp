@@ -397,8 +397,8 @@ void UICache::load_entities() {
 					if (Entity *tgt = e->gv.try_get(ent.target_ref)) {
 						if (tgt->type == EntityType::farm)
 							gif = (io::DrsId)9632; // dedicated Farmer hoeing/tilling animation
-						else if (tgt->is_harvestable_carcass())
-							gif = io::DrsId::gif_worker_berries_attack; // crouching meat-harvesting instead of throwing spears at carcass
+						else if (tgt->is_harvestable_carcass() || (!tgt->is_alive() && is_huntable(tgt->type)))
+							gif = io::DrsId::gif_worker_berries_attack; // crouching meat-harvesting instead of throwing spears at dead carcass
 					}
 				}
 				break;

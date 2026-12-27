@@ -66,10 +66,12 @@ Tileset ImagePacker::collect(int w, int h) {
 
 	rects.reserve(w);
 
-	// add all rects to be packed
+	static constexpr int pad = 1;
+
+	// add all rects to be packed (1px clamped border on all sides eliminates GL_LINEAR atlas bleeding)
 	for (auto kv : images) {
 		ImageRef &ref = kv.second;
-		stbrp_rect rect{ id_to_ref.size(), ref.surf->w, ref.surf->h, 0, 0, 0 };
+		stbrp_rect rect{ id_to_ref.size(), ref.surf->w + 2 * pad, ref.surf->h + 2 * pad, 0, 0, 0 };
 		rects.push_back(rect);
 		id_to_ref.emplace_back(kv.first);
 	}
@@ -105,41 +107,58 @@ Tileset ImagePacker::collect(int w, int h) {
 		// traverse result to restore refs
 		for (size_t i = 0; i < rects.size(); ++i) {
 			stbrp_rect &r = rects[i];
+			const int sw = r.w - 2 * pad;
+			const int sh = r.h - 2 * pad;
+			const int ix = r.x + pad;
+			const int iy = r.y + pad;
 
-			// compute texture coordinates
-			GLfloat s0 = (GLfloat)r.x / w, t0 = (GLfloat)r.y / h;
-			GLfloat s1 = (GLfloat)(r.x + r.w) / w, t1 = (GLfloat)(r.y + r.h) / h;
+			// compute texture coordinates of the exact interior inside the 1px extruded gutter
+			GLfloat s0 = (GLfloat)ix / w, t0 = (GLfloat)iy / h;
+			GLfloat s1 = (GLfloat)(ix + sw) / w, t1 = (GLfloat)(iy + sh) / h;
 
 			const ImageRef &ref = images.at(id_to_ref[i]);
 			float sc = ref.pixel_scale > 0.01f ? ref.pixel_scale : 1.0f;
-			int lw = sc == 1.0f ? r.w : std::max(1, (int)std::lround(r.w / sc));
-			int lh = sc == 1.0f ? r.h : std::max(1, (int)std::lround(r.h / sc));
+			int lw = sc == 1.0f ? sw : std::max(1, (int)std::lround(sw / sc));
+			int lh = sc == 1.0f ? sh : std::max(1, (int)std::lround(sh / sc));
 
-			ts.imgs.emplace(id_to_ref[i], SDL_Rect{ r.x, r.y, lw, lh }, nullptr, ref.mask, ref.hotspot_x, ref.hotspot_y, s0, t0, s1, t1, sc);
+			ts.imgs.emplace(id_to_ref[i], SDL_Rect{ ix, iy, lw, lh }, nullptr, ref.mask, ref.hotspot_x, ref.hotspot_y, s0, t0, s1, t1, sc);
 		}
 	}
 
 	{
 		ZoneScopedN("copy");
 		ts.surf.reset(SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32));
+		std::memset(ts.surf->pixels, 0, (size_t)ts.surf->pitch * h);
 
 		std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> tmp(nullptr, SDL_DestroySurface);
 
-		// traverse again to copy data to big surface
+		// traverse again to copy data to big surface + extrude 1px clamped border on all 4 sides
 		for (const ImageRef &r : ts.imgs) {
 			SDL_Surface *surf = images.at(r.ref).surf;
 			tmp.reset(SDL_ConvertSurface(surf, SDL_PIXELFORMAT_RGBA32));
 			if (!tmp)
 				throw std::runtime_error("cannot convert image");
+			if (tmp->w <= 0 || tmp->h <= 0)
+				continue;
 
 			uint32_t *pixels1 = (uint32_t*)ts.surf->pixels;
 			const uint32_t *pixels0 = (const uint32_t*)tmp->pixels;
 
 			int p1 = ts.surf->pitch >> 2, p0 = tmp->pitch >> 2;
+			int sw = tmp->w, sh = tmp->h;
+			int ix = r.bnds.x, iy = r.bnds.y;
 
-			// copy data
-			for (int y0 = 0, y1 = r.bnds.y, h = tmp->h; y0 < h; ++y0, ++y1)
-				memcpy(&pixels1[y1 * p1 + r.bnds.x], &pixels0[y0 * p0], 4 * tmp->w);
+			// copy interior rows + left/right 1px clamped border
+			for (int y0 = 0; y0 < sh; ++y0) {
+				uint32_t *dst_row = &pixels1[(iy + y0) * p1 + ix];
+				const uint32_t *src_row = &pixels0[y0 * p0];
+				memcpy(dst_row, src_row, 4 * (size_t)sw);
+				dst_row[-1] = src_row[0];
+				dst_row[sw] = src_row[sw - 1];
+			}
+			// top & bottom 1px clamped rows (including all 4 corners)
+			memcpy(&pixels1[(iy - 1) * p1 + (ix - 1)], &pixels1[iy * p1 + (ix - 1)], 4 * (size_t)(sw + 2));
+			memcpy(&pixels1[(iy + sh) * p1 + (ix - 1)], &pixels1[(iy + sh - 1) * p1 + (ix - 1)], 4 * (size_t)(sw + 2));
 		}
 	}
 
