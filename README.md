@@ -1,84 +1,137 @@
-# Age of Empires Free Software Remake
+# Empires — Free, Open-Source Ancient RTS
 
-*All copyrighted material and trademarks belong to their respective owners. This
-is an educational non-profit fork of
-[FolkertVanVerseveld/aoe](https://github.com/FolkertVanVerseveld/aoe), worked
-on in free time.*
+A **100% standalone, free, open-source, and royalty-free** isometric real-time strategy game inspired by classic ancient-world RTS games (*Age of Empires* and *The Rise of Rome*).
 
-## Preview
+**No original game files, binaries, or proprietary assets are required.** Everything needed to build and play out of the box—C++17 engine, period-accurate isometric buildings and units, articulated animations, terrain, UI, icons, sound effects, and MIDI music—is included directly in this repository.
+
+---
+
+## Screenshots
+
+*All screenshots below are captured directly from the bundled open-source asset pack with zero proprietary files.*
 
 ![Main Menu](doc/images/main_menu.png)
-![Gameplay](doc/images/gameplay.png)
 
-## Overview
+| Stone Age Settlement & Gathering | Bronze Age Army & Siege Workshop |
+| :---: | :---: |
+| ![Stone Age Settlement](doc/images/stone_age.png) | ![Bronze Age Army](doc/images/bronze_army.png) |
 
-This repository is a fork of
-[Folkert Van Verseveld's original AoE remake](https://github.com/FolkertVanVerseveld/aoe).
-The goal remains the same: an educational, free-time effort to create a
-cross-platform, modernized, runnable port of Microsoft's original Age of Empires
-and the Rise of Rome expansion—including multiplayer—staying as true to the
-original as possible.
+| Iron Age Metropolis & Colosseum Wonder | Mediterranean Coast & Quarries |
+| :---: | :---: |
+| ![Iron Age Metropolis](doc/images/gameplay.png) | ![Mediterranean Coastal City](doc/images/coastal_city.png) |
 
-It takes advantage of modern technology and APIs while mimicking the Windows API
-and the Genie game engine for compatibility reasons, referencing
-[dcostap](https://github.com/dcostap/aoe1-decomp)'s repository source for data
-layouts and game rules. A couple of tools are
-also included to verify, test, and inspect the original data files.
+![Egyptian Iron Age City & Great Pyramid Wonder](doc/images/egyptian_city.png)
 
-You still need to own an original legitimate copy of Age of Empires (and
-optionally The Rise of Rome expansion) in order to run this program, since you
-need the original game data to run the game. When Rise of Rome's `DATA2/`
-directory is present, the engine automatically overlays its sprites, icons,
-sounds, strings, civilizations, units, and tech tree.
+---
 
-Community free assets are not supported at the moment, but there are tools
-included if you want to make your own. It is not recommended to create your own
-at the moment because we haven't figured out what all resources are needed for
-and what dimensions, colors etc. the game expects.
+## Project Goals
 
-## User Guide
+This repository began as a fork of [FolkertVanVerseveld/aoe](https://github.com/FolkertVanVerseveld/aoe) and has since diverged substantially in scope and direction. Our primary goals are:
 
-A simple, incomplete user guide is available [here](doc/user_guide.md).
+1. **Fully Standalone FOSS Playability** — Clone, compile, and play immediately with zero dependence on original executables, installers, or copyrighted artwork.
+2. **Royalty-Free Open Assets** — Ship a cohesive, completely original pre-rendered isometric asset pack (`assets/`) covering every age, architectural set, unit class, animation, icon, terrain tile, and soundtrack.
+3. **Classic Ancient-RTS Mechanics** — Faithfully recreate the feel, pacing, economy, combat, civilization bonuses, and technology progression of classic ancient-world RTS games using publicly available game design rules and unit statistics.
+4. **Modern Cross-Platform Native Engine** — Clean C++17 codebase built on SDL3, OpenGL 3, Dear ImGui, and FluidSynth, running natively on macOS, Linux, and Windows.
 
-## Status
+---
 
-Singleplayer and multiplayer skirmish gameplay are functional, with Rise of Rome
-expansion support (16 civilizations, civilization base bonuses, 127 technologies,
-and the 5 RoR units: Slinger, Camel Rider, Scythe Chariot, Armored Elephant, and
-Fire Galley). Recent additions include:
-* Automatic `DATA2/` overlay loading for Rise of Rome assets and strings
-* All 16 civilization base bonuses (applied to players and AI) shown on setup screens
-* Reference tech tree and validator ([doc/tech_tree.md](doc/tech_tree.md) and `tools/extract_tech_tree.py`)
-* Isometric minimap with fog of war, building/training hotkeys, idle villager badge, target assignment flashes, walkable farms, and click-to-cancel training queue
-* Ranged reload pacing, catapult splash damage, and arcing projectile animations
+## Features
 
-See the [upstream project](https://github.com/FolkertVanVerseveld/aoe) and
-[this fork](https://github.com/radicand/aoe) for the most up-to-date info.
+### Complete Open-Source Asset Pack (`assets/`)
+* **Four Historical Ages** — Distinct visual progression from **Stone Age** (mammoth-tusk & hide shelters, log-stilt granaries, thorn corrals) and **Tool Age** (wattle-and-daub, timber halls, fieldstone walls) through **Bronze Age** and **Iron Age** monumental stone architecture.
+* **Five Architectural Styles** — Bespoke building sets and Wonders across **Egyptian**, **Mesopotamian**, **Greek**, **East Asian**, and **Roman** cultures, spanning all **16 civilizations**.
+* **Articulated Unit Animations** — Hand-illustrated 4-frame × 5-direction sprite sheets for Villager tasks (walking, chopping wood, mining, foraging, farming, hunting, fishing, building) and combat archetypes (Clubman, Axeman, Short/Broad Swordsman, Legion, Archer, Hoplite, Cavalry, Priest), plus smooth wheel-rolling and recoil animations for siege weapons and chariots.
+* **74 Unique Technology Icons & Custom HUD** — Bespoke painted icons for every researchable technology, unit, building, and civilization UI theme.
+* **Living World & Destruction** — Seamless grass, desert, shoreline, and deep water terrain; varied stone quarries, gold outcrops, berry bushes, and forests; huntable wildlife (gazelles, lions, wild elephants, alligators) with butchered carcass states; animated fire, smoke, waving pennants, arcing siege boulders with impact bursts, and size-matched destroyed building rubble (`1×1` through `5×5`).
+* **Bundled Audio** — Royalty-free MIDI soundtrack (menu, gameplay, victory, defeat) synthesized via FluidSynth.
 
-## Support
+### Gameplay & Engine
+* **16 Civilizations** with unique civilization bonuses displayed on setup screens and applied to both players and AI.
+* **Complete Unit Roster** — Villagers, infantry lines, archers & slingers, cavalry, camel riders, chariots & scythe chariots, war & armored elephants, priests, wheeled siege (stone throwers, catapults, ballistas, helepolis), and naval units (fishing boats, transports, galleys, fire galleys, juggernauts).
+* **Skirmish, AI & Multiplayer** — Procedurally generated random maps, fog of war, isometric minimap, computer AI opponents, local/LAN multiplayer, walkable farms, idle villager alerts, target flashes, click-to-cancel training queues, building/training hotkeys, and classic singleplayer chat cheats (press `Enter` in-game).
+* **Optional Legacy Asset Loader** — Although completely unnecessary to play, the legacy DRS/SLP loader remains intact for users who own original retail files and want to load them optionally.
 
-The following operating systems are supported:
-* Windows 10 and above
-* macOS Sequoia 15.7.7
+---
 
-The following Linux distributions are supported:
-* Fedora 44
-* Ubuntu 22 and above
+## Quick Start
 
-Other Linux distribution or older OS versions just might work, but your milage
-may vary. The listed ones are tested and actively maintained. For more
-information how to install and run AoE, see [INSTALL](INSTALL).
+### 1. Install Dependencies
 
-## Troubleshooting
+**macOS (Homebrew)**
+```bash
+brew install cmake sdl3 fluid-synth epoll-shim pkg-config
+```
 
-Make sure you own a legitimate copy of the original Age of Empires or Rise of
-Rome expansion and you have specified the root directory to AoE (RoR) correctly.
-See [known issues and bugs](BUGS.md) for more details.
+**Ubuntu / Debian**
+```bash
+sudo apt install build-essential cmake pkg-config libsdl3-dev libfluidsynth-dev libgl-dev
+```
 
-## Links
+**Fedora**
+```bash
+sudo dnf install gcc-c++ cmake pkgconf-pkg-config SDL3-devel fluidsynth-devel mesa-libGL-devel
+```
 
-* [This fork](https://github.com/radicand/aoe) on GitHub.
-* [Original upstream project](https://github.com/FolkertVanVerseveld/aoe) by Folkert Van Verseveld on GitHub.
-* [Upstream issue tracker](https://github.com/FolkertVanVerseveld/aoe/issues) on GitHub.
-* [Related projects](related.md)
-* [Order the game from Amazon](https://duckduckgo.com/?q=age+of+empires+!amazon&t=canonical&ia=web)
+**Windows**
+Install Visual Studio (C++17), CMake, and dependencies (`sdl3`, `fluidsynth`) via `vcpkg`. See [INSTALL](INSTALL) for detailed notes.
+
+### 2. Build & Run
+
+On **macOS**:
+```bash
+./build.sh
+./run.sh
+```
+
+On **Linux / other platforms**:
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build -j
+./build/empires
+```
+
+The engine automatically discovers and loads the bundled `assets/` pack on startup—no configuration or external files are required.
+
+### Optional: Custom / Legacy Asset Directory
+
+To point the engine at a custom asset pack (or an optional retail data directory), set `AOE_GAME_DIR` or configure `game_directory` in `config.ini`:
+
+```bash
+AOE_GAME_DIR=/path/to/custom/assets ./build/empires
+```
+
+---
+
+## Repository Structure
+
+| Path | Description |
+| :--- | :--- |
+| `assets/` | Standalone open-source asset pack (`manifest.ini`, buildings, units, nature, terrain, UI, backgrounds, MIDI music) |
+| `game/` | C++17 game engine, world simulation, AI, networking, ImGui HUD, OpenGL renderer, and `NativeAssetAdapter` |
+| `doc/` | User guide ([doc/user_guide.md](doc/user_guide.md)), tech tree reference ([doc/tech_tree.md](doc/tech_tree.md)), cheats ([doc/cheats.md](doc/cheats.md)), and screenshots |
+| `tests/` | Automated headless/windowed playtest scripts |
+| `tools/` | Inspection, validation, and tech-tree utilities |
+
+---
+
+## Testing
+
+You can drive automated playtests against the standalone open asset pack using `playtest.sh`:
+
+```bash
+AOE_GAME_DIR="$PWD/assets" ./playtest.sh < tests/gather_build.txt
+```
+
+To run the full automated regression suite:
+
+```bash
+./test.sh
+```
+
+---
+
+## License & Acknowledgments
+
+* Engine source code is licensed under the **Apache License 2.0** (see [LICENSE](LICENSE)).
+* Originally forked from [Folkert Van Verseveld's open-source AoE engine](https://github.com/FolkertVanVerseveld/aoe) and built with [SDL3](https://libsdl.org/), [Dear ImGui](https://github.com/ocornut/imgui), [FluidSynth](https://www.fluidsynth.org/), [miniz](https://github.com/richgel999/miniz), and [Tracy](https://github.com/wolfpld/tracy).
+* *Disclaimer: This is an independent, non-commercial, free and open-source project inspired by classic ancient-era real-time strategy games. It contains no copyrighted code or assets from Microsoft or Ensemble Studios, and is not affiliated with or endorsed by Microsoft. All trademarks belong to their respective owners.*
