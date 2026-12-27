@@ -358,10 +358,11 @@ bool gather_stand(WorldView &wv, EntityType mover, float vx, float vy, float rx,
 	std::vector<Cand> cands;
 	Terrain &t = wv.terrain();
 
-	// Sample dense sub-tile rings inside gather range so 10+ villagers can mine one pile using dat radius spacing.
-	static const float radii[2] = {0.92f, 1.30f};
+	// Sample dense sub-tile rings inside gather range so first gatherers stand tight against the resource
+	// (e.g. woodcutters right at the tree trunk) while 10+ crowded miners spill neatly to outer rings.
+	static const float radii[3] = {0.72f, 1.02f, 1.32f};
 	for (float r : radii) {
-		const int steps = r < 1.1f ? 16 : 24;
+		const int steps = r < 0.85f ? 12 : (r < 1.15f ? 16 : 24);
 		for (int i = 0; i < steps; ++i) {
 			float a = (2.0f * (float)M_PI * i) / steps;
 			float cx = rx + r * std::cos(a);

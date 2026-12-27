@@ -260,6 +260,18 @@ bool Entity::attack(WorldView &wv) noexcept {
 
 	// determine if we have to follow the target to stay in range of attack
 	bool within = in_range(*t);
+	if (within && state != EntityState::attack && (is_resource(t->type) || t->is_harvestable_carcass()) && !is_fish(t->type)) {
+		// Don't stop early at the 1.55-tile outer ring while approaching a tree/resource;
+		// walk all the way up to the chosen tight gather_stand (0.72 tiles) unless already very close or arrived at stand.
+		float rdx = t->x - x, rdy = t->y - y;
+		float sdx = target_x - x, sdy = target_y - y;
+		float tdx = target_x - t->x, tdy = target_y - t->y;
+		bool close_now = (rdx * rdx + rdy * rdy) <= 0.85f * 0.85f;
+		bool stand_valid = (tdx * tdx + tdy * tdy) < 1.50f * 1.50f && (tdx * tdx + tdy * tdy) > 0.35f * 0.35f;
+		bool at_stand = stand_valid && (sdx * sdx + sdy * sdy) <= 0.22f * 0.22f;
+		if (!close_now && !at_stand)
+			within = false;
+	}
 	if (!within && state == EntityState::attack && !is_building() && !is_resource(t->type) && weapon_range(type) == 0.0f) {
 		// Allow a melee swing already in progress to finish if the fleeing target is still within follow-through reach.
 		float arx, ary, trx, tryy;
