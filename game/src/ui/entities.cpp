@@ -237,7 +237,8 @@ void UICache::load_entities() {
 
 			switch (ent.type) {
 				case EntityType::berries: {
-					add(ent, a.anim_at((io::DrsId)241).try_at(0), tpos.x, tpos.y, tpos.y - 0.01f); // shadow
+					if (!a.native_pack)
+						add(ent, a.anim_at((io::DrsId)241).try_at(0), tpos.x, tpos.y, tpos.y - 0.01f); // shadow
 					const ImageSet &s_berry = a.anim_at(io::DrsId::ent_berries);
 					unsigned bframe = !s_berry.imgs.empty() ? (unsigned)(ent.ref.first % s_berry.imgs.size()) : 0;
 					const gfx::ImageRef &tc = a.at(s_berry.try_at(bframe));

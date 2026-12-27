@@ -893,11 +893,16 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 					int w = src_f->w, h = src_f->h;
 					gfx::Surface dst = make_rgba(w, h);
 					int foot_y = std::clamp((int)std::lround(hy * scale), h / 2, h - 2);
+					int shad_top = std::max(0, foot_y - std::max(6, (int)(h * 0.18f)));
+					auto is_ground_shadow = [&](uint8_t r, uint8_t g, uint8_t b, uint8_t a, int py) {
+						return py >= shad_top && a > 0 && a < 145 && r < 45 && g < 45 && b < 45;
+					};
 					float ph = (float)k / (float)std::max(1, mult) * 6.2831853f;
 					float dir_x = (face_idx == 0 || face_idx == 4) ? 0.0f : -1.0f;
 
 					if (ak == AnimKind::die || ak == AnimKind::decay) {
-						// Progressive topple onto the ground around foot pivot (0 -> 88 deg)
+						// Progressive topple onto the ground around foot pivot (0 -> 88 deg),
+						// stripping ground shadows so fallen corpses lie flush on the terrain.
 						float deg = (ak == AnimKind::decay) ? 86.0f : (float)(k + 1) * (86.0f / (float)mult);
 						float rad = deg * (3.14159265f / 180.0f);
 						float cs = std::cos(rad), sn = std::sin(rad);
@@ -907,11 +912,11 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 								float rx = x - piv_x, ry = (y - piv_y) * 1.15f;
 								int sx = (int)std::lround(piv_x + rx * cs + ry * sn);
 								int sy = (int)std::lround(piv_y - rx * sn + ry * cs);
-								if (sx >= 0 && sx < w && sy >= 0 && sy < foot_y) {
+								if (sx >= 0 && sx < w && sy >= 0 && sy <= foot_y) {
 									const uint32_t *srow = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(src_f->pixels) + sy * src_f->pitch);
 									uint8_t r, g, b, a;
 									unpack_rgba(srow[sx], r, g, b, a);
-									if (a > 16)
+									if (a > 16 && !is_ground_shadow(r, g, b, a, sy))
 										put_px(dst.get(), x, y, (uint8_t)(r * 0.85f), (uint8_t)(g * 0.82f), (uint8_t)(b * 0.80f), a);
 								}
 							}
@@ -919,46 +924,49 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 						return dst;
 					}
 
-					// First copy pinned ground shadow pixels (y >= foot_y - 2) unchanged
-					for (int y = std::max(0, foot_y - 2); y < h; ++y) {
+					// First copy the entire pinned ground shadow band stationary (never warped or split)
+					for (int y = shad_top; y < h; ++y) {
 						const uint32_t *srow = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(src_f->pixels) + y * src_f->pitch);
 						for (int x = 0; x < w; ++x) {
 							uint8_t r, g, b, a;
 							unpack_rgba(srow[x], r, g, b, a);
-							if (a > 0 && a < 140 && r < 40 && g < 40 && b < 40)
+							if (is_ground_shadow(r, g, b, a, y))
 								put_px(dst.get(), x, y, r, g, b, a);
 						}
 					}
 
-					// Articulated body pixel warp above foot_y
+					// Articulated body pixel warp keeping stance feet firmly planted on the ground
 					float bob = 0.0f;
-					if (ak == AnimKind::move) bob = -std::abs(std::sin(ph)) * 3.8f;
-					else if (ak == AnimKind::stand) bob = (k == 1) ? -1.4f : 0.0f;
-					else if (ak == AnimKind::ship) bob = std::sin(ph) * 2.6f;
-					else if (ak == AnimKind::roll) bob = (k % 2 == 1) ? -0.6f : 0.0f; // subtle road rumble only
+					if (ak == AnimKind::ship) bob = std::sin(ph) * 2.2f;
+					else if (ak == AnimKind::roll) bob = (k % 2 == 1) ? -0.5f : 0.0f; // subtle road rumble only
 
 					for (int y = 0; y < h; ++y) {
 						float u = std::clamp((float)(foot_y - y) / (float)std::max(1, foot_y), 0.0f, 1.0f); // 0=feet, 1=head
 						for (int x = 0; x < w; ++x) {
 							float off_x = 0.0f, off_y = bob;
-							if (ak == AnimKind::roll) {
+							if (ak == AnimKind::stand) {
+								// Subtle breathing in upper torso only — feet remain locked to the ground
+								off_y += (k == 1 ? -0.9f : 0.0f) * u;
+							} else if (ak == AnimKind::roll) {
 								// Smooth wheeled carriage roll: gentle terrain rock on chassis, zero leg-scissor!
-								off_y += std::sin(ph) * 0.8f * u;
+								off_y += std::sin(ph) * 0.7f * u;
 							} else if (ak == AnimKind::siege_fire) {
 								// Mechanical wind-up (k=0) -> launch recoil rock-back (k=1..2) -> heavy settle (k=3)
 								float recoil = (k == 0) ? 0.5f : (k == 1 ? -2.2f : (k == 2 ? -3.4f : -0.8f));
 								off_x += recoil * (dir_x != 0.0f ? dir_x : 0.4f) * (0.35f + 0.65f * u);
 								off_y += (k == 2 ? -1.6f : (k == 1 ? -1.0f : 0.0f)) * u;
 							} else if (ak == AnimKind::move) {
-								// Lower legs (u < 0.38): opposite-phase scissor stride for left vs right half
+								// Grounded stride: gentle vertical bounce scales with u (0 at planted feet!)
+								off_y += -std::abs(std::sin(ph)) * 1.1f * u;
+								// Lower legs (u < 0.38): opposite-phase horizontal stride with minimal toe lift
 								if (u < 0.38f) {
 									float side = (x < w / 2) ? 1.0f : -1.0f;
 									float stride = std::sin(ph) * side;
-									off_x += stride * 4.5f * (1.0f - u / 0.38f);
-									off_y -= std::max(0.0f, stride) * 3.2f * (1.0f - u / 0.38f);
+									off_x += stride * 3.2f * (1.0f - u / 0.38f);
+									off_y -= std::max(0.0f, stride) * 0.9f * (1.0f - u / 0.38f);
 								} else {
 									// Upper torso leans slightly forward into stride + counter-sway
-									off_x += std::sin(ph) * 1.6f * (u - 0.38f);
+									off_x += std::sin(ph) * 1.3f * (u - 0.38f);
 								}
 							} else if (ak == AnimKind::graze) {
 								// Unmistakable quadruped head-dip grazing cycle (frames 1..2 dip down to nibble)
@@ -988,7 +996,7 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 								const uint32_t *srow = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(src_f->pixels) + sy * src_f->pitch);
 								uint8_t r, g, b, a;
 								unpack_rgba(srow[sx], r, g, b, a);
-								if (a > 16 && !(sy >= foot_y - 2 && a < 140 && r < 40 && g < 40 && b < 40))
+								if (a > 16 && !is_ground_shadow(r, g, b, a, sy))
 									blend_px(dst.get(), x, y, r, g, b, a);
 							}
 						}
