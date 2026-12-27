@@ -106,27 +106,39 @@ void Player::tick_autotask(WorldView &wv) {
 				continue;
 
 			EntityType tt = EntityType::desert_tree1;
-			float max_d = 14.f;
+			float max_d = 20.f;
 			if (e->type == EntityType::fishing_ship) {
 				tt = EntityType::fish_shore;
-				max_d = 24.f;
+				max_d = 28.f;
 			} else {
 				switch (e->type) {
-				case EntityType::worker_gold: tt = EntityType::gold; max_d = 9.f; break;
-				case EntityType::worker_stone: tt = EntityType::stone; max_d = 9.f; break;
-				case EntityType::worker_berries: tt = EntityType::berries; max_d = 9.f; break;
-				case EntityType::worker_fish: tt = EntityType::fish_shore; max_d = 9.f; break;
-				case EntityType::worker_hunt: tt = EntityType::gazelle; max_d = 12.f; break;
+				case EntityType::worker_gold: tt = EntityType::gold; max_d = 16.f; break;
+				case EntityType::worker_stone: tt = EntityType::stone; max_d = 16.f; break;
+				case EntityType::worker_berries: tt = EntityType::berries; max_d = 16.f; break;
+				case EntityType::worker_fish: tt = EntityType::fish_shore; max_d = 16.f; break;
+				case EntityType::worker_hunt: tt = EntityType::gazelle; max_d = 16.f; break;
 				default: break;
 				}
 			}
 
-			// Villager LOS 4, and closestResourceObject accepts distance <= los + 5.
-			Entity *next_target = wv.nearest_gather(e->x, e->y, tt, e->type, max_d);
-			if (next_target)
-				e->task_attack(*next_target);
-			else if (e->state != EntityState::alive)
+			// Pass e->ref so the gatherer never collides with its own body, and immediately reserve
+			// the chosen stand (sx, sy) so sibling gatherers retargeting on the same tick spread cleanly.
+			float sx = 0.0f, sy = 0.0f;
+			Entity *next_target = wv.nearest_gather(e->x, e->y, tt, e->type, max_d, e->ref, invalid_ref, &sx, &sy);
+			if (next_target) {
+				if (e->task_attack(*next_target)) {
+					e->target_x = sx;
+					e->target_y = sy;
+					float rdx = e->x - next_target->x, rdy = e->y - next_target->y;
+					float sdx = e->x - sx, sdy = e->y - sy;
+					if (!is_fish(next_target->type) && rdx * rdx + rdy * rdy > 0.85f * 0.85f && sdx * sdx + sdy * sdy > 0.22f * 0.22f)
+						e->state = EntityState::attack_follow;
+					wv.mark_dirty(e->ref);
+				}
+			} else if (e->state != EntityState::alive) {
 				e->task_cancel();
+				wv.mark_dirty(e->ref);
+			}
 		}
 	}
 }
@@ -1062,7 +1074,7 @@ void Player::ai_train(WorldView &wv, unsigned pid, unsigned &budget) {
 }
 
 void Player::tick(WorldView &wv, unsigned playerid) {
-	if (++autotask_wait >= 11) {
+	if (++autotask_wait >= 6) {
 		autotask_wait = 0;
 		tick_autotask(wv);
 	}

@@ -355,38 +355,51 @@ bool gather_stand(Terrain &t, EntityType mover, float vx, float vy, float rx, fl
 
 bool gather_stand(WorldView &wv, EntityType mover, float vx, float vy, float rx, float ry, float &ox, float &oy, IdPoolRef ignore) {
 	struct Cand { float d; float x; float y; };
-	std::vector<Cand> cands;
 	Terrain &t = wv.terrain();
+	std::vector<std::pair<int, int>> path;
 
-	// Sample dense sub-tile rings inside gather range so first gatherers stand tight against the resource
-	// (e.g. woodcutters right at the tree trunk) while 10+ crowded miners spill neatly to outer rings.
-	static const float radii[3] = {0.72f, 1.02f, 1.32f};
-	for (float r : radii) {
-		const int steps = r < 0.85f ? 12 : (r < 1.15f ? 16 : 24);
-		for (int i = 0; i < steps; ++i) {
-			float a = (2.0f * (float)M_PI * i) / steps;
-			float cx = rx + r * std::cos(a);
-			float cy = ry + r * std::sin(a);
-			int nx = (int)std::floor(cx), ny = (int)std::floor(cy);
-			if (!tile_passable(t, mover, nx, ny))
-				continue;
-			if (!wv.unit_space_free(cx, cy, mover, ignore, true))
-				continue;
-			float dx = cx - vx, dy = cy - vy;
-			cands.push_back({dx * dx + dy * dy, cx, cy});
+	// Fast path: if the gatherer is already standing right next to this resource on a passable, free spot, stay put!
+	{
+		float rdx = vx - rx, rdy = vy - ry;
+		if (rdx * rdx + rdy * rdy <= 0.90f * 0.90f
+			&& tile_passable(t, mover, (int)std::floor(vx), (int)std::floor(vy))
+			&& wv.unit_space_free(vx, vy, mover, ignore, false)) {
+			ox = vx;
+			oy = vy;
+			return true;
 		}
-		if (!cands.empty())
-			break;
 	}
 
-	std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.d < b.d; });
-	std::vector<std::pair<int, int>> path;
-	for (const Cand &c : cands) {
-		if (!find_tile_path(t, mover, vx, vy, c.x, c.y, path))
-			continue;
-		ox = c.x;
-		oy = c.y;
-		return true;
+	// Sample dense sub-tile rings inside gather range. Test reachability per ring so an unreachable
+	// trapped pocket on an inner ring never prevents trying outer rings, and fall back to ignoring
+	// transient target reservations if crowded gatherers would otherwise deadlock.
+	static const float radii[3] = {0.72f, 1.02f, 1.32f};
+	for (int pass = 0; pass < 2; ++pass) {
+		const bool include_targets = (pass == 0);
+		for (float r : radii) {
+			std::vector<Cand> cands;
+			const int steps = r < 0.85f ? 12 : (r < 1.15f ? 16 : 24);
+			for (int i = 0; i < steps; ++i) {
+				float a = (2.0f * (float)M_PI * i) / steps;
+				float cx = rx + r * std::cos(a);
+				float cy = ry + r * std::sin(a);
+				int nx = (int)std::floor(cx), ny = (int)std::floor(cy);
+				if (!tile_passable(t, mover, nx, ny))
+					continue;
+				if (!wv.unit_space_free(cx, cy, mover, ignore, include_targets))
+					continue;
+				float dx = cx - vx, dy = cy - vy;
+				cands.push_back({dx * dx + dy * dy, cx, cy});
+			}
+			std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.d < b.d; });
+			for (const Cand &c : cands) {
+				if (!find_tile_path(t, mover, vx, vy, c.x, c.y, path))
+					continue;
+				ox = c.x;
+				oy = c.y;
+				return true;
+			}
+		}
 	}
 	return false;
 }

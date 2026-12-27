@@ -191,8 +191,12 @@ bool Entity::move(WorldView &wv) noexcept {
 		path.clear();
 		if (state != EntityState::build_follow && target_ref != invalid_ref) {
 			Entity *arrived = wv.try_get(target_ref);
-			if (arrived && !in_range(*arrived))
+			if (arrived && !in_range(*arrived)) {
+				// Target moved or find_free_spot pushed us out of gather range; reset target_x/y so attack() picks a fresh stand.
+				target_x = arrived->x;
+				target_y = arrived->y;
 				return true;
+			}
 		}
 		if (state == EntityState::build_follow) {
 			Entity *site = wv.try_get(target_ref);
@@ -384,16 +388,17 @@ bool Entity::attack(WorldView &wv) noexcept {
 				target_y = sy;
 				path.clear();
 			} else {
-				// No free stand left around this resource; seek the next valid resource of the same type nearby.
-				if (Entity *alt = wv.nearest_gather(x, y, t->type, type, 10.0f)) {
-					float asx = alt->x, asy = alt->y;
-					if (alt->ref != t->ref && gather_stand(wv, type, x, y, alt->x, alt->y, asx, asy, ref)) {
-						bool ok = task_attack(*alt);
+				// No free stand left around this resource; seek the next valid resource of the same type nearby
+				// (explicitly ignoring self and excluding the blocked resource t->ref).
+				float asx = 0.0f, asy = 0.0f;
+				if (Entity *alt = wv.nearest_gather(x, y, t->type, type, 16.0f, ref, t->ref, &asx, &asy)) {
+					bool ok = task_attack(*alt);
+					if (ok) {
 						target_x = asx;
 						target_y = asy;
 						path.clear();
-						return ok;
 					}
+					return ok;
 				}
 				target_ref = invalid_ref;
 				path.clear();

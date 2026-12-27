@@ -70,8 +70,9 @@ public:
 	Entity &at(IdPoolRef);
 	Entity *try_get(IdPoolRef);
 	Entity *try_get_alive(float x, float y, EntityType);
-	Entity *nearest_gather(float x, float y, EntityType, EntityType mover, float max_dist = 1.0e9f);
+	Entity *nearest_gather(float x, float y, EntityType, EntityType mover, float max_dist = 1.0e9f, IdPoolRef ignore = invalid_ref, IdPoolRef exclude_target = invalid_ref, float *out_sx = nullptr, float *out_sy = nullptr);
 	Entity *nearest_spotted_gather(float x, float y, EntityType, EntityType mover, const std::set<IdPoolRef> &own_entities, float los_radius);
+	void mark_dirty(IdPoolRef ref);
 	bool try_convert(Entity&, Entity &aggressor);
 	void collect(unsigned player, const Resources &res);
 	unsigned map_w() const;

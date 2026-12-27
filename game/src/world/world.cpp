@@ -441,13 +441,19 @@ Entity *WorldView::try_get_alive(float x, float y, EntityType t) {
 	return closest;
 }
 
-Entity *WorldView::nearest_gather(float x, float y, EntityType t, EntityType mover, float max_dist) {
+void WorldView::mark_dirty(IdPoolRef ref) {
+	w.dirty_entities.emplace(ref);
+}
+
+Entity *WorldView::nearest_gather(float x, float y, EntityType t, EntityType mover, float max_dist, IdPoolRef ignore, IdPoolRef exclude_target, float *out_sx, float *out_sy) {
 	struct Cand { double d; Entity *e; };
 	std::vector<Cand> cands;
 	double max_d2 = (double)max_dist * (double)max_dist;
 
 	for (auto it = w.entities.begin(); it != w.entities.end(); ++it) {
 		Entity &e = it->second;
+		if (e.ref == exclude_target)
+			continue;
 		if (is_huntable(t)) {
 			if (!is_huntable(e.type) || e.food_left == 0 || (!e.is_alive() && !e.is_harvestable_carcass()))
 				continue;
@@ -469,12 +475,15 @@ Entity *WorldView::nearest_gather(float x, float y, EntityType t, EntityType mov
 	}
 
 	std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.d < b.d; });
-	size_t limit = std::min<size_t>(cands.size(), 8);
+	size_t limit = std::min<size_t>(cands.size(), 32);
 	for (size_t i = 0; i < limit; ++i) {
 		const Cand &c = cands[i];
 		float sx = 0, sy = 0;
-		if (gather_stand(*this, mover, x, y, c.e->x, c.e->y, sx, sy))
+		if (gather_stand(*this, mover, x, y, c.e->x, c.e->y, sx, sy, ignore)) {
+			if (out_sx) *out_sx = sx;
+			if (out_sy) *out_sy = sy;
 			return c.e;
+		}
 	}
 	return nullptr;
 }
@@ -1067,7 +1076,7 @@ void World::tick_entities() {
 				Entity *t = entities.try_get(ent.target_ref);
 				const bool hunt_carcass = t && is_worker(ent.type) && is_huntable(t->type) && t->state == EntityState::decaying && t->food_left > 0;
 
-				if (!t || (!t->is_alive() && !hunt_carcass)) {
+				if (!t || (!t->is_alive() && !hunt_carcass) || (is_worker(ent.type) && is_stump(t->type))) {
 					ent.task_cancel();
 					dirty = true;
 					break;
@@ -1948,20 +1957,29 @@ void World::entity_task(WorldEvent &ev) {
 				}
 			}
 
+			float stand_x = 0.0f, stand_y = 0.0f;
+			bool has_stand = false;
 			if (is_worker(ent->type) && is_resource(target->type) && !is_stump(target->type)) {
 				WorldView wv(*this);
-				float gx = target->x, gy = target->y;
-				if (!gather_stand(wv, ent->type, ent->x, ent->y, target->x, target->y, gx, gy, ent->ref)) {
-					if (Entity *alt = wv.nearest_gather(ent->x, ent->y, target->type, ent->type, 10.0f)) {
-						float agx = alt->x, agy = alt->y;
-						if (gather_stand(wv, ent->type, ent->x, ent->y, alt->x, alt->y, agx, agy, ent->ref))
-							target = alt;
-					}
+				if (gather_stand(wv, ent->type, ent->x, ent->y, target->x, target->y, stand_x, stand_y, ent->ref)) {
+					has_stand = true;
+				} else if (Entity *alt = wv.nearest_gather(ent->x, ent->y, target->type, ent->type, 16.0f, ent->ref, target->ref, &stand_x, &stand_y)) {
+					target = alt;
+					has_stand = true;
 				}
 			}
 
-			if (ent->task_attack(*target))
+			if (ent->task_attack(*target)) {
+				if (has_stand) {
+					ent->target_x = stand_x;
+					ent->target_y = stand_y;
+					float rdx = ent->x - target->x, rdy = ent->y - target->y;
+					float sdx = ent->x - stand_x, sdy = ent->y - stand_y;
+					if (!is_fish(target->type) && rdx * rdx + rdy * rdy > 0.85f * 0.85f && sdx * sdx + sdy * sdy > 0.22f * 0.22f)
+						ent->state = EntityState::attack_follow;
+				}
 				dirty_entities.emplace(ent->ref);
+			}
 			break;
 		}
 		case EntityTaskType::place_building: {
