@@ -66,7 +66,26 @@ void UICache::load_entities() {
 			ImVec2 tpos(building_pos(ent.type, ent.x, ent.y));
 			float x0, y0;
 
-			const gfx::ImageRef &tcp = a.at(io::DrsId::bld_debris);
+			const gfx::ImageRef *debris = &a.at(io::DrsId::bld_debris);
+			if (a.native_pack) {
+				int span = std::max(1, (int)entity_info.at((unsigned)ent.type).size);
+				if (span <= 1) {
+					debris = &a.at(a.anim_at((io::DrsId)9155).try_at(0));
+				} else if (span == 2) {
+					debris = &a.at(a.anim_at((io::DrsId)9156).try_at(0));
+				} else if (span >= 4) {
+					debris = &a.at(a.anim_at((io::DrsId)9158).try_at(0));
+				} else {
+					const PlayerView *owner = ent.playerid < e->gv.players.size() ? &e->gv.players[ent.playerid] : nullptr;
+					const unsigned age = owner ? owner->age : 1;
+					bool monumental = ent.type == EntityType::temple || ent.type == EntityType::academy ||
+						ent.type == EntityType::government_center ||
+						(ent.type == EntityType::town_center && age >= 3);
+					if (monumental)
+						debris = &a.at(a.anim_at((io::DrsId)9157).try_at(0));
+				}
+			}
+			const gfx::ImageRef &tcp = *debris;
 
 			x0 = tpos.x - tcp.hotspot_x;
 			y0 = tpos.y - tcp.hotspot_y;

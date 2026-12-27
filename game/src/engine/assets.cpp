@@ -370,8 +370,13 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 		};
 		std::set<int> ids(building_slps(has_native));
 		ids.insert(std::begin(extra_ids), std::end(extra_ids));
-		if (has_native)
+		if (has_native) {
 			ids.insert(9632); // native Farmer hoeing/tilling animation
+			ids.insert(9155); // native 1x1 wall rubble
+			ids.insert(9156); // native 2x2 house/tower rubble
+			ids.insert(9157); // native 3x3 monumental rubble
+			ids.insert(9158); // native 5x5 wonder rubble
+		}
 		for (int id : ids) {
 			extra_anims.emplace_back(id, Animation());
 			if (native.try_load_animation((DrsId)id, extra_anims.back().second, synth))
