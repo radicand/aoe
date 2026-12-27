@@ -20,12 +20,15 @@ and the Rise of Rome expansion—including multiplayer—staying as true to the
 original as possible.
 
 It takes advantage of modern technology and APIs while mimicking the Windows API
-and the Genie game engine for compatibility reasons. To achieve this, some code
-is reconstructed from the disassembly. A couple of tools are also included to
-verify, test, and inspect the original data files.
+and the Genie game engine for compatibility reasons, referencing the companion
+decomp repository source for data layouts and game rules. A couple of tools are
+also included to verify, test, and inspect the original data files.
 
-You still need to own an original legitimate copy of Age of Empires in order to
-run this program, since you need the original game data to run the game.
+You still need to own an original legitimate copy of Age of Empires (and
+optionally The Rise of Rome expansion) in order to run this program, since you
+need the original game data to run the game. When Rise of Rome's `DATA2/`
+directory is present, the engine automatically overlays its sprites, icons,
+sounds, strings, civilizations, units, and tech tree.
 
 Community free assets are not supported at the moment, but there are tools
 included if you want to make your own. It is not recommended to create your own
@@ -38,10 +41,17 @@ A simple, incomplete user guide is available [here](doc/user_guide.md).
 
 ## Status
 
-At the moment, there's only very basic gameplay and only multiplayer mode. To
-start a singleplayer game, host a multiplayer session and just add some
-computer players. The computer only gathers resources and does nothing until
-attacked. See the [upstream project](https://github.com/FolkertVanVerseveld/aoe) and
+Singleplayer and multiplayer skirmish gameplay are functional, with Rise of Rome
+expansion support (16 civilizations, civilization base bonuses, 127 technologies,
+and the 5 RoR units: Slinger, Camel Rider, Scythe Chariot, Armored Elephant, and
+Fire Galley). Recent additions include:
+* Automatic `DATA2/` overlay loading for Rise of Rome assets and strings
+* All 16 civilization base bonuses (applied to players and AI) shown on setup screens
+* Reference tech tree and validator ([doc/tech_tree.md](doc/tech_tree.md) and `tools/extract_tech_tree.py`)
+* Isometric minimap with fog of war, building/training hotkeys, idle villager badge, target assignment flashes, walkable farms, and click-to-cancel training queue
+* Ranged reload pacing, catapult splash damage, and arcing projectile animations
+
+See the [upstream project](https://github.com/FolkertVanVerseveld/aoe) and
 [this fork](https://github.com/radicand/aoe) for the most up-to-date info.
 
 ## Support
