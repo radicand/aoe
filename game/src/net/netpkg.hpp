@@ -101,6 +101,7 @@ public:
 	void entity_move(IdPoolRef, float x, float y);
 	void entity_task(IdPoolRef, IdPoolRef, EntityTaskType type=EntityTaskType::infer);
 	void entity_train(IdPoolRef, EntityType);
+	void entity_cancel_train(IdPoolRef);
 	void entity_place(IdPoolRef, EntityType, unsigned x, unsigned y);
 	void entity_research(IdPoolRef, unsigned tech);
 	NetEntityMod get_entity_mod();

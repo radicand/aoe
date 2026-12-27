@@ -110,6 +110,7 @@ class World final {
 	std::set<unsigned> resources_out;
 	IServer *s;
 	bool gameover;
+	uint64_t ticks = 0;
 	friend WorldView;
 public:
 	ScenarioSettings scn;
@@ -353,6 +354,7 @@ public:
 	virtual void entity_move(IdPoolRef, float x, float y) =0;
 	virtual void entity_infer(IdPoolRef, IdPoolRef) =0;
 	virtual void entity_train(IdPoolRef, EntityType) =0;
+	virtual void entity_cancel_train(IdPoolRef) =0;
 	virtual 	void entity_place(IdPoolRef, EntityType, unsigned x, unsigned y) =0;
 	virtual void entity_research(IdPoolRef, unsigned tech) =0;
 	virtual void sandbox_seed(unsigned player, const Resources &res) =0;
@@ -397,6 +399,7 @@ public:
 	void entity_move(IdPoolRef, float x, float y) override;
 	void entity_infer(IdPoolRef, IdPoolRef) override;
 	void entity_train(IdPoolRef, EntityType) override;
+	void entity_cancel_train(IdPoolRef) override;
 	void entity_place(IdPoolRef, EntityType, unsigned x, unsigned y) override;
 	void entity_research(IdPoolRef, unsigned tech) override;
 	void sandbox_seed(unsigned player, const Resources &res) override;
@@ -482,6 +485,7 @@ public:
 	void entity_move(IdPoolRef, float x, float y) override;
 	void entity_infer(IdPoolRef, IdPoolRef) override;
 	void entity_train(IdPoolRef, EntityType) override;
+	void entity_cancel_train(IdPoolRef) override;
 	void entity_place(IdPoolRef, EntityType, unsigned x, unsigned y) override;
 	void entity_research(IdPoolRef, unsigned tech) override;
 	void sandbox_seed(unsigned player, const Resources &res) override;

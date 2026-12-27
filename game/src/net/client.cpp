@@ -210,6 +210,10 @@ void LocalClient::entity_train(IdPoolRef ref, EntityType type) {
 	w.add_event(invalid_ref, WorldEventType::entity_task, EntityTask(ref, type));
 }
 
+void LocalClient::entity_cancel_train(IdPoolRef ref) {
+	w.add_event(invalid_ref, WorldEventType::entity_task, EntityTask(EntityTaskType::cancel_train, ref, invalid_ref));
+}
+
 void LocalClient::entity_place(IdPoolRef ref, EntityType type, unsigned x, unsigned y) {
 	w.add_event(invalid_ref, WorldEventType::entity_task, EntityTask(ref, type, x, y));
 }
@@ -407,6 +411,12 @@ void Client::send_set_player_team(unsigned idx, unsigned team) {
 void Client::entity_train(IdPoolRef src, EntityType type) {
 	NetPkg pkg;
 	pkg.entity_train(src, type);
+	send(pkg);
+}
+
+void Client::entity_cancel_train(IdPoolRef src) {
+	NetPkg pkg;
+	pkg.entity_cancel_train(src);
 	send(pkg);
 }
 

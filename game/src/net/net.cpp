@@ -1111,7 +1111,16 @@ int ServerSocket::mainloop(uint16_t port, int backlog, ServerSocketController &c
 	// send queue is flushed periodically regardless of incoming traffic.
 	const int poll_ms = poll_us ? std::max(1, (int)(poll_us / 1000)) : -1;
 
-	for (int nfds; (nfds = epoll_wait(h, events.data(), events.size(), poll_ms)) >= 0; step = false) {
+	while (true) {
+		int nfds = epoll_wait(h, events.data(), events.size(), poll_ms);
+		if (nfds < 0) {
+#if !_WIN32
+			if (errno == EINTR)
+				continue;
+#endif
+			break;
+		}
+
 		for (int i = 0; i < nfds; ++i)
 			if (!event_step(i)) {
 				stop();
@@ -1129,6 +1138,7 @@ int ServerSocket::mainloop(uint16_t port, int backlog, ServerSocketController &c
 			std::this_thread::sleep_for(std::chrono::microseconds(dt));
 		}
 #endif
+		step = false;
 	}
 
 	stop();
