@@ -1127,10 +1127,11 @@ bool NativeAssetAdapter::load_terrain_sets(
 		std::vector<gfx::Surface> frames;
 		std::vector<std::pair<int, int>> hotspots;
 		for (unsigned idx = 0; idx < count; ++idx) {
-			int ox = (int)(idx * 29), oy = (int)(idx * 17);
+			// Subtle tile variation via tiny brightness shift instead of jarring UV jumps across seamless dunes/waves.
+			float var_shade = (idx < 9) ? (0.97f + 0.015f * (float)(idx % 5)) : 1.0f;
 			// Vertex height offsets (top, right, bottom, left) in pixels (negative = raised by 16px)
 			int vt = 0, vr = 0, vb = 0, vl = 0;
-			float shade = 1.0f;
+			float shade = var_shade;
 			int hy = 0;
 			if (with_slopes && idx >= 9) {
 				// Matches slope indices used by Terrain::smooth_slopes() and hotspot_y patch in legacy.cpp!
@@ -1167,7 +1168,7 @@ bool NativeAssetAdapter::load_terrain_sets(
 						+ (1.0f - u) * v * vl
 						+ u * v * vb;
 					int sy = (int)std::lround(dy + elev_off) - min_y;
-					Rgb c = sample_tex(kind, dx + ox, dy + oy, shade);
+					Rgb c = sample_tex(kind, dx, dy, shade);
 					put_px(tile.get(), dx, sy, c.r, c.g, c.b, 255);
 					// Fill 1px vertical stretch gaps on steep upward slopes
 					if (sy + 1 < th)
@@ -1217,8 +1218,8 @@ bool NativeAssetAdapter::load_terrain_sets(
 					default: w = 0.35f; break;
 					}
 					float t = std::clamp((w - 0.52f) / 0.22f, 0.0f, 1.0f);
-					Rgb cs = sample_tex(0, dx + idx * 13, dy + idx * 7);
-					Rgb cw = sample_tex(2, dx + idx * 13, dy + idx * 7);
+					Rgb cs = sample_tex(0, dx, dy);
+					Rgb cw = sample_tex(2, dx, dy);
 					bool foam = (t > 0.38f && t < 0.56f);
 					uint8_t r = foam ? 226 : (uint8_t)std::lround(cs.r * (1.0f - t) + cw.r * t);
 					uint8_t g = foam ? 236 : (uint8_t)std::lround(cs.g * (1.0f - t) + cw.g * t);
