@@ -57,6 +57,8 @@ public:
 	gfx::Tileset ts_ui;
 	Animation gif_cursors;
 
+	bool native_pack = false;
+
 	Assets(Engine &e, const std::string &path);
 
 	const gfx::ImageRef &at(io::DrsId) const;

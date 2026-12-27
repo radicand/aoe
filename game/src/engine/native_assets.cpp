@@ -898,18 +898,98 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 		pc_mode = "none";
 	} else if (iid == 2 || iid == 3 || iid == 4 || iid == 347 || iid == 450 || iid == 452 || iid == 491 || iid == 409 || iid == 410) {
 		const bool smoke = (iid == 491);
-		int fw = (iid == 347 || smoke) ? 18 : 48, fh = (iid == 347 || smoke) ? 28 : 48;
-		int nf = (iid == 409 || iid == 410) ? 10 : 8;
+		const bool torch = (iid == 347);
+		const bool boom = (iid == 409 || iid == 410);
+		int fw = torch ? 12 : (smoke ? 22 : (boom ? 48 : (iid == 452 ? 26 : 36)));
+		int fh = torch ? 20 : (smoke ? 34 : (boom ? 48 : (iid == 452 ? 32 : 42)));
+		int nf = (boom || torch) ? 10 : (smoke ? 12 : 8);
 		for (int i = 0; i < nf; ++i) {
 			gfx::Surface fx = make_rgba(fw, fh);
-			int rad = std::max(3, (fw / 3) - std::abs(i - nf / 2));
-			for (int y = -rad * 2; y <= rad; ++y)
-				for (int x = -rad; x <= rad; ++x)
-					if (x * x + (y * y) / 3 <= rad * rad)
-						blend_px(fx.get(), fw / 2 + x + ((i & 1) ? 1 : -1), fh - rad - 2 + y,
-							smoke ? 175 : 255, smoke ? 175 : (uint8_t)std::clamp(110 - y * 8, 40, 235), smoke ? 175 : 32, smoke ? 135 : 215);
+			float phase = (float)i / (float)nf * 6.2831853f;
+			if (smoke) {
+				// Soft rising translucent smoke wisps
+				for (int p = 0; p < 3; ++p) {
+					float t = std::fmod((float)i / (float)nf + p * 0.333f, 1.0f);
+					float cx = fw * 0.5f + std::sin(phase + p * 2.1f) * (1.5f + t * 2.5f);
+					float cy = fh - 4.0f - t * (fh - 10.0f);
+					float rad = 2.5f + t * 5.0f;
+					float alpha_scale = (1.0f - t) * std::min(1.0f, t * 4.0f) * 110.0f;
+					for (int y = (int)(cy - rad - 1); y <= (int)(cy + rad + 1); ++y) {
+						for (int x = (int)(cx - rad - 1); x <= (int)(cx + rad + 1); ++x) {
+							float dx = (x - cx) / rad, dy = (y - cy) / rad;
+							float d2 = dx * dx + dy * dy;
+							if (d2 < 1.0f) {
+								float a = (1.0f - d2) * (1.0f - d2) * alpha_scale;
+								blend_px(fx.get(), x, y, 185, 180, 172, (uint8_t)std::clamp(a, 0.0f, 180.0f));
+							}
+						}
+					}
+				}
+			} else if (boom) {
+				// Expanding radial explosion burst
+				float t = (float)i / (float)(nf - 1);
+				float rad = 5.0f + t * (fw * 0.42f);
+				float fade = 1.0f - t * t;
+				for (int y = 0; y < fh; ++y) {
+					for (int x = 0; x < fw; ++x) {
+						float dx = x - fw * 0.5f, dy = y - fh * 0.55f;
+						float dist = std::sqrt(dx * dx + dy * dy);
+						if (dist < rad) {
+							float u = dist / rad;
+							float a = (1.0f - u * u) * fade * 235.0f;
+							uint8_t r = 255;
+							uint8_t g = (uint8_t)std::clamp((1.0f - u * 0.75f) * 240.0f, 50.0f, 250.0f);
+							uint8_t b = (uint8_t)std::clamp((1.0f - u * 1.4f) * 180.0f, 15.0f, 190.0f);
+							blend_px(fx.get(), x, y, r, g, b, (uint8_t)std::clamp(a, 0.0f, 245.0f));
+						}
+					}
+				}
+			} else {
+				// Tapered multi-tongue flickering flame (delicate torch for 347, roaring fire for damage SLPs)
+				int tongues = torch ? 1 : (iid == 452 ? 2 : 3);
+				for (int tg = 0; tg < tongues; ++tg) {
+					float ox = (tongues == 1) ? 0.0f : (tg - (tongues - 1) * 0.5f) * (fw * 0.24f);
+					float h_mul = (tg == tongues / 2) ? 1.0f : 0.78f;
+					float base_w = torch ? 2.8f : (fw * 0.19f);
+					float flame_h = (torch ? 11.5f : (fh * 0.68f)) * h_mul;
+					float sway = std::sin(phase + tg * 2.0f) * (torch ? 1.0f : 2.2f);
+					float pulse = 1.0f + 0.12f * std::sin(phase * 2.0f + tg * 1.7f);
+					flame_h *= pulse;
+					for (int y = 0; y < fh; ++y) {
+						float h_from_bot = (float)(fh - 3 - y);
+						if (h_from_bot < -1.0f || h_from_bot > flame_h + 2.0f)
+							continue;
+						float v = std::clamp(h_from_bot / flame_h, 0.0f, 1.0f);
+						// Tear-drop taper: widest near bottom (v~0.2), sharp wispy tip at v=1
+						float half_w = base_w * std::pow(1.0f - v, 0.72f) * (0.65f + 0.65f * std::sin(std::min(1.0f, v * 2.5f) * 1.5707f));
+						if (half_w < 0.4f)
+							continue;
+						float cx = fw * 0.5f + ox + sway * v * v;
+						for (int x = (int)(cx - half_w - 2); x <= (int)(cx + half_w + 2); ++x) {
+							float dx = std::abs(x - cx) / (half_w + 0.6f);
+							if (dx >= 1.25f)
+								continue;
+							float core = std::max(0.0f, 1.0f - dx * dx);
+							float tip_fade = 1.0f - std::pow(v, 2.2f);
+							float alpha = core * tip_fade * (torch ? 235.0f : 225.0f);
+							if (alpha < 6.0f)
+								continue;
+							// White-hot core at base -> bright gold -> warm orange-red edge/tip
+							float heat = core * (1.0f - v * 0.78f);
+							uint8_t r = 255;
+							uint8_t g = (uint8_t)std::clamp(75.0f + heat * 180.0f, 60.0f, 255.0f);
+							uint8_t b = (uint8_t)std::clamp((heat - 0.55f) * 320.0f, 10.0f, 195.0f);
+							blend_px(fx.get(), x, y, r, g, b, (uint8_t)std::clamp(alpha, 0.0f, 240.0f));
+						}
+					}
+					// Occasional tiny rising spark ember above the flame tip
+					int sx = (int)std::round(fw * 0.5f + ox + std::sin(phase * 1.5f + tg) * 2.0f);
+					int sy = (int)std::round(fh - 4.0f - flame_h - std::fmod((float)i * 1.3f + tg * 3.0f, 4.0f));
+					blend_px(fx.get(), sx, sy, 255, 210, 90, 175);
+				}
+			}
 			frames.push_back(std::move(fx));
-			hotspots.emplace_back(fw / 2, fh - 4);
+			hotspots.emplace_back(fw / 2, fh - 3);
 		}
 		pc_mode = "none";
 	} else if (iid == 481 || iid == 622 || iid == 458 || iid == 594) {

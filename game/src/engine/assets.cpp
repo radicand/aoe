@@ -138,6 +138,7 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 
 	const bool has_legacy = NativeAssetAdapter::has_legacy_drs(path);
 	const bool has_native = NativeAssetAdapter::has_native_pack(path);
+	native_pack = has_native;
 	if (!has_legacy && !has_native)
 		throw std::runtime_error("No retail DATA/Interfac.drs or native manifest.ini found in " + path);
 

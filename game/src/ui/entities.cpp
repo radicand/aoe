@@ -158,6 +158,10 @@ void UICache::load_entities() {
 
 			float z = tpos.y;
 			for (const BldLayer &layer : building_layers(ent.type, civ, age, seconds, facet)) {
+				// Retail Watch/Sentry Tower corner braziers (347) and Stone Age House campfire/smoke (347, 491)
+				// use hardcoded pixel offsets tailored to retail DRS sprites; skip them for native packs.
+				if (a.native_pack && (layer.slp == 347 || layer.slp == 491))
+					continue;
 				const ImageSet &set = a.anim_at((io::DrsId)layer.slp);
 				unsigned frame = layer.frame < set.count() ? layer.frame : 0;
 				add(ent, set.try_at(ent.playerid, frame), tpos.x + layer.dx, tpos.y + layer.dy, layer.ground ? z_ground + tpos.y : z);
