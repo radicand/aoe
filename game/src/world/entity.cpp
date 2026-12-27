@@ -15,6 +15,7 @@
 namespace aoe {
 
 static void combat_radius(const Entity &e, float &rx, float &ry) noexcept;
+static float weapon_range(EntityType t) noexcept;
 static float min_weapon_range(EntityType t) noexcept;
 
 EntityView::EntityView() : ref(invalid_ref), type(EntityType::town_center), playerid(0), x(0), y(0), angle(0), subimage(0), state(EntityState::alive), xflip(false), stats(entity_info.at((unsigned)type)), train_left(0), train_count(0), train_type(EntityType::villager), research_left(0), research_id(0), food_left(0), built(true) {}
@@ -171,7 +172,7 @@ bool Entity::move(WorldView &wv) noexcept {
 						float x0 = (float)((int)site->x - span / 2), y0 = (float)((int)site->y - span / 2);
 						float cx = std::clamp(nfx, x0, x0 + span), cy = std::clamp(nfy, y0, y0 + span);
 						float sdx = nfx - cx, sdy = nfy - cy;
-						ok_spot = sdx * sdx + sdy * sdy <= 1.35f * 1.35f;
+						ok_spot = sdx * sdx + sdy * sdy <= 0.85f * 0.85f;
 					}
 				}
 				if (ok_spot) {
@@ -202,9 +203,9 @@ bool Entity::move(WorldView &wv) noexcept {
 			float cx = std::clamp(x, x0, x0 + span);
 			float cy = std::clamp(y, y0, y0 + span);
 			float dx = x - cx, dy = y - cy;
-			if (dx * dx + dy * dy > 1.35f * 1.35f) {
+			if (dx * dx + dy * dy > 0.85f * 0.85f) {
 				float sx = target_x, sy = target_y;
-				if (reachable_stand(wv.terrain(), type, x, y, (int)site->x, (int)site->y, span, sx, sy)) {
+				if (reachable_stand(wv, type, x, y, (int)site->x, (int)site->y, span, sx, sy, ref)) {
 					target_x = sx;
 					target_y = sy;
 				}
@@ -257,7 +258,22 @@ bool Entity::attack(WorldView &wv) noexcept {
 	lookat(t->x, t->y);
 
 	// determine if we have to follow the target to stay in range of attack
-	if (in_range(*t)) {
+	bool within = in_range(*t);
+	if (!within && state == EntityState::attack && !is_building() && !is_resource(t->type) && weapon_range(type) == 0.0f) {
+		// Allow a melee swing already in progress to finish if the fleeing target is still within follow-through reach.
+		float arx, ary, trx, tryy;
+		combat_radius(*this, arx, ary);
+		combat_radius(*t, trx, tryy);
+		float rdx = std::max(0.0f, std::fabs(t->x - x) - arx - trx);
+		float rdy = std::max(0.0f, std::fabs(t->y - y) - ary - tryy);
+		float gap = std::sqrt(rdx * rdx + rdy * rdy);
+		float reach = std::sqrt(arx * arx + ary * ary) + 0.95f;
+		if (gap <= reach)
+			within = true;
+	}
+	if (within) {
+		if (is_building())
+			return try_state(EntityState::attack);
 		if (state != EntityState::attack && !wv.unit_space_free(x, y, type, ref, false)) {
 			float fx = x, fy = y;
 			bool got = is_resource(t->type)
@@ -274,6 +290,11 @@ bool Entity::attack(WorldView &wv) noexcept {
 			}
 		}
 		return try_state(EntityState::attack);
+	}
+
+	if (is_building()) {
+		target_ref = invalid_ref;
+		return set_state(EntityState::alive);
 	}
 
 	bool d = try_state(EntityState::attack_follow);
@@ -350,16 +371,26 @@ bool Entity::attack(WorldView &wv) noexcept {
 				target_y = sy;
 				path.clear();
 			} else {
-				// No free stand left around this resource; stop retrying the blocked target.
+				// No free stand left around this resource; seek the next valid resource of the same type nearby.
+				if (Entity *alt = wv.nearest_gather(x, y, t->type, type, 10.0f)) {
+					float asx = alt->x, asy = alt->y;
+					if (alt->ref != t->ref && gather_stand(wv, type, x, y, alt->x, alt->y, asx, asy, ref)) {
+						bool ok = task_attack(*alt);
+						target_x = asx;
+						target_y = asy;
+						path.clear();
+						return ok;
+					}
+				}
 				target_ref = invalid_ref;
 				path.clear();
 				return set_state(EntityState::alive);
 			}
 		}
 	} else {
-		// For buildings, approach the nearest point on the footprint edge (not a single corner).
+		// For buildings (except friendly farms, which farmers walk into), approach the nearest point on the footprint edge.
 		float gx = t->x, gy = t->y;
-		if (aoe::is_building(t->type)) {
+		if (aoe::is_building(t->type) && !farming_own) {
 			int span = std::max(1, (int)entity_info.at((unsigned)t->type).size);
 			float x0 = (float)((int)t->x - span / 2), y0 = (float)((int)t->y - span / 2);
 			gx = std::clamp(x, x0, x0 + span);
@@ -377,8 +408,8 @@ bool Entity::attack(WorldView &wv) noexcept {
 }
 
 bool Entity::tick(WorldView &wv) noexcept {
-	// check we haven't become undead
-	if (!stats.hp)
+	// check we haven't become undead (exhausted tree stumps legitimately have 0 HP)
+	if (!stats.hp && !is_stump(type))
 		return die();
 
 	switch (state) {
@@ -394,7 +425,7 @@ bool Entity::tick(WorldView &wv) noexcept {
 		float cx = std::clamp(x, x0, x0 + span);
 		float cy = std::clamp(y, y0, y0 + span);
 		float dx = x - cx, dy = y - cy;
-		if (dx * dx + dy * dy <= 1.35f * 1.35f) {
+		if (dx * dx + dy * dy <= 0.85f * 0.85f) {
 			lookat(t->x, t->y);
 			return set_state(EntityState::build);
 		}
@@ -411,7 +442,7 @@ bool Entity::tick(WorldView &wv) noexcept {
 		float cx = std::clamp(x, x0, x0 + span);
 		float cy = std::clamp(y, y0, y0 + span);
 		float dx = x - cx, dy = y - cy;
-		if (dx * dx + dy * dy > 1.35f * 1.35f)
+		if (dx * dx + dy * dy > 0.85f * 0.85f)
 			return set_state(EntityState::build_follow);
 		float prev_angle = angle;
 		lookat(t->x, t->y);
@@ -509,6 +540,7 @@ bool Entity::hit(WorldView &wv, Entity &aggressor) noexcept {
 			if (stats.hp <= atk) {
 				wv.terrain().remove_resource((unsigned)x, (unsigned)y);
 				set_type(EntityType::dead_tree1, true);
+				stats.hp = 0;
 				return set_state(EntityState::alive);
 			}
 			stats.hp -= atk;
@@ -710,6 +742,7 @@ std::optional<SfxId> Entity::sfxtick() noexcept {
 	case EntityType::phalanx:
 	case EntityType::centurion:
 		return SfxId::melee_attack_random;
+	case EntityType::slinger:
 	case EntityType::bowman:
 	case EntityType::improved_bowman:
 	case EntityType::composite_bowman:
@@ -720,11 +753,14 @@ std::optional<SfxId> Entity::sfxtick() noexcept {
 		return SfxId::archer_attack_random;
 	case EntityType::scout:
 	case EntityType::chariot:
+	case EntityType::scythe_chariot:
+	case EntityType::camel_rider:
 	case EntityType::cavalry:
 	case EntityType::heavy_cavalry:
 	case EntityType::cataphract:
 		return SfxId::cavalry_attack_random;
 	case EntityType::war_elephant:
+	case EntityType::armored_elephant:
 		return SfxId::elephant_attack;
 	case EntityType::ballista:
 	case EntityType::helepolis:
@@ -735,7 +771,14 @@ std::optional<SfxId> Entity::sfxtick() noexcept {
 	case EntityType::scout_ship:
 	case EntityType::war_galley:
 	case EntityType::trireme:
+	case EntityType::fire_galley:
 		return SfxId::ship_attack;
+	case EntityType::watch_tower:
+	case EntityType::sentry_tower:
+	case EntityType::guard_tower:
+		return SfxId::archer_attack_random;
+	case EntityType::ballista_tower:
+		return SfxId::siege_attack_random;
 	case EntityType::priest:
 		return SfxId::priest_attack_random;
 	default:
@@ -754,6 +797,7 @@ static void combat_radius(const Entity &e, float &rx, float &ry) noexcept {
 
 static float weapon_range(EntityType t) noexcept {
 	switch (t) {
+	case EntityType::slinger: return 4.0f;
 	case EntityType::bowman: return 5.0f;
 	case EntityType::improved_bowman: return 6.0f;
 	case EntityType::composite_bowman: return 7.0f;
@@ -770,6 +814,7 @@ static float weapon_range(EntityType t) noexcept {
 	case EntityType::scout_ship: return 5.0f;
 	case EntityType::war_galley: return 6.0f;
 	case EntityType::trireme: return 7.0f;
+	case EntityType::fire_galley: return 2.0f;
 	case EntityType::watch_tower:
 	case EntityType::sentry_tower: return 6.0f;
 	case EntityType::guard_tower:
@@ -796,7 +841,7 @@ bool Entity::in_range(const Entity &e) const noexcept {
 	}
 	if (e.type == EntityType::farm && e.playerid == playerid && is_worker(type)) {
 		float dx = e.x - x, dy = e.y - y;
-		return dx * dx + dy * dy < 2.25f * 2.25f;
+		return dx * dx + dy * dy <= 0.75f * 0.75f;
 	}
 
 	// RGE_Combat_Object::inAttackRange: edge gap <= weapon range + attacker radius + 0.3.
@@ -816,9 +861,38 @@ bool Entity::in_range(const Entity &e) const noexcept {
 	return gap <= reach && (mwr <= 0.0f || gap >= mwr);
 }
 
+static float attack_reload_ticks(EntityType t) noexcept {
+	switch (t) {
+	case EntityType::stone_thrower:
+	case EntityType::catapult:
+	case EntityType::heavy_catapult: return 100.0f; // 5.0s at 20 TPS (EMPIRES.DAT)
+	case EntityType::ballista:
+	case EntityType::helepolis:      return 60.0f;  // 3.0s at 20 TPS
+	case EntityType::bowman:
+	case EntityType::improved_bowman:
+	case EntityType::composite_bowman:
+	case EntityType::chariot_archer:
+	case EntityType::horse_archer:
+	case EntityType::heavy_horse_archer:
+	case EntityType::elephant_archer: return 28.0f; // 1.4s at 20 TPS
+	case EntityType::scout_ship:
+	case EntityType::war_galley:
+	case EntityType::trireme:
+	case EntityType::watch_tower:
+	case EntityType::sentry_tower:
+	case EntityType::guard_tower:
+	case EntityType::ballista_tower: return 30.0f;  // 1.5s at 20 TPS
+	case EntityType::priest:         return 30.0f;
+	default:                         return 24.0f;  // 1.2s melee swing
+	}
+}
+
 bool Entity::imgtick(unsigned n) noexcept {
 	bool more = true;
 	unsigned mult;
+
+	if (attack_cd > 0.0f && n > 0)
+		attack_cd = std::max(0.0f, attack_cd - (float)n);
 
 	const std::array<unsigned, 8> faces{ 1, 2, 3, 4, 3, 2, 1, 0 };
 
@@ -849,24 +923,37 @@ bool Entity::imgtick(unsigned n) noexcept {
 			break;
 		case EntityState::attack: {
 			mult = img.attack ? img.attack : 1;
+			const float reload = attack_reload_ticks(type);
 			if (mult == 1) {
-				float frac = fmodf(subimage, 1.0f);
-				float next = frac + n * 0.025f;
-				bool crossed = n > 0 && next >= 1.0f;
-				if (crossed)
-					next = fmodf(next, 1.0f);
-				more = !crossed;
-				subimage = next + (float)face;
+				if (n > 0 && attack_cd <= 0.0f) {
+					attack_cd = reload;
+					more = false;
+				}
+				subimage = (float)face;
 				break;
 			}
-			unsigned prev = (unsigned)fmodf(subimage, (float)mult);
-			float step = n * 0.55f;
-			float next = fmodf(subimage + step, (float)mult);
+			// For slow-reloading ranged/siege units, hold resting frame 0 while cooling down
+			// after the firing animation completes, then play one full windup/fire animation.
+			const bool ranged = weapon_range(type) > 0.0f;
+			float local = fmodf(subimage, (float)mult);
+			unsigned strike_frame = ranged ? std::max(1u, mult / 2u) : std::max(1u, mult / 2u);
+			if (ranged && attack_cd > 0.0f && local < 0.01f) {
+				subimage = (float)(face * mult);
+				break;
+			}
+			unsigned prev = (unsigned)local;
+			float step = n * (ranged && (type == EntityType::stone_thrower || type == EntityType::catapult || type == EntityType::heavy_catapult) ? 0.35f : 0.65f);
+			float next = local + step;
+			bool wrapped = next >= (float)mult;
+			if (wrapped)
+				next = ranged && attack_cd > 0.0f ? 0.0f : fmodf(next, (float)mult);
 			unsigned cur = (unsigned)next;
-			unsigned span = (cur + mult - prev) % mult;
-			unsigned to_hit = (img.ii_attack + mult - prev) % mult;
-			bool crossed = (step >= (float)mult) || (prev != cur && to_hit > 0 && to_hit <= span);
-			more = !(n > 0 && crossed);
+			bool hit_now = n > 0 && attack_cd <= 0.0f
+				&& ((prev < strike_frame && (cur >= strike_frame || wrapped)) || step >= (float)mult);
+			if (hit_now) {
+				attack_cd = reload;
+				more = false;
+			}
 			subimage = next + face * mult;
 			break;
 		}
@@ -888,11 +975,20 @@ bool Entity::imgtick(unsigned n) noexcept {
 			break;
 		}
 	} else if (is_building() && is_alive()) {
-		mult = 20;
-		more = true;
-		float hper = (float)stats.hp / stats.maxhp;
-		if (hper <= 0.75f)
-			subimage = fmodf(subimage + n, mult);
+		if (is_tower(type) && state == EntityState::attack) {
+			// Fire once per 30 ticks (~1.5s at 20 TPS).
+			constexpr float reload = 30.0f;
+			float next = fmodf(subimage, reload) + (float)n;
+			bool fired = n > 0 && next >= reload;
+			subimage = fired ? fmodf(next, reload) : next;
+			more = !fired;
+		} else {
+			mult = 20;
+			more = true;
+			float hper = (float)stats.hp / stats.maxhp;
+			if (hper <= 0.75f)
+				subimage = fmodf(subimage + n, mult);
+		}
 	}
 
 #if 0

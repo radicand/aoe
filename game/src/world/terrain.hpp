@@ -48,7 +48,8 @@ extern std::array<TileType, 4> fdn(const std::vector<tile_t> &tiles, size_t w, s
 class Terrain final {
 	std::vector<tile_t> tiles;
 	std::vector<uint8_t> hmap;
-	std::vector<bool> obstructed; // tiles occupied by buildings
+	std::vector<bool> obstructed; // tiles occupied by solid buildings
+	std::vector<bool> farms; // tiles occupied by walkable farms
 	std::vector<bool> resources; // tiles occupied by resources
 public:
 	unsigned w, h, seed, players;
@@ -102,6 +103,7 @@ public:
 	bool terrain_allows_building(EntityType t, int x, int y) const;
 	bool can_place_building(EntityType t, int x, int y) const;
 	bool occupied(unsigned x, unsigned y) const;
+	bool farm_at(unsigned x, unsigned y) const;
 
 	void fetch(std::vector<tile_t> &tiles, std::vector<uint8_t> &hmap, unsigned x, unsigned y, unsigned &w, unsigned &h);
 

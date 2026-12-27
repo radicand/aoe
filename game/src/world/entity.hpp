@@ -29,6 +29,7 @@ enum class EntityTaskType {
 	train_unit,
 	place_building,
 	research,
+	cancel_train,
 };
 
 class Entity;
@@ -95,6 +96,7 @@ public:
 
 	EntityStats stats;
 	float build_progress;
+	float attack_cd = 0.0f;
 	unsigned train_left = 0;
 	unsigned train_count = 0;
 	EntityType train_type = EntityType::villager;

@@ -10,7 +10,7 @@
 
 namespace aoe {
 
-Terrain::Terrain() : tiles(), hmap(), obstructed(false), resources(false), w(0), h(0), seed(0), players(0), wrap(false), type(TerrainType::normal) {}
+Terrain::Terrain() : tiles(), hmap(), obstructed(false), farms(false), resources(false), w(0), h(0), seed(0), players(0), wrap(false), type(TerrainType::normal) {}
 
 void Terrain::resize(unsigned width, unsigned height, unsigned seed, unsigned players, bool wrap, TerrainType type) {
 	ZoneScoped;
@@ -27,6 +27,7 @@ void Terrain::resize(unsigned width, unsigned height, unsigned seed, unsigned pl
 	tiles.resize(count, 0);
 	hmap.resize(count, 0);
 	obstructed.resize(count, false);
+	farms.resize(count, false);
 	resources.resize(count, false);
 }
 
@@ -57,12 +58,13 @@ void Terrain::add_building(EntityType t, unsigned x, unsigned y) {
 
 	int x0, y0, x1, y1;
 	building_bounds(t, (int)x, (int)y, x0, y0, x1, y1);
+	auto &grid = (t == EntityType::farm) ? farms : obstructed;
 
 	for (int yy = y0; yy < y1; ++yy) {
 		for (int xx = x0; xx < x1; ++xx) {
 			if (xx < 0 || yy < 0 || (unsigned)xx >= w || (unsigned)yy >= h)
 				continue;
-			obstructed.at((size_t)yy * w + (unsigned)xx) = true;
+			grid.at((size_t)yy * w + (unsigned)xx) = true;
 		}
 	}
 }
@@ -72,12 +74,13 @@ void Terrain::remove_building(EntityType t, unsigned x, unsigned y) {
 
 	int x0, y0, x1, y1;
 	building_bounds(t, (int)x, (int)y, x0, y0, x1, y1);
+	auto &grid = (t == EntityType::farm) ? farms : obstructed;
 
 	for (int yy = y0; yy < y1; ++yy) {
 		for (int xx = x0; xx < x1; ++xx) {
 			if (xx < 0 || yy < 0 || (unsigned)xx >= w || (unsigned)yy >= h)
 				continue;
-			obstructed.at((size_t)yy * w + (unsigned)xx) = false;
+			grid.at((size_t)yy * w + (unsigned)xx) = false;
 		}
 	}
 }
@@ -86,6 +89,12 @@ bool Terrain::occupied(unsigned x, unsigned y) const {
 	if (x >= w || y >= h)
 		return true;
 	return obstructed.at((size_t)y * w + x);
+}
+
+bool Terrain::farm_at(unsigned x, unsigned y) const {
+	if (x >= w || y >= h)
+		return false;
+	return farms.at((size_t)y * w + x);
 }
 
 void Terrain::add_resource(unsigned x, unsigned y) {
@@ -151,7 +160,7 @@ bool Terrain::can_place_building(EntityType t, int x, int y) const {
 
 	for (int yy = y0; yy < y1; ++yy)
 		for (int xx = x0; xx < x1; ++xx)
-			if (occupied((unsigned)xx, (unsigned)yy) || resource_at((unsigned)xx, (unsigned)yy))
+			if (occupied((unsigned)xx, (unsigned)yy) || farm_at((unsigned)xx, (unsigned)yy) || resource_at((unsigned)xx, (unsigned)yy))
 				return false;
 
 	return true;

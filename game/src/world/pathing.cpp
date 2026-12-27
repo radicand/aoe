@@ -259,7 +259,7 @@ bool reachable_stand(Terrain &t, EntityType mover, float vx, float vy, int bx, i
 				float ex = std::clamp(cx, (float)x0, (float)(x0 + span));
 				float ey = std::clamp(cy, (float)y0, (float)(y0 + span));
 				float edx = cx - ex, edy = cy - ey;
-				if (edx * edx + edy * edy > 1.35f * 1.35f)
+				if (edx * edx + edy * edy > 0.85f * 0.85f)
 					continue;
 				float dx = cx - vx, dy = cy - vy;
 				cands.push_back({dx * dx + dy * dy, cx, cy});
@@ -277,6 +277,49 @@ bool reachable_stand(Terrain &t, EntityType mover, float vx, float vy, int bx, i
 		return true;
 	}
 	return false;
+}
+
+bool reachable_stand(WorldView &wv, EntityType mover, float vx, float vy, int bx, int by, int span, float &ox, float &oy, IdPoolRef ignore) {
+	Terrain &t = wv.terrain();
+	int x0 = bx - span / 2, y0 = by - span / 2;
+	struct Cand { float d; float x; float y; };
+	std::vector<Cand> cands;
+
+	// Sample sub-tile positions along the perimeter ring so multiple builders spread without stacking.
+	for (int iy = y0 - 1; iy <= y0 + span; ++iy) {
+		for (int ix = x0 - 1; ix <= x0 + span; ++ix) {
+			if (ix >= x0 && ix < x0 + span && iy >= y0 && iy < y0 + span)
+				continue;
+			if (!stand_tile(t, ix, iy))
+				continue;
+			static const float offs[3] = {0.25f, 0.50f, 0.75f};
+			for (float oy_f : offs) {
+				for (float ox_f : offs) {
+					float cx = ix + ox_f, cy = iy + oy_f;
+					float ex = std::clamp(cx, (float)x0, (float)(x0 + span));
+					float ey = std::clamp(cy, (float)y0, (float)(y0 + span));
+					float edx = cx - ex, edy = cy - ey;
+					if (edx * edx + edy * edy > 0.85f * 0.85f)
+						continue;
+					if (!wv.unit_space_free(cx, cy, mover, ignore, true))
+						continue;
+					float dx = cx - vx, dy = cy - vy;
+					cands.push_back({dx * dx + dy * dy, cx, cy});
+				}
+			}
+		}
+	}
+
+	std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.d < b.d; });
+	std::vector<std::pair<int, int>> path;
+	for (const Cand &c : cands) {
+		if (!find_tile_path(t, mover, vx, vy, c.x, c.y, path))
+			continue;
+		ox = c.x;
+		oy = c.y;
+		return true;
+	}
+	return reachable_stand(t, mover, vx, vy, bx, by, span, ox, oy);
 }
 
 bool gather_stand(Terrain &t, EntityType mover, float vx, float vy, float rx, float ry, float &ox, float &oy) {

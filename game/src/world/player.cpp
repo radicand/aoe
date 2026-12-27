@@ -103,16 +103,16 @@ void Player::tick_autotask(WorldView &wv) {
 				continue;
 
 			EntityType tt = EntityType::desert_tree1;
-			float max_d = 9.f;
+			float max_d = 14.f;
 			if (e->type == EntityType::fishing_ship) {
 				tt = EntityType::fish_shore;
 				max_d = 24.f;
 			} else {
 				switch (e->type) {
-				case EntityType::worker_gold: tt = EntityType::gold; break;
-				case EntityType::worker_stone: tt = EntityType::stone; break;
-				case EntityType::worker_berries: tt = EntityType::berries; break;
-				case EntityType::worker_fish: tt = EntityType::fish_shore; break;
+				case EntityType::worker_gold: tt = EntityType::gold; max_d = 9.f; break;
+				case EntityType::worker_stone: tt = EntityType::stone; max_d = 9.f; break;
+				case EntityType::worker_berries: tt = EntityType::berries; max_d = 9.f; break;
+				case EntityType::worker_fish: tt = EntityType::fish_shore; max_d = 9.f; break;
 				}
 			}
 

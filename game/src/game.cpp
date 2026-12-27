@@ -234,14 +234,20 @@ void Game::entity_update_locked(const EntityView &ev) {
 	EntityView v(ev);
 
 	bool statechange = false;
+	bool keep_anim = false;
+	float prev_sub = 0.0f;
+	float prev_cd = 0.0f;
+	bool prev_flip = false;
 	auto it = entities.find(v);
 	if (it != entities.end()) {
-		// TODO subimage is always zero. prob forgot to update it somewhere on the server side or forgot to send it to the clients.
-		// only update subimage if it's state has been changed
-		// e.g. when a unit goes from alive to dying, we need to reset the animation sequence
+		// Preserve client-side fractional animation progress when state has not changed;
+		// EntityView::subimage is an integer, so round-tripping through v.subimage would
+		// truncate fractional ticks (e.g. +0.5f/tick) back down every update and freeze walking.
 		if (it->state == ev.state) {
-			v.subimage = it->subimage;
-			v.xflip = it->xflip;
+			keep_anim = true;
+			prev_sub = it->subimage;
+			prev_cd = it->attack_cd;
+			prev_flip = it->xflip;
 		} else {
 			statechange = true;
 		}
@@ -261,8 +267,15 @@ void Game::entity_update_locked(const EntityView &ev) {
 	}
 
 	auto p = entities.emplace(v);
-	// if the entity's state changed, its subimage is zero, which is usually wrong. force recomputing fixes that
-	const_cast<Entity&>(*p.first).imgtick(0);
+	Entity &ent = const_cast<Entity&>(*p.first);
+	if (keep_anim) {
+		ent.subimage = prev_sub;
+		ent.attack_cd = prev_cd;
+		ent.xflip = prev_flip;
+	} else {
+		// if the entity's state changed, its subimage is zero, which is usually wrong. force recomputing fixes that
+		ent.imgtick(0);
+	}
 
 	if (!is_resource(v.type))
 		active_refs.emplace(v.ref);
