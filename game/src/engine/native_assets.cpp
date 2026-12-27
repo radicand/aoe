@@ -1051,8 +1051,8 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 		}
 		pc_mode = "none";
 	} else {
-		// Distinguish buildings vs units by checking building_slps().
-		static const std::set<int> bld_set = building_slps();
+		// Distinguish buildings vs units by checking building_slps(true).
+		static const std::set<int> bld_set = building_slps(true);
 		if (bld_set.count(iid)) {
 			const bool is_wall_id = (iid == 599 || iid == 256 || (iid - 0) == 25 || (iid - 0) == 23
 				|| (iid - 44) == 25 || (iid - 44) == 23 || (iid - 88) == 25 || (iid - 88) == 23

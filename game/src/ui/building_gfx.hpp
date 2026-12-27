@@ -21,7 +21,7 @@ struct BldLayer final {
  * All ids are from the base game's EMPIRES.DAT.
  * seconds drives animated layers, wall_facet is only used by walls.
  */
-std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned age, double seconds, unsigned wall_facet);
+std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned age, double seconds, unsigned wall_facet, bool native_pack = false);
 
 /** Sprite that is shown while the building is under construction. */
 int building_construction(EntityType type, unsigned age);
@@ -30,7 +30,7 @@ int building_construction(EntityType type, unsigned age);
 unsigned wall_facet(bool x_prev, bool x_next, bool y_prev, bool y_next);
 
 /** Every sprite the functions above can return. */
-std::set<int> building_slps();
+std::set<int> building_slps(bool native_pack = false);
 
 /** Culture sheet for building buttons: INTERFAC 50704 + culture. */
 int building_icon_sheet(unsigned civ);

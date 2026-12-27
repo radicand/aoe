@@ -10,10 +10,11 @@ static constexpr unsigned civ_count = 16;
 static const unsigned civ_culture[civ_count] = { 0, 1, 2, 0, 1, 2, 1, 0, 2, 3, 3, 3, 4, 4, 4, 4 };
 // distance between the Egyptian sprite and the same sprite of another culture
 static const int culture_offset[5] = { 0, 44, 144, 88, 44 };
+static const int culture_offset_native[5] = { 0, 44, 144, 88, 9000 };
 
-std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned age, double seconds, unsigned wall_facet) {
+std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned age, double seconds, unsigned wall_facet, bool native_pack) {
 	const unsigned culture = civ_culture[civ % civ_count];
-	const int off = culture_offset[culture];
+	const int off = native_pack ? culture_offset_native[culture] : culture_offset[culture];
 	const bool bronze = age >= 3, iron = age >= 4;
 
 	std::vector<BldLayer> layers;
@@ -163,7 +164,7 @@ unsigned wall_facet(bool x_prev, bool x_next, bool y_prev, bool y_next) {
 	return 2;
 }
 
-std::set<int> building_slps() {
+std::set<int> building_slps(bool native_pack) {
 	std::set<int> ids;
 	// Base EMPIRES.DAT damage sprites 805/806/807 reference child flame SLPs 347/452/450 for 2x2 buildings.
 	ids.emplace(347);
@@ -178,7 +179,7 @@ std::set<int> building_slps() {
 		for (unsigned age = 1; age <= 4; ++age) {
 			ids.emplace(building_construction(type, age));
 			for (unsigned civ = 0; civ < civ_count; ++civ)
-				for (const BldLayer &layer : building_layers(type, civ, age, 0, 0))
+				for (const BldLayer &layer : building_layers(type, civ, age, 0, 0, native_pack))
 					ids.emplace(layer.slp);
 		}
 	}

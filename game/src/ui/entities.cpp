@@ -158,7 +158,7 @@ void UICache::load_entities() {
 			}
 
 			float z = tpos.y;
-			for (const BldLayer &layer : building_layers(ent.type, civ, age, seconds, facet)) {
+			for (const BldLayer &layer : building_layers(ent.type, civ, age, seconds, facet, a.native_pack)) {
 				// Retail Watch/Sentry Tower corner braziers (347) and Stone Age House campfire/smoke (347, 491)
 				// use hardcoded pixel offsets tailored to retail DRS sprites; skip them for native packs.
 				if (a.native_pack && (layer.slp == 347 || layer.slp == 491))
@@ -210,10 +210,16 @@ void UICache::load_entities() {
 			io::DrsId img = io::DrsId::ent_desert_tree1;
 
 			switch (ent.type) {
-				case EntityType::berries:
-					img = io::DrsId::ent_berries;
+				case EntityType::berries: {
 					add(ent, a.anim_at((io::DrsId)241).try_at(0), tpos.x, tpos.y, tpos.y - 0.01f); // shadow
-					break;
+					const ImageSet &s_berry = a.anim_at(io::DrsId::ent_berries);
+					unsigned bframe = !s_berry.imgs.empty() ? (unsigned)(ent.ref.first % s_berry.imgs.size()) : 0;
+					const gfx::ImageRef &tc = a.at(s_berry.try_at(bframe));
+					float x0 = tpos.x - tc.hotspot_x;
+					float y0 = tpos.y - tc.hotspot_y;
+					entities.emplace_back(ent.ref, tc.ref, x0, y0, tc.bnds.w, tc.bnds.h, tc.s0, tc.t0, tc.s1, tc.t1, tpos.y, ent.xflip);
+					continue;
+				}
 				case EntityType::desert_tree1:
 					img = io::DrsId::ent_desert_tree1;
 					break;

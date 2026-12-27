@@ -359,9 +359,16 @@ void Assets::load_gfx(Engine &eng, UI_TaskInfo &info) {
 			629, 639, 647, 650, 651, 652, 653, 654, 655, 656, 659, 660,
 			661, 662, 663, 665, 666, 669, 677, 678, 679, 681, 684, 691, 692, 693, 694,
 			// Rise of Rome units: Slinger, Camel Rider, Scythe Chariot, Armored Elephant, Fire Galley
-			760, 761, 764, 766, 768, 769, 771, 773, 776, 777, 781, 783, 789, 790, 791, 794, 796
+			760, 761, 764, 766, 768, 769, 771, 773, 776, 777, 781, 783, 789, 790, 791, 794, 796,
+			// Hunter villager + Gaia fauna (Gazelle, Wild Elephant, Lion, Alligator) + multi-variant Berries
+			435, 676, 624, 332, 393,
+			479, 478, 480, 331, 392,
+			428, 667, 215, 324, 386,
+			497, 680, 528, 222, 336, 397,
+			673, 217, 330, 391,
+			240
 		};
-		std::set<int> ids(building_slps());
+		std::set<int> ids(building_slps(has_native));
 		ids.insert(std::begin(extra_ids), std::end(extra_ids));
 		for (int id : ids) {
 			extra_anims.emplace_back(id, Animation());
