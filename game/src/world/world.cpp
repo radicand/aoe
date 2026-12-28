@@ -561,6 +561,7 @@ void World::load_scn(const ScenarioSettings &scn) {
 	this->scn.age = scn.age;
 	this->scn.seed = scn.seed;
 	this->scn.villagers = scn.villagers;
+	this->scn.difficulty = std::min(scn.difficulty, 4u);
 
 	this->scn.res = scn.res;
 	this->scn.res.clamp();
@@ -1450,6 +1451,7 @@ void World::cheat_resign(unsigned player) {
 	NetPkg pkg;
 	pkg.set_player_died(player);
 	s->broadcast(pkg);
+	send_scores();
 }
 
 void World::cheat_kill_enemies(unsigned player) {
@@ -1546,22 +1548,26 @@ void World::tick_players() {
 		NetPkg pkg;
 		pkg.set_player_died(i);
 		s->broadcast(pkg);
+		send_scores();
 	}
 
 	std::set<unsigned> alive_teams;
 	WorldView wv(*this);
 
 	// Retarget workers even when only one non-Gaia player is present.
+	unsigned active_total = 0;
 	for (unsigned i = first_player_idx; i < players.size(); ++i) {
 		Player &p = players[i];
+		if (p.init.active)
+			++active_total;
 		if (p.alive) {
 			alive_teams.emplace(p.init.team);
 			p.tick(wv, i);
 		}
 	}
 
-	if (players.size() <= first_player_idx + 1u)
-		return; // no game over condition
+	if (active_total <= 1u)
+		return; // no game over condition (solo or co-op sandbox)
 
 	if (alive_teams.size() <= 1) {
 		// game has ended. if no teams remain, gaia 'wins'. otherwise: remaining team
@@ -1789,7 +1795,7 @@ void World::push_gamespeed_control(WorldEvent &ev) {
 void World::cam_move(WorldEvent &ev) {
 	ZoneScoped;
 	EventCameraMove move(std::get<EventCameraMove>(ev.data));
-	views.at(move.ref) = move.cam;
+	views[move.ref] = move.cam;
 }
 
 unsigned World::set_gamespeed(int v) {
@@ -2159,14 +2165,22 @@ void World::entity_task(WorldEvent &ev) {
 }
 
 bool World::single_team() const noexcept {
-	// skip gaia as gaia is not part of any team
-	unsigned team = scn.players.at(first_player_idx).team;
+	// Skip Gaia and inactive/closed slots
+	bool found = false;
+	unsigned team = 0;
 
-	for (unsigned i = first_player_idx + 1; i < scn.players.size(); ++i)
-		if (scn.players[i].team != team)
+	for (unsigned i = first_player_idx; i < scn.players.size(); ++i) {
+		if (!scn.players[i].active)
+			continue;
+		if (!found) {
+			team = scn.players[i].team;
+			found = true;
+		} else if (scn.players[i].team != team) {
 			return false;
+		}
+	}
 
-	return true;
+	return found;
 }
 
 void World::send_player(IdPoolRef ref, NetPkg &pkg) {
@@ -2216,50 +2230,65 @@ void World::send_initial_player_data(unsigned i, PlayerSetting &p) {
 void World::sanitize_player_settings(Server &ss) {
 	ZoneScoped;
 
-	NetPkg pkg;
-	bool one_team = single_team();
+	std::unique_lock<std::mutex> lk{ ss.m_peers };
 
-	std::unique_lock<std::mutex> lk{ ss.m_peers, std::defer_lock };
-
-	// sanitize players: change team if one_team and check civ and name
-	for (unsigned i = 0; i < scn.players.size(); ++i) {
+	// Pass 1: Determine active status, human vs CPU type, and co-op display names.
+	// CRITICAL CO-OP INVARIANT: Any slot claimed by >= 1 human peers is ALWAYS PlayerType::human!
+	for (unsigned i = first_player_idx; i < scn.players.size(); ++i) {
 		PlayerSetting &p = scn.players[i];
-
-		if (one_team)
-			// change team
-			p.team = i;
-
 		p.res = scn.res;
 
-		// if player has no name, try find an owner that has one
-		if (p.name.empty()) {
-			unsigned owners = 0;
-			std::string alias;
-
-			for (auto kv : scn.owners) {
-				if (kv.second == i) {
-					++owners;
-					if (!lk.owns_lock())
-						lk.lock();
-					alias = ss.get_ci(kv.first).username;
-				}
-			}
-
-			if (owners == 1) {
-				p.name = alias;
-			} else {
-				p.name = "Oerkneus de Eerste";
-				p.type = PlayerType::cpu;
-
-				if (p.civ >= 0 && p.civ < ss.civs.size()) {
-					auto &names = ss.civs[ss.civnames[p.civ]];
-					p.name = names[rand() % names.size()];
-				}
+		std::vector<std::string> occupant_names;
+		for (const auto &kv : scn.owners) {
+			if (kv.second == i) {
+				occupant_names.push_back(ss.get_ci(kv.first).username);
 			}
 		}
 
-		send_initial_player_data(i, p);
+		if (!occupant_names.empty()) {
+			p.active = true;
+			p.type = PlayerType::human;
+			if (p.name.empty() || p.name == "Computer" || p.name == "Open") {
+				std::string joined;
+				for (size_t k = 0; k < occupant_names.size(); ++k) {
+					if (k > 0)
+						joined += " & ";
+					joined += occupant_names[k];
+				}
+				p.name = joined.substr(0, 40);
+			}
+		} else if (p.slot_kind == SlotKind::cpu) {
+			p.active = true;
+			p.type = PlayerType::cpu;
+			if (p.name.empty() || p.name == "Computer") {
+				p.name = "Computer";
+				if (p.civ >= 0 && (size_t)p.civ < ss.civnames.size()) {
+					auto it = ss.civs.find(ss.civnames[(size_t)p.civ]);
+					if (it != ss.civs.end() && !it->second.empty())
+						p.name = it->second[rand() % it->second.size()];
+				}
+			}
+		} else {
+			// Unclaimed Open or Closed slot: mark inactive so it does not spawn ghost units
+			p.active = false;
+			p.type = PlayerType::cpu;
+		}
 	}
+
+	lk.unlock();
+
+	// Pass 2: Normalize teams.
+	// Team 0 ("-") means FFA (unique team per player). If everyone picked the same team > 0, keep it unless all are 0.
+	for (unsigned i = first_player_idx; i < scn.players.size(); ++i) {
+		PlayerSetting &p = scn.players[i];
+		if (!p.active)
+			continue;
+		if (p.team == 0)
+			p.team = 10u + i;
+	}
+
+	for (unsigned i = 0; i < scn.players.size(); ++i)
+		send_initial_player_data(i, scn.players[i]);
 }
 
 void World::create_players() {
@@ -2269,6 +2298,7 @@ void World::create_players() {
 	PlayerSetting &gaia = scn.players.at(0);
 	gaia.type = PlayerType::cpu;
 	gaia.team = 0;
+	gaia.active = true;
 
 	Server *ss = dynamic_cast<Server*>(this->s);
 	if (ss) {
@@ -2280,11 +2310,11 @@ void World::create_players() {
 		for (unsigned i = 0; i < scn.players.size(); ++i) {
 			PlayerSetting &p = scn.players[i];
 
-			if (one_team)
-				// change team
-				p.team = i;
+			if (i >= first_player_idx && (one_team || p.team == 0))
+				p.team = 10u + i;
 
 			p.res = scn.res;
+			p.active = true;
 
 			send_initial_player_data(i, p);
 		}
@@ -2295,16 +2325,17 @@ void World::create_players() {
 	for (const PlayerSetting &ps : scn.players) {
 		players.emplace_back(ps, size);
 		Player &p = players.back();
+		p.alive = ps.active;
 		p.age = std::clamp((unsigned)std::max(scn.age, 0), 1u, 4u);
 		p.explored = scn.explored;
 		start_techs(p.techs, p.age, scn.all_technologies, ps.civ);
 	}
 
 	if (ss) {
+		std::lock_guard<std::mutex> lk(ss->m_peers);
 		// create player views
-		for (auto kv : ss->peers)
-			views.emplace(kv.second.ref, NetCamSet());
-		// TODO send view to client
+		for (const auto &kv : ss->peers)
+			views[kv.second.ref] = NetCamSet();
 	}
 }
 
@@ -2425,8 +2456,13 @@ void World::create_entities() {
 	std::uniform_real_distribution<double> unif(0.0, 2.0 * M_PI);
 	std::mt19937 re(scn.seed ? scn.seed : 1u);
 
+	unsigned active_non_gaia = 0;
+	for (unsigned pid = first_player_idx; pid < this->players.size(); ++pid)
+		if (this->players[pid].alive)
+			++active_non_gaia;
+
 	scale = 0.1;
-	double angle_step = 2 * M_PI / std::max(1, non_gaia_players());
+	double angle_step = 2 * M_PI / std::max(1u, active_non_gaia);
 	double angle_jitter = angle_step * scale;
 	double angle_offset = unif(re);
 
@@ -2447,9 +2483,12 @@ void World::create_entities() {
 		add_resource(grass ? grass_tree(re()) : desert_tree(re()), (float)x, (float)y, 0);
 	};
 
-	// create player stuff
+	// create player stuff (skipping inactive/closed slots while keeping authentic player color indices)
+	unsigned active_idx = 0;
 	for (unsigned pid = first_player_idx; pid < this->players.size(); ++pid) {
-		double angle = angle_offset + pid * angle_step + unif_ang(re);
+		if (!this->players[pid].alive)
+			continue;
+		double angle = angle_offset + (active_idx++) * angle_step + unif_ang(re);
 
 		int t_x = (int)(eps_x + eps_hw * cos(angle) + unif_jx(re));
 		int t_y = (int)(eps_y + eps_hh * sin(angle) + unif_jy(re));

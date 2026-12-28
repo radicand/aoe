@@ -60,6 +60,16 @@ ipStatus Config::load(const std::string &path) {
 	autostart = ini.get_or_default("", "autostart", false);
 	ini.try_get("", "username", username);
 
+	const char *mp_sec = "multiplayer";
+	ini.try_get(mp_sec, "last_host", last_host);
+	double lp = (double)last_port;
+	if (ini.try_get(mp_sec, "last_port", lp) == ipStatus::ok && lp >= 1.0 && lp <= 65535.0)
+		last_port = (uint16_t)lp;
+	upnp_enabled = ini.get_or_default(mp_sec, "upnp_enabled", true);
+	ini.try_get(mp_sec, "signaling_broker", signaling_broker);
+	ini.try_get(mp_sec, "stun_server", stun_server);
+	ini.try_get(mp_sec, "turn_server", turn_server);
+
 
 	const char *section = "audio";
 	Audio &sfx = e.sfx;
@@ -92,6 +102,14 @@ void Config::save(const std::string &path) {
 	ini.add_cache("legacy", "game_directory", game_dir);
 	ini.add_cache("", "autostart", autostart);
 	ini.add_cache("", "username", username);
+
+	const char *mp_sec = "multiplayer";
+	ini.add_cache(mp_sec, "last_host", last_host);
+	ini.add_cache(mp_sec, "last_port", std::to_string((unsigned)last_port));
+	ini.add_cache(mp_sec, "upnp_enabled", upnp_enabled);
+	ini.add_cache(mp_sec, "signaling_broker", signaling_broker);
+	ini.add_cache(mp_sec, "stun_server", stun_server);
+	ini.add_cache(mp_sec, "turn_server", turn_server);
 
 	const char *section = "audio";
 	Audio &sfx = e.sfx;

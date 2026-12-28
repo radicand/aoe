@@ -168,13 +168,35 @@ void Client::send(NetPkg &pkg) {
 	v[0] = pkg.hdr.type;
 	v[1] = pkg.hdr.payload;
 
-	memcpy(&v[2], pkg.data.data(), payload);
-	send(sendbuf.data(), n);
+	if (payload)
+		memcpy(&v[2], pkg.data.data(), payload);
+
+	if (channel)
+		channel->send_frame(sendbuf.data(), n);
+	else
+		send(sendbuf.data(), (int)n);
 }
 
 NetPkg Client::recv() {
 	ZoneScoped;
 	NetPkg pkg;
+
+	if (channel) {
+		std::vector<uint8_t> frame;
+		if (!channel->recv_frame(frame) || frame.size() < NetPkgHdr::size)
+			throw SocketClosedError("p2p: channel closed");
+		uint16_t dw[2];
+		memcpy(dw, frame.data(), NetPkgHdr::size);
+		pkg.hdr.type = dw[0];
+		pkg.hdr.payload = dw[1];
+		unsigned payload = ntohs(pkg.hdr.payload);
+		if (frame.size() < NetPkgHdr::size + payload)
+			throw std::runtime_error("p2p: truncated frame");
+		pkg.data.assign(frame.begin() + NetPkgHdr::size, frame.begin() + NetPkgHdr::size + payload);
+		pkg.ntoh();
+		return pkg;
+	}
+
 	unsigned payload;
 
 	// retrieve header
@@ -190,7 +212,8 @@ NetPkg Client::recv() {
 	pkg.data.resize(payload);
 
 	// retrieve payload
-	recv(pkg.data.data(), payload);
+	if (payload)
+		recv(pkg.data.data(), (int)payload);
 
 	pkg.ntoh();
 

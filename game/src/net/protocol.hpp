@@ -5,6 +5,23 @@
 
 namespace aoe {
 
+static constexpr uint16_t PROTOCOL_VERSION = 2;
+static constexpr size_t MAX_CHAT_LEN = 240;
+
+enum class ChatChannel : uint8_t {
+	all = 0,
+	allies = 1,
+	coop = 2,
+	system = 3,
+};
+
+struct NetChatMessage final {
+	IdPoolRef sender = invalid_ref;
+	ChatChannel channel = ChatChannel::all;
+	uint8_t sender_player = 0;
+	std::string text;
+};
+
 enum class NetPkgType {
 	set_protocol,
 	chat_text,
@@ -22,6 +39,7 @@ enum class NetPkgType {
 	particle_mod,
 	gamespeed_control,
 	client_info,
+	ping,
 };
 
 enum NetStartGameType {
@@ -61,6 +79,7 @@ enum class NetPlayerControlType {
 	set_civ,
 	set_team,
 	set_score,
+	set_slot_kind,
 };
 
 enum class NetPeerControlType {
@@ -69,6 +88,9 @@ enum class NetPeerControlType {
 	set_username,
 	set_player_idx,
 	set_peer_ref,
+	set_ready,
+	set_ping,
+	kick,
 };
 
 struct NetPlayerScore final {
@@ -143,6 +165,7 @@ enum class NetEntityControlType {
 	update,
 	kill,
 	task,
+	update_batch,
 };
 
 static constexpr size_t refsize = 2 * sizeof(uint32_t);
@@ -150,38 +173,23 @@ static constexpr size_t refsize = 2 * sizeof(uint32_t);
 class NetEntityMod final {
 public:
 	NetEntityControlType type;
-	std::variant<std::nullopt_t, IdPoolRef, EntityView, EntityTask> data;
+	std::variant<std::nullopt_t, IdPoolRef, EntityView, EntityTask, std::vector<EntityView>> data;
 
 	static constexpr size_t minsize = 2;
 	static constexpr size_t killsize = minsize + refsize;
-	/*
-	2 minsize
-	2 type
-	2*4 ref
-	4 x
-	4 y
-	2 angle
-	2 color
-	2 subimage
-	1 state
-	1 dx
-	1 dy
-	1 attack
-	2 hp
-	2 maxhp
-	*/
 	static constexpr size_t addsize = minsize + 2 + refsize + 2*4 + 3*2 + 4*1 + 2*2;
-	/*
-	2 minsize
-	2 type
-	2*4 ref
-	2*4 ref OR x,y
-	*/
 	static constexpr size_t tasksize = minsize + 2 + refsize + 2*4;
 
 	NetEntityMod(IdPoolRef ref) : type(NetEntityControlType::kill), data(ref) {}
 	NetEntityMod(const EntityView &e, NetEntityControlType t) : type(t), data(e) {}
 	NetEntityMod(const EntityTask &t) : type(NetEntityControlType::task), data(t) {}
+	NetEntityMod(std::vector<EntityView> &&batch) : type(NetEntityControlType::update_batch), data(std::move(batch)) {}
+};
+
+struct NetPing final {
+	uint32_t seq = 0;
+	uint8_t is_reply = 0;
+	uint16_t rtt_ms = 0;
 };
 
 class NetParticleMod final {

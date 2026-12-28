@@ -15,10 +15,10 @@ const MenuInfo menu_info[] = {
 	{ true, KeyboardMode::fullscreen_menu, DrsId::bkg_singleplayer, &singleplayerMenu }, // sp menu
 	{ true, KeyboardMode::fullscreen_menu, DrsId::bkg_singleplayer, &singleplayerHostMenu }, // sp host
 	{ false, KeyboardMode::other, (DrsId)0 }, // sp game
-	{ true, KeyboardMode::other, DrsId::bkg_multiplayer },
-	{ true, KeyboardMode::other, DrsId::bkg_multiplayer },
+	{ true, KeyboardMode::other, DrsId::bkg_multiplayer }, // mp menu
+	{ true, KeyboardMode::other, DrsId::bkg_multiplayer }, // mp host
+	{ true, KeyboardMode::other, DrsId::bkg_multiplayer }, // mp settings
 	{ false, KeyboardMode::other, (DrsId)0 }, // mp game
-	{ false, KeyboardMode::other, (DrsId)0 }, // mp settings
 	{ true, KeyboardMode::other, DrsId::bkg_defeat },
 	{ true, KeyboardMode::other, DrsId::bkg_victory },
 	{ true, KeyboardMode::fullscreen_menu, DrsId::bkg_editor_menu, &scenarioMenu }, // edit menu

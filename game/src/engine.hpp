@@ -1,6 +1,8 @@
 #pragma once
 
 #include "net/net.hpp"
+#include "net/nat.hpp"
+#include "net/lan_discovery.hpp"
 
 #include "async.hpp"
 #include "engine/audio.hpp"
@@ -28,11 +30,26 @@
 namespace aoe {
 
 class Engine;
+class WebRtcHost;
+
+struct ChatEntry final {
+	std::string sender;
+	std::string text;
+	ChatChannel channel = ChatChannel::all;
+	uint8_t player_color = 0; // 0 = system/gold, 1..8 = player color index
+	double received_at = 0.0;
+};
 
 class Config final {
 	Engine &e;
 public:
 	std::string path, game_dir, username;
+	std::string last_host;
+	uint16_t last_port = 32768;
+	std::string signaling_broker = "wss://broker.emqx.io:8084/mqtt";
+	std::string stun_server = "stun:stun.l.google.com:19302";
+	std::string turn_server;
+	bool upnp_enabled = true;
 	bool autostart;
 	double music_volume, sfx_volume;
 
@@ -78,8 +95,22 @@ class Engine final {
 	bool multiplayer_ready;
 	bool m_show_menubar;
 
+	// multiplayer connection & NAT traversal state
+	int mp_tab = 0; // 0 = Online (Room Code / P2P), 1 = Direct TCP/IP & LAN
+	bool upnp_enabled = true;
+	char room_code_input[64] = "";
+	std::string active_room_code;
+	std::string local_ipv4_cached;
+	NatMapper nat_mapper;
+	LanBeacon lan_beacon;
+	LanBrowser lan_browser;
+	std::unique_ptr<WebRtcHost> webrtc_host;
+	std::thread server_thread;
+
 	std::string chat_line;
 	std::deque<std::string> chat;
+	std::deque<ChatEntry> chat_entries;
+	ChatChannel chat_channel = ChatChannel::all;
 	std::mutex m, m_async, m_ui;
 	std::unique_ptr<IServer> server;
 	std::unique_ptr<IClient> client;
@@ -91,6 +122,7 @@ class Engine final {
 	std::queue<ui::Popup> popups, popups_async;
 	IdPoolRef tsk_start_server;
 	std::queue<std::string> chat_async;
+	std::queue<ChatEntry> chat_entries_async;
 
 	unsigned async_tasks;
 	std::atomic<bool> running;
@@ -128,7 +160,9 @@ private:
 	bool assets_good;
 	// TODO move this to a game class or smth
 	bool show_chat;
+	bool show_chat_history = false;
 	bool chat_focus = false;
+	bool suppress_enter_up = false;
 	bool m_show_achievements;
 	bool show_timeline;
 	bool show_diplomacy;
@@ -196,9 +230,13 @@ private:
 	void show_multiplayer_menu();
 	// TODO extract as HUD
 	void show_multiplayer_host();
+	void show_multiplayer_settings();
 	void show_mph_cfg(ui::Frame&);
 	void show_mph_chat(ui::Frame&);
 	void show_chat_line(ui::Frame&);
+	void submit_chat_line(bool close_after);
+	void show_chat_overlay(float menubar_left, float menubar_bottom, float scale);
+	void show_ingame_chat_ui(float menubar_left, float menubar_bottom, float scale);
 
 	void quit_game(MenuState next);
 
@@ -209,12 +247,13 @@ private:
 	void show_general_settings();
 	void show_menubar();
 
-	void start_server(uint16_t port);
+	void start_server(uint16_t port, bool enable_online_p2p = false);
 	void stop_server();
 	void stop_server_now(IdPoolRef ref=invalid_ref);
 
 	void start_client(const char *host, uint16_t port);
 	void start_client_now(const char *host, uint16_t port, UI_TaskInfo &info);
+	void join_online_room(const std::string &room_code);
 
 	void reserve_threads(int n);
 
@@ -262,6 +301,7 @@ public:
 	bool is_hosting();
 
 	void add_chat_text(const std::string &s);
+	void add_chat_entry(const std::string &sender, const std::string &text, ChatChannel ch, uint8_t player_color);
 
 	std::string txt(StrId id);
 };

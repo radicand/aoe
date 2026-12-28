@@ -1,5 +1,6 @@
 #include "../../server.hpp"
 
+#include <algorithm>
 #include <except.hpp>
 
 namespace aoe {
@@ -12,7 +13,8 @@ std::string NetPkg::username() {
 void NetPkg::set_username(const std::string &s) {
 	PkgWriter out(*this, NetPkgType::set_username);
 	clear();
-	writef("40s", s.size(), s.c_str());
+	size_t len = std::min<size_t>(s.size(), 40);
+	writef("40s", len, s.c_str());
 }
 
 }

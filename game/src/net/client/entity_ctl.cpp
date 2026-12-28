@@ -19,6 +19,9 @@ void Client::entitymod(const NetEntityMod &em) {
 	case NetEntityControlType::update:
 		g.entity_update(std::get<EntityView>(em.data));
 		break;
+	case NetEntityControlType::update_batch:
+		g.entities_update_batch(std::get<std::vector<EntityView>>(em.data));
+		break;
 	case NetEntityControlType::spawn:
 		g.entity_spawn(std::get<EntityView>(em.data));
 		break;

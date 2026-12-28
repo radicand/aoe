@@ -21,6 +21,8 @@ static int close(SOCKET sock)
 #else
 #include <arpa/inet.h> // inet_pton
 #include <netdb.h>
+#include <netinet/tcp.h>
+#include <poll.h>
 #include <fcntl.h>
 #include <unistd.h>
 #endif
@@ -243,86 +245,107 @@ void TcpSocket::listen(int backlog) {
 	}
 }
 
-void TcpSocket::connect(const char *address, uint16_t port) {
+void TcpSocket::set_nodelay(bool on) {
 	SOCKET sock = s.load(std::memory_order_relaxed);
-	sockaddr_in dst{ 0 };
+	if (sock == INVALID_SOCKET)
+		return;
+	int yes = on ? 1 : 0;
+	setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, (const char*)&yes, sizeof yes);
+}
 
-	const int af = AF_INET;
-	dst.sin_family = af;
-	dst.sin_port = htons(port);
+void TcpSocket::set_keepalive(bool on) {
+	SOCKET sock = s.load(std::memory_order_relaxed);
+	if (sock == INVALID_SOCKET)
+		return;
+	int yes = on ? 1 : 0;
+	setsockopt(sock, SOL_SOCKET, SO_KEEPALIVE, (const char*)&yes, sizeof yes);
+}
 
-	int r = InetPton(af, address, &dst.sin_addr);
-	if (r != 1) {
-		if (r == 0)
-			throw SocketError(
-				std::string("tcp: connect failed: invalid address \"") + address + "\"",
-				std::string("Invalid IPv4 host address \"" ) + address + "\"");
+void TcpSocket::set_nosigpipe() {
+#ifdef SO_NOSIGPIPE
+	SOCKET sock = s.load(std::memory_order_relaxed);
+	if (sock == INVALID_SOCKET)
+		return;
+	int yes = 1;
+	setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof yes);
+#endif
+}
 
-		if (r != -1)
-			throw SocketError(
-				std::string("tcp: connect failed: unknown error code: ") + std::to_string(r),
-				std::string("Unknown error ") + std::to_string(r) + " has occurred");
+void TcpSocket::connect(const char *address, uint16_t port, unsigned timeout_ms) {
+	addrinfo hints{};
+	hints.ai_family = AF_UNSPEC;
+	hints.ai_socktype = SOCK_STREAM;
+	hints.ai_protocol = IPPROTO_TCP;
 
-		r = WSAGetLastError();
+	char port_str[16];
+	snprintf(port_str, sizeof port_str, "%u", (unsigned)port);
 
-		switch (r) {
-		case WSAEFAULT: // should we just abort?
-			throw std::string("tcp: connect failed: invalid address: The system detected an invalid pointer address in attempting to use a pointer argument in a call");
-		case WSAEAFNOSUPPORT: // should we just abort?
-			throw std::string("tcp: connect failed: invalid address: An address incompatible with the requested protocol was used");
-		default:
-			throw std::runtime_error(std::string("tcp: connect failed: invalid address: unknown error code: ") + std::to_string(r));
-		}
+	addrinfo *res = nullptr;
+	int gai = getaddrinfo(address, port_str, &hints, &res);
+	if (gai != 0 || !res) {
+		throw SocketError(
+			std::string("tcp: connect failed: invalid address \"") + address + "\"",
+			std::string("Could not resolve host \"") + address + "\"");
 	}
 
-	// https://docs.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-connect
-	r = ::connect(sock, (sockaddr*)&dst, sizeof dst);
+	int last_err = 0;
+	bool connected = false;
+	for (addrinfo *ai = res; ai; ai = ai->ai_next) {
+		SOCKET nsock = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+		if (nsock == INVALID_SOCKET)
+			continue;
 
-	if (r == 0)
+		aoe::set_nonblocking(nsock, true);
+		int r = ::connect(nsock, ai->ai_addr, (int)ai->ai_addrlen);
+		if (r == 0) {
+			aoe::set_nonblocking(nsock, false);
+			closesocket(s.load(std::memory_order_relaxed));
+			s.store(nsock);
+			set_nodelay(true);
+			set_keepalive(true);
+			set_nosigpipe();
+			connected = true;
+			break;
+		}
+
+		int err = WSAGetLastError();
+		if (err == WSAEWOULDBLOCK || err == WSAEINPROGRESS) {
+			WSAPOLLFD pfd{};
+			pfd.fd = nsock;
+			pfd.events = POLLWRNORM;
+			int pr = WSAPoll(&pfd, 1, (int)timeout_ms);
+			if (pr > 0) {
+				int so_err = 0;
+				int so_len = sizeof so_err;
+				if (getsockopt(nsock, SOL_SOCKET, SO_ERROR, (char*)&so_err, &so_len) == 0 && so_err == 0) {
+					aoe::set_nonblocking(nsock, false);
+					closesocket(s.load(std::memory_order_relaxed));
+					s.store(nsock);
+					set_nodelay(true);
+					set_keepalive(true);
+					set_nosigpipe();
+					connected = true;
+					break;
+				}
+				last_err = so_err;
+			} else {
+				last_err = WSAETIMEDOUT;
+			}
+		} else {
+			last_err = err;
+		}
+		closesocket(nsock);
+	}
+
+	freeaddrinfo(res);
+	if (connected)
 		return;
 
-	if (r != SOCKET_ERROR)
-		throw std::runtime_error(std::string("tcp: connect failed: unknown return code ") + std::to_string(r));
-
-	int err = WSAGetLastError();
-
-	switch (err) {
-		case WSAEADDRINUSE:
-			throw std::runtime_error("tcp: connect failed: socket address still in use");
-		case WSAEINTR:
-			throw std::runtime_error("tcp: connect failed: cancelled");
-		case WSAEINPROGRESS:
-			throw std::runtime_error("tcp: connect failed: in progress");
-		case WSAEALREADY:
-			throw std::runtime_error("tcp: connect failed: already connecting asynchronously");
-		case WSAEADDRNOTAVAIL:
-			throw std::runtime_error("tcp: connect failed: invalid address");
-		case WSAEAFNOSUPPORT:
-			throw std::runtime_error("tcp: connect failed: operation not supported");
-		case WSAECONNREFUSED:
-			throw std::runtime_error("tcp: connect failed: cancelled by destination");
-		case WSAEFAULT:
-			throw std::runtime_error("tcp: connect failed: bad argument");
-		case WSAEINVAL:
-			throw std::runtime_error("tcp: connect failed: socket in bound or listening mode");
-		case WSAEISCONN:
-			throw std::runtime_error("tcp: connect failed: already connected");
-		case WSAENETUNREACH:
-			throw std::runtime_error("tcp: connect failed: network unreachable");
-		case WSAEHOSTUNREACH:
-			throw std::runtime_error("tcp: connect failed: host unreachable");
-		case WSAENOTSOCK:
-			throw std::runtime_error("tcp: connect failed: invalid socket");
-		case WSAETIMEDOUT:
-			throw std::runtime_error("tcp: connect failed: cancelled by timeout");
-		case WSAEWOULDBLOCK:
-			throw std::runtime_error("tcp: connect failed: connect will block: try again later");
-		case WSAEACCES:
-			throw std::runtime_error("tcp: connect failed: access denied");
-		default:
-			wsa_generic_error("tcp: connect failed", err);
-			break;
-	}
+	if (last_err == WSAETIMEDOUT)
+		throw SocketError("tcp: connect timed out", std::string("Connection to ") + address + ":" + port_str + " timed out");
+	if (last_err == WSAECONNREFUSED)
+		throw SocketError("tcp: connection refused", std::string("Connection refused by ") + address + ":" + port_str);
+	wsa_generic_error("tcp: connect failed: ", last_err);
 }
 
 int TcpSocket::send(const void *ptr, int len, unsigned tries) {
@@ -467,40 +490,111 @@ void TcpSocket::listen(int backlog) {
 		throw std::runtime_error(std::string("listen failed: unknown error code ") + std::to_string(err));
 }
 
-void TcpSocket::connect(const char *address, uint16_t port) {
-	const auto sock = s.load(std::memory_order_relaxed);
-	sockaddr_in dst{ 0 };
+void TcpSocket::set_nodelay(bool on) {
+	int sock = s.load(std::memory_order_relaxed);
+	if (sock == INVALID_SOCKET)
+		return;
+	int yes = on ? 1 : 0;
+	setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof yes);
+}
 
-	const int af = AF_INET;
-	dst.sin_family = af;
-	dst.sin_addr.s_addr = inet_addr(address);
-	dst.sin_port = htons(port);
+void TcpSocket::set_keepalive(bool on) {
+	int sock = s.load(std::memory_order_relaxed);
+	if (sock == INVALID_SOCKET)
+		return;
+	int yes = on ? 1 : 0;
+	setsockopt(sock, SOL_SOCKET, SO_KEEPALIVE, &yes, sizeof yes);
+}
 
-	int r = inet_pton(af, address, &dst.sin_addr.s_addr);
-	if (r != 1) {
-		if (r == 0)
-			throw SocketError(
-				std::string("tcp: connect failed: invalid address \"") + address + "\"",
-				std::string("Invalid IPv4 host address \"") + address + "\"");
+void TcpSocket::set_nosigpipe() {
+#ifdef SO_NOSIGPIPE
+	int sock = s.load(std::memory_order_relaxed);
+	if (sock == INVALID_SOCKET)
+		return;
+	int yes = 1;
+	setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof yes);
+#endif
+}
+
+void TcpSocket::connect(const char *address, uint16_t port, unsigned timeout_ms) {
+	addrinfo hints{};
+	hints.ai_family = AF_UNSPEC;
+	hints.ai_socktype = SOCK_STREAM;
+	hints.ai_protocol = IPPROTO_TCP;
+
+	char port_str[16];
+	snprintf(port_str, sizeof port_str, "%u", (unsigned)port);
+
+	addrinfo *res = nullptr;
+	int gai = getaddrinfo(address, port_str, &hints, &res);
+	if (gai != 0 || !res) {
+		throw SocketError(
+			std::string("tcp: connect failed: invalid address \"") + address + "\"",
+			std::string("Could not resolve host \"") + address + "\"");
+	}
+
+	int last_err = 0;
+	bool connected = false;
+	for (addrinfo *ai = res; ai; ai = ai->ai_next) {
+		int nsock = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+		if (nsock == -1)
+			continue;
+
+		aoe::set_nonblocking(nsock, true);
+		int r = ::connect(nsock, ai->ai_addr, ai->ai_addrlen);
+		if (r == 0) {
+			aoe::set_nonblocking(nsock, false);
+			::close(s.load(std::memory_order_relaxed));
+			s.store(nsock);
+			set_nodelay(true);
+			set_keepalive(true);
+			set_nosigpipe();
+			connected = true;
+			break;
+		}
 
 		int err = errno;
-		throw std::runtime_error(std::string("connect failed: internal error: ") + strerror(err));
+		if (err == EINPROGRESS || err == EWOULDBLOCK) {
+			pollfd pfd{};
+			pfd.fd = nsock;
+			pfd.events = POLLOUT;
+			int pr = ::poll(&pfd, 1, (int)timeout_ms);
+			if (pr > 0) {
+				int so_err = 0;
+				socklen_t so_len = sizeof so_err;
+				if (getsockopt(nsock, SOL_SOCKET, SO_ERROR, &so_err, &so_len) == 0 && so_err == 0) {
+					aoe::set_nonblocking(nsock, false);
+					::close(s.load(std::memory_order_relaxed));
+					s.store(nsock);
+					set_nodelay(true);
+					set_keepalive(true);
+					set_nosigpipe();
+					connected = true;
+					break;
+				}
+				last_err = so_err ? so_err : ECONNREFUSED;
+			} else if (pr == 0) {
+				last_err = ETIMEDOUT;
+			} else {
+				last_err = errno;
+			}
+		} else {
+			last_err = err;
+		}
+		::close(nsock);
 	}
-	
-	r = ::connect(sock, (const sockaddr *)&dst, sizeof dst);
 
-	if (r == 0)
+	freeaddrinfo(res);
+	if (connected)
 		return;
 
-	if (r != -1)
-		throw std::runtime_error(std::string("tcp: connect failed: unknown return code ") + std::to_string(r));
-
-	int err = errno;
-
-	if (err)
-		throw std::runtime_error(std::string("connect failed: ") + strerror(err));
-	else
-		throw std::runtime_error(std::string("connect failed: unknown error code ") + std::to_string(err));
+	if (last_err == ETIMEDOUT)
+		throw SocketError("tcp: connect timed out", std::string("Connection to ") + address + ":" + port_str + " timed out");
+	if (last_err == ECONNREFUSED)
+		throw SocketError("tcp: connection refused", std::string("Connection refused by ") + address + ":" + port_str);
+	if (last_err)
+		throw std::runtime_error(std::string("connect failed: ") + strerror(last_err));
+	throw std::runtime_error("connect failed: unknown error");
 }
 
 int TcpSocket::send(const void *ptr, int len, unsigned tries) {
@@ -535,10 +629,15 @@ int TcpSocket::recv(void *dst, int len, unsigned tries) {
 int TcpSocket::try_send(const void *ptr, int len, unsigned tries) noexcept {
 	const auto sock = s.load(std::memory_order_relaxed);
 	int written = 0;
+#ifdef MSG_NOSIGNAL
+	const int flags = MSG_NOSIGNAL;
+#else
+	const int flags = 0;
+#endif
 
 	while (written < len) {
 		int rem = len - written;
-		int out = ::send(sock, (const char *)ptr + written, rem, 0);
+		int out = ::send(sock, (const char *)ptr + written, rem, flags);
 
 		if (out <= 0) {
 			if (!written)
@@ -608,9 +707,35 @@ void TcpSocket::recv_fully(void *ptr, int len) {
 	throw std::runtime_error(std::string("tcp: recv_fully failed: ") + std::to_string(in) + (in == 1 ? " byte read out of " : " bytes read out of ") + std::to_string(len));
 }
 
-ServerSocket::ServerSocket() : s(), h(INVALID_HANDLE_VALUE), port(0), events(), peers(), peer_host(INVALID_SOCKET), peer_ev_lock(), data_lock(), m_pending(), data_in(), data_out(), recvbuf(), sendbuf(), running(false), step(false), poll_us(50u * 1000ull), closing(), send_pending(), id(std::this_thread::get_id()), m_ctl(), ctl(nullptr) {}
+ServerSocket::ServerSocket()
+	: s(), h(INVALID_HANDLE_VALUE), port(0), events(), peers(), peer_host(INVALID_SOCKET)
+	, peer_ev_lock(), data_lock(), m_pending(), data_in(), data_out(), recvbuf(), sendbuf()
+	, running(false), step(false), poll_us(50u * 1000ull), closing(), send_pending()
+	, id(std::this_thread::get_id())
+#if !_WIN32
+	, wake_pipe{-1, -1}
+#endif
+	, m_ctl(), ctl(nullptr) {}
 
 ServerSocket::~ServerSocket() { stop(); }
+
+void ServerSocket::wake() {
+#if !_WIN32
+	int wfd = wake_pipe[1];
+	if (wfd >= 0) {
+		char b = 1;
+		(void)::write(wfd, &b, 1);
+	}
+#endif
+}
+
+void ServerSocket::drop_peer(SOCKET sock) {
+	std::lock_guard<std::mutex> lk(peer_ev_lock);
+	if (peers.find(sock) != peers.end()) {
+		closing.emplace_back(sock);
+		wake();
+	}
+}
 
 void ServerSocket::open(const char *addr, uint16_t port, unsigned backlog) {
 	ZoneScoped;
@@ -626,25 +751,50 @@ void ServerSocket::open(const char *addr, uint16_t port, unsigned backlog) {
 
 void ServerSocket::stop() {
 	ZoneScoped;
+	running = false;
+	wake();
+
+	// If called from another thread while mainloop is running, wait for mainloop to exit cleanly
+	if (std::this_thread::get_id() != id.load(std::memory_order_relaxed)) {
+		s.close();
+		return;
+	}
 
 	std::unique_lock<std::mutex> lk(peer_ev_lock);
 
 	for (const epoll_event &ev : events) {
 		SOCKET s = EPOLL_SOCK(ev);
-		del_fd(s);
-		::close(s);
+#if !_WIN32
+		if (s == wake_pipe[0])
+			continue;
+#endif
+		if (s != INVALID_SOCKET && s != 0) {
+			del_fd(s);
+			::close(s);
+		}
 	}
 
 	events.clear();
 	peers.clear();
+
+#if !_WIN32
+	if (wake_pipe[0] >= 0) {
+		if (h != INVALID_HANDLE_VALUE)
+			del_fd(wake_pipe[0]);
+		::close(wake_pipe[0]);
+		wake_pipe[0] = -1;
+	}
+	if (wake_pipe[1] >= 0) {
+		::close(wake_pipe[1]);
+		wake_pipe[1] = -1;
+	}
+#endif
 
 	if (h != INVALID_HANDLE_VALUE)
 		if (!epoll_close(h))
 			h = INVALID_HANDLE_VALUE;
 
 	lk.unlock();
-
-	running = false;
 
 	std::lock_guard<std::mutex> lk2(m_ctl);
 	if (ctl)
@@ -729,14 +879,22 @@ void ServerSocket::incoming() {
 		// set up peer
 		printf("%s: descriptor %u: %s:%s\n", __func__, (unsigned)infd, hbuf, sbuf);
 		set_nonblocking(infd);
+		{
+			int yes = 1;
+			setsockopt(infd, IPPROTO_TCP, TCP_NODELAY, (const char*)&yes, sizeof yes);
+			setsockopt(infd, SOL_SOCKET, SO_KEEPALIVE, (const char*)&yes, sizeof yes);
+#ifdef SO_NOSIGPIPE
+			setsockopt(infd, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof yes);
+#endif
+		}
 		if (add_fd(infd))
 			throw std::runtime_error("ssock: add_fd failed");
 
 		std::string host(hbuf);
 		bool is_host = false;
 
-		// check if peer is host
-		if (peer_host == INVALID_SOCKET && host == "127.0.0.1") {
+		// check if peer is host (IPv4 or IPv6 loopback)
+		if (peer_host == INVALID_SOCKET && (host == "127.0.0.1" || host == "::1")) {
 			printf("%s: host joined at service %s\n", __func__, sbuf);
 			peer_host = infd;
 			is_host = true;
@@ -871,7 +1029,11 @@ bool ServerSocket::send_step(SOCKET s) {
 		// s may be closed after this unlock, but this way, we give a brief moment for other threads to kick in
 		lk.unlock();
 
+#ifdef MSG_NOSIGNAL
+		count = ::send(s, sendbuf.data(), out, MSG_NOSIGNAL);
+#else
 		count = ::send(s, sendbuf.data(), out, 0);
+#endif
 		if (count < 0) {
 #if _WIN32
 			int r = WSAGetLastError();
@@ -954,19 +1116,26 @@ void ServerSocket::reduce_peers() {
 		send_pending.erase(sock);
 	}
 
+	std::vector<Peer> dropped_peers;
+	dropped_peers.reserve(closing.size());
+	for (SOCKET sock : closing) {
+		auto it = peers.find(sock);
+		if (it != peers.end()) {
+			dropped_peers.push_back(it->second);
+			peers.erase(it);
+		}
+	}
+	closing.clear();
+
 	slk.unlock();
 	dlk.unlock();
+	plk.unlock();
 
 	std::unique_lock<std::mutex> mctl(m_ctl);
-
-	for (SOCKET sock : closing) {
+	for (const Peer &dp : dropped_peers) {
 		if (ctl)
-			ctl->dropped(*this, peers.at(sock));
-
-		peers.erase(sock);
+			ctl->dropped(*this, dp);
 	}
-
-	closing.clear();
 }
 
 bool ServerSocket::event_step(int idx) {
@@ -974,6 +1143,14 @@ bool ServerSocket::event_step(int idx) {
 
 	epoll_event *ev = &events[idx];
 	//printf("events = %08X\n", ev->events);
+
+#if !_WIN32
+	if (wake_pipe[0] >= 0 && ev->data.fd == wake_pipe[0]) {
+		char drain[64];
+		while (::read(wake_pipe[0], drain, sizeof drain) > 0) {}
+		return running.load();
+	}
+#endif
 
 	if (ev->data.fd == s.s) {
 		step = true;
@@ -1008,6 +1185,8 @@ void ServerSocket::queue_out(const Peer &p, const void *ptr, int len) {
 
 	for (int i = 0; i < len; ++i)
 		out.emplace_back(src[i]);
+
+	wake();
 }
 
 void ServerSocket::send(const Peer &p, const void *ptr, int len) {
@@ -1088,7 +1267,7 @@ int ServerSocket::mainloop(uint16_t port, int backlog, ServerSocketController &c
 	ZoneScoped;
 	reset(ctl, recvbuf, sendbuf);
 
-	s.bind(port);
+	s.bind("0.0.0.0", port, true);
 	s.listen(backlog);
 
 	// NOTE: on Windows, epoll(7) will call WSAStartup once
@@ -1098,20 +1277,22 @@ int ServerSocket::mainloop(uint16_t port, int backlog, ServerSocketController &c
 	if (add_fd(s.s))
 		return 1;
 
+#if !_WIN32
+	if (::pipe(wake_pipe) == 0) {
+		set_nonblocking(wake_pipe[0], true);
+		set_nonblocking(wake_pipe[1], true);
+		add_fd(wake_pipe[0]);
+	}
+#endif
+
 	s.set_nonblocking();
 	step = false;
 
 	ctl.started();
 
-	// NOTE: on non-Windows, sockets are registered edge-triggered (EPOLLET), so an
-	// always-writable socket only yields EPOLLOUT once. With an infinite timeout the
-	// loop would then only wake on *incoming* data, so queued outgoing packets (e.g.
-	// world/entity updates pushed by the game thread) would not be flushed until a
-	// client happens to send something. Use the poll interval as the timeout so the
-	// send queue is flushed periodically regardless of incoming traffic.
-	const int poll_ms = poll_us ? std::max(1, (int)(poll_us / 1000)) : -1;
+	const int poll_ms = poll_us ? std::max(1, (int)(poll_us / 1000)) : 50;
 
-	while (true) {
+	while (running.load()) {
 		int nfds = epoll_wait(h, events.data(), events.size(), poll_ms);
 		if (nfds < 0) {
 #if !_WIN32
@@ -1142,7 +1323,7 @@ int ServerSocket::mainloop(uint16_t port, int backlog, ServerSocketController &c
 	}
 
 	stop();
-	return 1;
+	return 0;
 }
 
 }

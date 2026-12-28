@@ -8,6 +8,8 @@
 #include "engine/audio.hpp"
 #include "engine/native_assets.hpp"
 #include "engine/sdl.hpp"
+#include "net/webrtc_transport.hpp"
+#include "string.hpp"
 
 #include "ui/fullscreenmenu.hpp"
 
@@ -34,6 +36,7 @@
 #include <stdexcept>
 #include <string>
 #include <chrono>
+#include <future>
 #include <thread>
 
 #include "debug.hpp"
@@ -90,17 +93,28 @@ Engine::Engine()
 
 Engine::~Engine() {
 	ZoneScoped;
-	std::lock_guard<std::mutex> lk(m_eng);
-
-	assert(eng);
-	eng = nullptr;
+	{
+		std::lock_guard<std::mutex> lk(m_eng);
+		assert(eng);
+		eng = nullptr;
+	}
 
 	running = false;
+	lan_browser.stop();
+	lan_beacon.stop();
+	nat_mapper.stop_and_unmap();
+	if (webrtc_host)
+		webrtc_host->stop();
+	if (client)
+		client->stop();
 	stop_server_now();
 	sfx.shutdown();
 
 	// update config
 	cfg.username = username;
+	cfg.last_host = connection_host;
+	cfg.last_port = connection_port;
+	cfg.upnp_enabled = upnp_enabled;
 }
 
 gfx::GL &Engine::gl() {
@@ -311,11 +325,13 @@ void Engine::display(gfx::GLprogram &prog, GLuint vao) {
 	case MenuState::multiplayer_host:
 		show_multiplayer_host();
 		break;
+	case MenuState::multiplayer_settings:
+		show_multiplayer_settings();
+		break;
 	case MenuState::multiplayer_game:
 	case MenuState::singleplayer_game:
 		ui.show_world();
 		ui.show_multiplayer_game();
-		break;
 		break;
 	case MenuState::multiplayer_menu:
 		show_multiplayer_menu();
@@ -443,32 +459,78 @@ void Engine::start_client_now(const char *host, uint16_t port, UI_TaskInfo &info
 
 void Engine::start_client(const char *host, uint16_t port) {
 	ZoneScoped;
+	std::string host_copy(host ? host : "127.0.0.1");
 
-	std::thread t([this](const char *func, const char *host, uint16_t port) {
+	std::thread t([this](const char *func, std::string host_str, uint16_t port) {
 		ZoneScoped;
 
 		try {
-			UI_TaskInfo info(ui_async("Starting client", "Creating network area", 2));
+			UI_TaskInfo info(ui_async("Joining Multiplayer Game", "Resolving host " + host_str, 2));
 
-			start_client_now(host, port, info);
+			start_client_now(host_str.c_str(), port, info);
 			trigger_client_connected();
 		} catch (SocketError &e) {
 			push_error(func, e);
 		} catch (std::exception &e) {
-			push_error(func, std::string("cannot connect to server: ") + e.what());
+			push_error(func, std::string("Cannot connect to server: ") + e.what());
 		}
-	}, __func__, host, port);
+	}, __func__, host_copy, port);
+	t.detach();
+}
+
+void Engine::join_online_room(const std::string &room_code) {
+	ZoneScoped;
+	std::string code = room_code;
+	WebRtcConfig wcfg{ cfg.signaling_broker, cfg.stun_server, cfg.turn_server };
+
+	std::thread t([this, code, wcfg](const char *func) {
+		ZoneScoped;
+		try {
+			UI_TaskInfo info(ui_async("Joining Online Room " + code, "Connecting to signaling network...", 3));
+			std::string err;
+			auto ch = webrtc_dial_room(code, wcfg, [&](const std::string &step) {
+				ui_async_set_desc(info, step);
+			}, err);
+			if (!ch) {
+				push_error(func, err.empty() ? "Could not join room " + code : err);
+				return;
+			}
+			info.next("Establishing game session...");
+			Client *c = new Client(username);
+			{
+				lock lk(m);
+				client.reset(c);
+			}
+			c->start_channel(ch, true);
+			active_room_code = code;
+			trigger_client_connected();
+		} catch (std::exception &e) {
+			push_error(func, std::string("Online join failed: ") + e.what());
+		}
+	}, __func__);
 	t.detach();
 }
 
 void Engine::stop_server_now(IdPoolRef ref) {
 	ZoneScoped;
 
-	std::lock_guard<std::mutex> lk(m);
-	if (server) {
-		server->close();
-		tsk_start_server = ref;
+	lan_beacon.stop();
+	nat_mapper.stop_and_unmap();
+	if (webrtc_host) {
+		webrtc_host->stop();
+		webrtc_host.reset();
 	}
+	active_room_code.clear();
+
+	{
+		std::lock_guard<std::mutex> lk(m);
+		if (server) {
+			server->close();
+			tsk_start_server = ref;
+		}
+	}
+	if (server_thread.joinable() && server_thread.get_id() != std::this_thread::get_id())
+		server_thread.join();
 }
 
 void Engine::stop_server() {
@@ -482,16 +544,20 @@ void Engine::stop_server() {
 	t.detach();
 }
 
-void Engine::start_server(uint16_t port) {
+void Engine::start_server(uint16_t port, bool enable_online_p2p) {
 	ZoneScoped;
+	connection_port = port;
 
-	std::thread t1([this](const char *func, uint16_t port) {
+	WebRtcConfig wcfg{ cfg.signaling_broker, cfg.stun_server, cfg.turn_server };
+	bool want_upnp = upnp_enabled;
+	std::string host_uname = username;
+
+	std::thread t1([this, wcfg, want_upnp, host_uname, enable_online_p2p](const char *func, uint16_t port) {
 		ZoneScoped;
 
 		try {
-			UI_TaskInfo info(ui_async("Starting server", "Creating network area", 2));
+			UI_TaskInfo info(ui_async("Hosting Multiplayer Game", "Starting local server...", enable_online_p2p ? 3 : 2));
 
-			// ensures that tsk_start_server is always in a reliable state
 			class TskGuard final {
 			public:
 				bool good;
@@ -516,24 +582,61 @@ void Engine::start_server(uint16_t port) {
 				}
 			} guard(info);
 
+			Server *srv_raw = new Server();
 			{
 				lock lk(m);
-				// there should be either no server or an inactive one
 				assert(!server || !server->active());
-				server.reset(new Server);
+				server.reset(srv_raw);
 			}
 
-			std::thread t2([this](uint16_t port) {
-				((Server*)server.get())->mainloop(port, 1);
-			}, port);
-			t2.detach();
+			auto bind_promise = std::make_shared<std::promise<std::string>>();
+			std::future<std::string> bind_future = bind_promise->get_future();
 
-			server->wait_active(true);
+			if (server_thread.joinable())
+				server_thread.join();
+
+			server_thread = std::thread([srv_raw, port, bind_promise]() {
+				try {
+					srv_raw->mainloop(port, PROTOCOL_VERSION);
+				} catch (const std::exception &e) {
+					try { bind_promise->set_value(e.what()); } catch (...) {}
+				}
+			});
+
+			// Wait until server becomes active OR mainloop throws a bind error
+			while (!srv_raw->active()) {
+				if (bind_future.wait_for(std::chrono::milliseconds(20)) == std::future_status::ready) {
+					std::string err = bind_future.get();
+					throw std::runtime_error(err.empty() ? "Server failed to start" : err);
+				}
+			}
+
 			start_client_now("127.0.0.1", port, info);
+
+			local_ipv4_cached = get_local_ipv4();
+			lan_beacon.start(host_uname, port, 1, 4, 120);
+
+			if (want_upnp)
+				nat_mapper.start_map_tcp(port, "Dawn of Antiquity");
+
+			if (enable_online_p2p) {
+				info.next("Publishing online room code...");
+				std::string code = generate_room_code();
+				auto wh = std::make_unique<WebRtcHost>();
+				std::string werr;
+				if (wh->start(*srv_raw, code, wcfg, werr)) {
+					active_room_code = code;
+					webrtc_host = std::move(wh);
+				} else {
+					active_room_code.clear();
+					push_error(func, "Online room unavailable (Direct TCP/IP & LAN still active): " + werr);
+				}
+			}
 
 			guard.good = true;
 		} catch (std::exception &e) {
 			fprintf(stderr, "%s: cannot start server: %s\n", func, e.what());
+			push_error(func, std::string("Cannot host game on port ") + std::to_string(port) + ": " + e.what());
 		}
 	}, __func__, port);
 	t1.detach();
@@ -653,6 +756,13 @@ void Engine::goto_menu(MenuState state) {
 	if (state == MenuState::singleplayer_settings)
 		sp_settings_sync();
 
+	if (state == MenuState::multiplayer_menu) {
+		local_ipv4_cached = get_local_ipv4();
+		lan_browser.start();
+	} else {
+		lan_browser.stop();
+	}
+
 	sdl->window.set_clipping(false);
 
 	switch (menu_state) {
@@ -669,6 +779,7 @@ void Engine::goto_menu(MenuState state) {
 		break;
 	case MenuState::singleplayer_game:
 	case MenuState::multiplayer_game:
+		lan_beacon.stop();
 		sdl->window.set_clipping(true);
 
 		sfx.play_music(MusicId::game, -1);
@@ -773,6 +884,14 @@ void Engine::idle_async() {
 		if (async_tasks & (unsigned)EngineAsyncTask::set_username)
 			username = username_async;
 
+		if (async_tasks & (unsigned)EngineAsyncTask::player_mod) {
+			auto it = cv.peers.find(cv.me);
+			if (it != cv.peers.end())
+				multiplayer_ready = it->second.is_ready();
+			else
+				multiplayer_ready = false;
+		}
+
 		if (async_tasks & (unsigned)EngineAsyncTask::new_game_data) {
 			set_game_data();
 			if (cfg.autostart)
@@ -782,11 +901,28 @@ void Engine::idle_async() {
 
 	async_tasks = 0;
 
-	for (; !chat_async.empty(); chat_async.pop())
+	bool got_chat = false;
+	for (; !chat_async.empty(); chat_async.pop()) {
 		chat.emplace_back(chat_async.front());
+		while (chat.size() > 200)
+			chat.pop_front();
+		got_chat = true;
+	}
+	double now = ImGui::GetTime();
+	for (; !chat_entries_async.empty(); chat_entries_async.pop()) {
+		ChatEntry ce = std::move(chat_entries_async.front());
+		ce.received_at = now;
+		chat_entries.emplace_back(std::move(ce));
+		while (chat_entries.size() > 200)
+			chat_entries.pop_front();
+		got_chat = true;
+	}
+	if (got_chat)
+		scroll_to_bottom = true;
 }
 
 void Engine::goto_multiplayer_menu() {
+	multiplayer_ready = false;
 	next_menu_state = MenuState::multiplayer_host;
 	player_tbl_y = 0;
 }
@@ -796,6 +932,8 @@ void Engine::start_multiplayer_game() {
 
 	next_menu_state = MenuState::multiplayer_game;
 	show_chat = false;
+	show_chat_history = false;
+	suppress_enter_up = false;
 	m_show_achievements = false;
 	show_timeline = false;
 	show_diplomacy = false;
@@ -806,33 +944,53 @@ void Engine::start_multiplayer_game() {
 }
 
 void Engine::add_chat_text(const std::string &s) {
+	add_chat_entry("", s, ChatChannel::system, 0);
+}
+
+void Engine::add_chat_entry(const std::string &sender, const std::string &text, ChatChannel ch, uint8_t player_color) {
+	std::string formatted;
+	if (ch == ChatChannel::allies)
+		formatted += "[Allies] ";
+	else if (ch == ChatChannel::coop)
+		formatted += "[Co-op] ";
+	if (!sender.empty())
+		formatted += sender + ": ";
+	formatted += text;
+
+	ChatEntry entry;
+	entry.sender = sender;
+	entry.text = text;
+	entry.channel = ch;
+	entry.player_color = player_color;
+
 	std::lock_guard<std::mutex> lk(m_async);
-	chat_async.emplace(s);
+	chat_async.emplace(std::move(formatted));
+	chat_entries_async.emplace(std::move(entry));
 }
 
 void Engine::quit_game(MenuState next) {
 	try {
-		// FIXME is this really necessary?
-		bool bail = false;
+		bool had_any = false;
 
 		if (server) {
-			if (server->active())
-				stop_server();
-			else
-				bail = true;
+			had_any = true;
+			stop_server();
 		}
 
 		if (client) {
+			had_any = true;
 			if (client->connected())
 				client->stop();
-			else
-				bail = true;
 		}
 
-		if (bail)
+		if (!had_any)
 			return;
 
 		chat.clear();
+		chat_entries.clear();
+		show_chat = false;
+		show_chat_history = false;
+		multiplayer_ready = false;
 		if (menu_state == next_menu_state)
 			next_menu_state = next;
 	} catch (std::exception &e) {
@@ -959,6 +1117,11 @@ void Engine::cfg_init() {
 
 	if (!cfg.username.empty())
 		username = cfg.username;
+	if (!cfg.last_host.empty())
+		strncpy0(connection_host, cfg.last_host.c_str(), sizeof(connection_host));
+	if (cfg.last_port >= 1)
+		connection_port = cfg.last_port;
+	upnp_enabled = cfg.upnp_enabled;
 }
 
 static bool shaders_init(GLuint &vs, GLuint &fs) {
@@ -1257,12 +1420,30 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 				break;
 			case SDL_EVENT_KEY_UP:
 				ImGui_ImplSDL3_ProcessEvent(&event);
+				if (suppress_enter_up && (event.key.key == SDLK_RETURN || event.key.key == SDLK_RETURN2 || event.key.key == SDLK_KP_ENTER)) {
+					suppress_enter_up = false;
+					keyctl.up(event.key);
+					break;
+				}
+				if (capture_keys() && (show_chat || show_chat_history || io.WantCaptureKeyboard)) {
+					keyctl.up(event.key);
+					break;
+				}
 				key_tapped(sdl, keyctl.up(event.key));
 				break;
 			case SDL_EVENT_KEY_DOWN:
-				if (show_chat && event.key.key == SDLK_ESCAPE) {
+				if ((show_chat || show_chat_history) && event.key.key == SDLK_ESCAPE) {
 					show_chat = false;
+					show_chat_history = false;
 					chat_line.clear();
+					break;
+				}
+				if (menu_state == MenuState::multiplayer_menu && !io.WantCaptureKeyboard && event.key.key == SDLK_ESCAPE) {
+					next_menu_state = MenuState::start;
+					break;
+				}
+				if (menu_state == MenuState::multiplayer_settings && !io.WantCaptureKeyboard && event.key.key == SDLK_ESCAPE) {
+					next_menu_state = MenuState::multiplayer_host;
 					break;
 				}
 				ImGui_ImplSDL3_ProcessEvent(&event);

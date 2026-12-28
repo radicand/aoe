@@ -43,8 +43,9 @@ public:
 	void set_protocol(uint16_t version);
 	uint16_t protocol_version();
 
-	void set_chat_text(IdPoolRef, const std::string&);
+	void set_chat_text(IdPoolRef, const std::string&, ChatChannel ch = ChatChannel::all, uint8_t sender_player = 0);
 	std::pair<IdPoolRef, std::string> chat_text();
+	NetChatMessage chat_message();
 
 	void set_username(const std::string&);
 	std::string username();
@@ -62,6 +63,7 @@ public:
 	void claim_player_setting(uint16_t); // client to server
 	void set_player_civ(uint16_t, uint16_t);
 	void set_player_team(uint16_t, uint16_t);
+	void set_player_slot_kind(uint16_t, SlotKind);
 	void set_player_name(uint16_t, const std::string&);
 	void set_player_died(uint16_t); // server to client
 	void set_player_score(uint16_t, const PlayerAchievements&); // server to client
@@ -72,6 +74,9 @@ public:
 	void set_ref_username(IdPoolRef, const std::string&);
 	void set_claim_player(IdPoolRef, uint16_t); // server to client
 	void set_peer_ref(IdPoolRef);
+	void set_peer_ready(IdPoolRef, bool ready);
+	void set_peer_ping(IdPoolRef, uint16_t ping_ms);
+	void set_peer_kick(IdPoolRef);
 	NetPeerControl get_peer_control();
 
 	void set_ready(bool);
@@ -97,6 +102,7 @@ public:
 	void set_entity_spawn(const EntityView&);
 	void set_entity_update(const Entity&);
 	void set_entity_update(const EntityView&);
+	void set_entity_update_batch(const std::vector<EntityView>&, size_t offset, size_t count);
 	void set_entity_kill(IdPoolRef);
 	void entity_move(IdPoolRef, float x, float y);
 	void entity_task(IdPoolRef, IdPoolRef, EntityTaskType type=EntityTaskType::infer);
@@ -114,6 +120,9 @@ public:
 
 	NetGamespeedControl get_gamespeed();
 	void set_gamespeed(NetGamespeedType type, uint8_t speed);
+
+	void set_ping(uint32_t seq, bool is_reply, uint16_t rtt_ms = 0);
+	NetPing get_ping();
 
 	NetPkgType type();
 

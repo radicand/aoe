@@ -56,6 +56,26 @@ void NetPkg::entity_add(const EntityView &e, NetEntityControlType type) {
 	writef("2I", (uint32_t)e.target_ref.first, (uint32_t)e.target_ref.second);
 }
 
+void NetPkg::set_entity_update_batch(const std::vector<EntityView> &evs, size_t offset, size_t count) {
+	PkgWriter out(*this, NetPkgType::entity_mod);
+	clear();
+	writef("2H", (uint16_t)NetEntityControlType::update_batch, (uint16_t)count);
+	for (size_t i = 0; i < count; ++i) {
+		const EntityView &e = evs[offset + i];
+		refcheck(e.ref);
+		writef("H2I2F", (uint16_t)e.type, e.ref.first, e.ref.second, e.x, e.y);
+		writef("HHHB", (uint16_t)(e.angle * UINT16_MAX / (2 * M_PI)),
+			e.playerid, e.subimage, (uint8_t)e.state);
+		writef("bbBHH",
+			(int8_t)(INT8_MAX * fmodf(e.x, 1)), (int8_t)(INT8_MAX * fmodf(e.y, 1)),
+			e.stats.attack, e.stats.hp, e.stats.maxhp);
+		writef("HHB", (uint16_t)e.train_left, (uint16_t)e.train_count, (uint8_t)e.train_type);
+		writef("HH", (uint16_t)e.research_left, (uint16_t)e.research_id);
+		writef("BI", (uint8_t)(e.built ? 1 : 0), (uint32_t)e.food_left);
+		writef("2I", (uint32_t)e.target_ref.first, (uint32_t)e.target_ref.second);
+	}
+}
+
 void NetPkg::set_entity_kill(IdPoolRef ref) {
 	static_assert(sizeof(RefCounter) <= sizeof(uint32_t));
 	refcheck(ref);
@@ -176,6 +196,44 @@ NetEntityMod NetPkg::get_entity_mod() {
 		ev.target_ref.second = u32(22);
 
 		return NetEntityMod(ev, type);
+	}
+	case NetEntityControlType::update_batch: {
+		args.clear();
+		pos += read("H", args, pos);
+		uint16_t count = u16(0);
+		std::vector<EntityView> batch;
+		batch.reserve(count);
+		for (uint16_t i = 0; i < count; ++i) {
+			EntityView ev;
+			args.clear();
+			pos += read("H2I2FHHHBbbBHHHHBHHBI2I", args, pos);
+			ev.type = (EntityType)u16(0);
+			ev.ref.first = u32(1); ev.ref.second = u32(2);
+			ev.x = F32(3); ev.y = F32(4);
+			ev.angle = u16(5) * (2 * M_PI) / UINT16_MAX;
+			ev.playerid = u16(6);
+			ev.subimage = u16(7);
+			ev.state = (EntityState)u8(8);
+			int8_t dx = i8(9), dy = i8(10);
+			if (dx || dy) {
+				ev.x += dx / (float)INT8_MAX;
+				ev.y += dy / (float)INT8_MAX;
+			}
+			ev.stats.attack = u8(11);
+			ev.stats.hp     = u16(12);
+			ev.stats.maxhp  = u16(13);
+			ev.train_left   = u16(14);
+			ev.train_count  = u16(15);
+			ev.train_type   = (EntityType)u8(16);
+			ev.research_left = u16(17);
+			ev.research_id = u16(18);
+			ev.built = u8(19) != 0;
+			ev.food_left = u32(20);
+			ev.target_ref.first = u32(21);
+			ev.target_ref.second = u32(22);
+			batch.emplace_back(ev);
+		}
+		return NetEntityMod(std::move(batch));
 	}
 	case NetEntityControlType::kill: {
 		IdPoolRef ref;

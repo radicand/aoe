@@ -25,6 +25,12 @@ enum class PlayerType {
 	cpu,
 };
 
+enum class SlotKind : uint8_t {
+	open = 0,
+	cpu = 1,
+	closed = 2,
+};
+
 class PlayerSetting final {
 public:
 	std::string name;
@@ -34,6 +40,7 @@ public:
 	Resources res;
 	bool active;
 	PlayerType type;
+	SlotKind slot_kind;
 
 	PlayerSetting();
 	PlayerSetting(const std::string &name, int civ, unsigned team, Resources res);
@@ -57,6 +64,7 @@ public:
 	int age;
 	unsigned seed;
 	unsigned villagers;
+	unsigned difficulty;
 	TerrainType type;
 
 	Resources res;

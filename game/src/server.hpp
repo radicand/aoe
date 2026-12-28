@@ -26,12 +26,17 @@
 
 #include "net/protocol.hpp"
 #include "net/netpkg.hpp"
+#include "net/transport.hpp"
 
 #include "net/clientinfo.hpp"
 
 #include "world/world.hpp"
 
 #include "async.hpp"
+
+#include <chrono>
+#include <functional>
+#include <memory>
 
 namespace aoe {
 
@@ -258,6 +263,13 @@ class Server final : public ServerSocketController, public IServer {
 	World w;
 	std::map<std::string, std::vector<std::string>> civs;
 	std::vector<std::string> civnames;
+	std::thread world_thread;
+
+	// Optional external transport hooks (e.g. WebRTC P2P DataChannel peers)
+	std::mutex m_ext;
+	std::set<SOCKET> ext_socks;
+	std::function<void(SOCKET, const uint8_t*, size_t)> ext_send;
+	std::function<void(SOCKET)> ext_drop;
 
 	friend Debug;
 	friend World;
@@ -270,7 +282,14 @@ public:
 	void started() override;
 	void close() override; // this will block till everything is stopped
 
-	int mainloop(uint16_t port, uint16_t protocol, bool testing=false);
+	int mainloop(uint16_t port, uint16_t protocol = PROTOCOL_VERSION, bool testing = false);
+
+	void set_external_transport(
+		std::function<void(SOCKET, const uint8_t*, size_t)> send_fn,
+		std::function<void(SOCKET)> drop_fn);
+	bool external_incoming(SOCKET synth_sock, const std::string &label);
+	bool external_recv(SOCKET synth_sock, const uint8_t *data, size_t len);
+	void external_dropped(SOCKET synth_sock);
 
 	bool process(const Peer &p, NetPkg &pkg, std::deque<uint8_t> &out);
 
@@ -283,7 +302,14 @@ public:
 	bool process_packet(ServerSocket &s, const Peer &p, std::deque<uint8_t> &in, std::deque<uint8_t> &out, int processed) override;
 
 	bool is_running() const noexcept override { return m_running.load(); }
+	void broadcast_entity_updates(const std::vector<EntityView> &evs) override;
 private:
+	void init_default_lobby();
+	bool accept_peer(const Peer &p);
+	void drop_peer_internal(const Peer &p);
+	void unready_all_locked();
+	void kick_peer(const Peer &requester, IdPoolRef target_ref);
+
 	bool chk_protocol(const Peer &p, std::deque<uint8_t> &out, NetPkg &pkg);
 	bool chk_username(const Peer &p, std::deque<uint8_t> &out, const std::string &name);
 
@@ -347,7 +373,7 @@ public:
 	virtual void cam_move(float x, float y, float w, float h) =0;
 	virtual void send_gamespeed_control(NetGamespeedType type) =0;
 
-	virtual void send_chat_text(const std::string&) =0;
+	virtual void send_chat_text(const std::string&, ChatChannel ch = ChatChannel::all) =0;
 	virtual void send_start_game() =0;
 	virtual void send_ready(bool) =0;
 	virtual void send_players_resize(unsigned n) =0;
@@ -355,6 +381,8 @@ public:
 	virtual void send_set_player_name(unsigned idx, const std::string&) =0;
 	virtual void send_set_player_civ(unsigned idx, unsigned civ) =0;
 	virtual void send_set_player_team(unsigned idx, unsigned team) =0;
+	virtual void send_set_player_slot_kind(unsigned idx, SlotKind kind) =0;
+	virtual void send_kick_peer(IdPoolRef ref) =0;
 
 	virtual void send_scn_vars(const ScenarioSettings &scn) =0;
 	virtual void send_username(const std::string&) =0;
@@ -389,13 +417,15 @@ public:
 
 	void event_loop(const ScenarioSettings &scn, UI_TaskInfo &info);
 
-	void send_chat_text(const std::string&) override;
+	void send_chat_text(const std::string&, ChatChannel ch = ChatChannel::all) override;
 	void send_start_game() override;
 	void send_ready(bool) override;
 	void send_players_resize(unsigned n) override;
 	void send_set_player_name(unsigned idx, const std::string&) override;
 	void send_set_player_civ(unsigned idx, unsigned civ) override;
 	void send_set_player_team(unsigned idx, unsigned team) override;
+	void send_set_player_slot_kind(unsigned idx, SlotKind kind) override;
+	void send_kick_peer(IdPoolRef ref) override;
 
 	void send_scn_vars(const ScenarioSettings &scn) override;
 	void send_username(const std::string&) override;
@@ -422,15 +452,25 @@ private:
 
 class Client final : public IClient {
 	TcpSocket s;
+	std::shared_ptr<IClientChannel> channel;
 	std::string host;
 	uint16_t port;
 	std::atomic<bool> starting;
+	std::thread recv_thread;
+	std::thread ping_thread;
 
 	std::map<IdPoolRef, ClientInfo> peers;
 	std::vector<uint8_t> sendbuf;
 	std::string initial_username;
 	uint8_t gamespeed;
+	std::atomic<uint32_t> ping_seq{0};
+	std::atomic<uint16_t> my_ping_ms{0};
+	std::mutex m_ping;
+	std::chrono::steady_clock::time_point last_ping_sent{};
+	uint32_t last_ping_seq = 0;
+	std::string transport_lbl = "TCP/IP";
 	friend Debug;
+	friend ClientView;
 public:
 	Client(const std::string &username);
 	~Client() override {
@@ -440,11 +480,13 @@ public:
 	bool is_running() const noexcept override { return g.running; }
 
 	void start(const char *host, uint16_t port, bool run=true);
+	void start_channel(std::shared_ptr<IClientChannel> ch, bool run=true);
 	void stop() override;
 private:
 	void mainloop();
+	void pingloop();
 
-	void add_chat_text(IdPoolRef, const std::string &s);
+	void add_chat_message(const NetChatMessage &msg);
 	void start_game();
 	void set_scn_vars(const ScenarioSettings &scn);
 	void set_username(const std::string &s);
@@ -456,6 +498,7 @@ private:
 	void resource_ctl(NetPkg&);
 	void gameticks(unsigned n);
 	void gamespeed_control(const NetGamespeedControl&);
+	void handle_ping(const NetPing&);
 
 	void set_me(IdPoolRef);
 public:
@@ -475,13 +518,15 @@ public:
 	void send_protocol(uint16_t version);
 	uint16_t recv_protocol();
 
-	void send_chat_text(const std::string&) override;
+	void send_chat_text(const std::string&, ChatChannel ch = ChatChannel::all) override;
 	void send_start_game() override;
 	void send_ready(bool) override;
 	void send_players_resize(unsigned n) override;
 	void send_set_player_name(unsigned idx, const std::string&) override;
 	void send_set_player_civ(unsigned idx, unsigned civ) override;
 	void send_set_player_team(unsigned idx, unsigned team) override;
+	void send_set_player_slot_kind(unsigned idx, SlotKind kind) override;
+	void send_kick_peer(IdPoolRef ref) override;
 
 	void send_scn_vars(const ScenarioSettings &scn) override;
 	void send_username(const std::string&) override;
@@ -508,8 +553,11 @@ class ClientView final {
 public:
 	IdPoolRef me;
 	ScenarioSettings scn;
+	std::map<IdPoolRef, ClientInfo> peers;
 	bool gameover, victory;
 	unsigned playerindex;
+	uint16_t my_ping_ms;
+	std::string transport_label;
 
 	ClientView();
 

@@ -15,6 +15,7 @@ option(BUILD_TESTS "Build unit tests" OFF)
 option(BUILD_TESTS_HEADLESS "Only run headless unit tests" OFF)
 
 option(BUILD_PROFILER "Use Tracy Profiler" OFF)
+option(ENABLE_WEBRTC_P2P "Enable decentralized WebRTC P2P hosting behind NAT routers" ON)
 
 set(TEST_TARGET "testempires")
 
@@ -46,6 +47,30 @@ else()
 	find_package(FluidSynth CONFIG REQUIRED)
 endif()
 find_package(OpenGL REQUIRED)
+
+if (ENABLE_WEBRTC_P2P)
+	if (APPLE AND NOT OPENSSL_ROOT_DIR)
+		if (EXISTS "/opt/homebrew/opt/openssl@3")
+			set(OPENSSL_ROOT_DIR "/opt/homebrew/opt/openssl@3")
+		elseif (EXISTS "/usr/local/opt/openssl@3")
+			set(OPENSSL_ROOT_DIR "/usr/local/opt/openssl@3")
+		endif()
+	endif()
+	find_package(OpenSSL REQUIRED)
+	set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+	set(NO_MEDIA ON CACHE BOOL "" FORCE)
+	set(NO_EXAMPLES ON CACHE BOOL "" FORCE)
+	set(NO_TESTS ON CACHE BOOL "" FORCE)
+	set(USE_NICE OFF CACHE BOOL "" FORCE)
+	set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+	FetchContent_Declare(
+		libdatachannel
+		GIT_REPOSITORY https://github.com/paullouisageneau/libdatachannel.git
+		GIT_TAG        v0.24.9
+		GIT_SHALLOW    TRUE
+	)
+	FetchContent_MakeAvailable(libdatachannel)
+endif()
 
 if (BUILD_PROFILER)
 add_subdirectory(tracy)
@@ -88,6 +113,7 @@ file(GLOB IMGUI_SRC ${IMGUI_DIR}/*.cpp ${IMGUI_BACKENDS_DIR}/imgui_impl_opengl3.
 if(BUILD_TESTS)
 set(TEST_DIR ${GAME_DIR}/tests)
 file(GLOB_RECURSE TEST_SRC ${TEST_DIR}/*.cpp)
+list(REMOVE_ITEM TEST_SRC "${TEST_DIR}/mp_integration.cpp")
 endif()
 
 # fake epoll support for windows
@@ -111,6 +137,24 @@ set(LOCAL_INCLUDE_DIRS
 
 add_executable(${GAME_TARGET} ${GAME_SRC})
 
+add_executable(mp_integration_test EXCLUDE_FROM_ALL ${GAME_SOURCES} ${IMGUI_SRC} ${WEPOLL_SRC} ${GAME_DIR}/tests/mp_integration.cpp)
+target_include_directories(mp_integration_test PRIVATE
+	${FLUIDSYNTH_INCLUDE_DIRS}
+	${EPOLL_SHIM_INCLUDE_DIRS}
+	${OPENGL_INCLUDE_DIR}
+	${LOCAL_INCLUDE_DIRS}
+	${GAME_INCLUDE_DIRS}
+)
+target_link_libraries(mp_integration_test PRIVATE ${GAME_LIBRARIES})
+if (ENABLE_WEBRTC_P2P)
+	target_compile_definitions(mp_integration_test PRIVATE AOE_ENABLE_WEBRTC=1)
+	if (TARGET LibDataChannel::LibDataChannelStatic)
+		target_link_libraries(mp_integration_test PRIVATE LibDataChannel::LibDataChannelStatic OpenSSL::Crypto)
+	else()
+		target_link_libraries(mp_integration_test PRIVATE LibDataChannel::LibDataChannel OpenSSL::Crypto)
+	endif()
+endif()
+
 if(BUILD_TESTS)
 add_executable(${TEST_TARGET} ${GAME_SOURCES} ${IMGUI_SRC} ${WEPOLL_SRC} ${TEST_SRC})
 endif()
@@ -131,6 +175,15 @@ else()
 target_link_libraries(${GAME_TARGET} ${GAME_LIBRARIES})
 endif()
 
+if (ENABLE_WEBRTC_P2P)
+	target_compile_definitions(${GAME_TARGET} PRIVATE AOE_ENABLE_WEBRTC=1)
+	if (TARGET LibDataChannel::LibDataChannelStatic)
+		target_link_libraries(${GAME_TARGET} LibDataChannel::LibDataChannelStatic OpenSSL::Crypto)
+	else()
+		target_link_libraries(${GAME_TARGET} LibDataChannel::LibDataChannel OpenSSL::Crypto)
+	endif()
+endif()
+
 if(BUILD_TESTS)
 target_include_directories(${TEST_TARGET} PRIVATE
 	${FLUIDSYNTH_INCLUDE_DIRS}
@@ -141,6 +194,14 @@ target_include_directories(${TEST_TARGET} PRIVATE
 )
 
 target_link_libraries(${TEST_TARGET} PRIVATE ${GAME_LIBRARIES} GTest::gtest GTest::gtest_main)
+if (ENABLE_WEBRTC_P2P)
+	target_compile_definitions(${TEST_TARGET} PRIVATE AOE_ENABLE_WEBRTC=1)
+	if (TARGET LibDataChannel::LibDataChannelStatic)
+		target_link_libraries(${TEST_TARGET} PRIVATE LibDataChannel::LibDataChannelStatic OpenSSL::Crypto)
+	else()
+		target_link_libraries(${TEST_TARGET} PRIVATE LibDataChannel::LibDataChannel OpenSSL::Crypto)
+	endif()
+endif()
 endif()
 
 # some mvsc magic. will be ignored on other platforms

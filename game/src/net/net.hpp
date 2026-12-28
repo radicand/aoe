@@ -91,15 +91,18 @@ public:
 
 	// server mode functions
 
-	void bind(uint16_t port) { bind("0.0.0.0", port); }
-	void bind(const char *address, uint16_t port, bool reuse=false);
+	void bind(uint16_t port) { bind("0.0.0.0", port, true); }
+	void bind(const char *address, uint16_t port, bool reuse=true);
 	void listen(int backlog);
 	SOCKET accept();
 	SOCKET accept(sockaddr &a, int &sz);
 
 	// client/peer mode functions
 
-	void connect(const char *address, uint16_t port);
+	void connect(const char *address, uint16_t port, unsigned timeout_ms=6000);
+	void set_nodelay(bool on=true);
+	void set_keepalive(bool on=true);
+	void set_nosigpipe();
 
 	// data exchange
 	// NOTE tries indicates number of attempts. use tries=0 for infinite retries.
@@ -217,6 +220,9 @@ class ServerSocket final {
 	std::vector<SOCKET> closing;
 	std::map<SOCKET, std::deque<uint8_t>> send_pending;
 	std::atomic<std::thread::id> id;
+#if !_WIN32
+	int wake_pipe[2];
+#endif
 
 	std::mutex m_ctl;
 	ServerSocketController *ctl;
@@ -231,6 +237,8 @@ public:
 
 	void stop();
 	void close();
+	void wake();
+	void drop_peer(SOCKET sock);
 
 	/**
 	 * Start event loop to accept host and peers and manage all incoming network I/O.

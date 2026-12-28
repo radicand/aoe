@@ -34,6 +34,8 @@ void NetPkg::chktype(NetPkgType type) {
 		throw std::runtime_error("not a client info packet");
 	case NetPkgType::start_game:
 		throw std::runtime_error("not a start game packet");
+	case NetPkgType::ping:
+		throw std::runtime_error("not a ping packet");
 	default:
 		throw std::runtime_error("invalid network packet type");
 	}

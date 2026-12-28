@@ -19,11 +19,11 @@ void NetPkg::set_scn_vars(const ScenarioSettings &scn) {
 
 	clear();
 	writef("3Ii2I", scn.width, scn.height, scn.popcap, scn.age, scn.seed, scn.villagers);
-	writef("4iB", scn.res.food, scn.res.wood, scn.res.gold, scn.res.stone, flags);
+	writef("4i3B", scn.res.food, scn.res.wood, scn.res.gold, scn.res.stone, flags, (uint8_t)scn.type, (uint8_t)scn.difficulty);
 }
 
 ScenarioSettings NetPkg::get_scn_vars() {
-	read(NetPkgType::set_scn_vars, "6I4IB");
+	read(NetPkgType::set_scn_vars, "6I4I3B");
 
 	ScenarioSettings scn;
 	uint8_t flags;
@@ -33,6 +33,8 @@ ScenarioSettings NetPkg::get_scn_vars() {
 	scn.res.food = u32(6); scn.res.wood = u32(7); scn.res.gold = u32(8); scn.res.stone = u32(9);
 
 	flags = u8(10);
+	scn.type = (TerrainType)u8(11);
+	scn.difficulty = u8(12);
 
 	scn.fixed_start      = !!(flags & (1 << 0));
 	scn.explored         = !!(flags & (1 << 1));

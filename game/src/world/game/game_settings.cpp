@@ -9,11 +9,11 @@ namespace aoe {
 bool sp_randomize_teams = true;
 
 PlayerSetting::PlayerSetting()
-	: name(), color(0), civ(0), team(0), res(), active(false), type(PlayerType::human) {}
+	: name(), color(0), civ(0), team(0), res(), active(true), type(PlayerType::human), slot_kind(SlotKind::open) {}
 
 PlayerSetting::PlayerSetting(const std::string &name, int civ, unsigned team, Resources res)
 	: name(name), color(0), civ(civ), team(team), res(res)
-	, active(false), type(PlayerType::human) {}
+	, active(true), type(PlayerType::human), slot_kind(SlotKind::open) {}
 
 void sp_game_settings_randomize() {
 	unsigned civs = old_lang.civ_names.size();

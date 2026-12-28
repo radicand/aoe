@@ -69,6 +69,7 @@ NetPlayerControl NetPkg::get_player_control() {
 			return NetPlayerControl(type, u16(1), str(2));
 		case NetPlayerControlType::set_civ:
 		case NetPlayerControlType::set_team:
+		case NetPlayerControlType::set_slot_kind:
 			pos += read("2H", args, pos);
 			return NetPlayerControl(type, u16(1), u16(2));
 		case NetPlayerControlType::set_score: {
@@ -106,10 +107,15 @@ void NetPkg::set_player_team(uint16_t idx, uint16_t team) {
 	playermod2(NetPlayerControlType::set_team, idx, team);
 }
 
+void NetPkg::set_player_slot_kind(uint16_t idx, SlotKind kind) {
+	playermod2(NetPlayerControlType::set_slot_kind, idx, (uint16_t)kind);
+}
+
 void NetPkg::set_player_name(uint16_t idx, const std::string &s) {
 	PkgWriter out(*this, NetPkgType::playermod);
 	clear();
-	writef("2H40s", NetPlayerControlType::set_player_name, idx, s.size(), s.c_str());
+	size_t len = std::min<size_t>(s.size(), 40);
+	writef("2H40s", NetPlayerControlType::set_player_name, idx, len, s.c_str());
 }
 
 }
