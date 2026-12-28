@@ -1,0 +1,15 @@
+players 8
+start
+wait 400
+killplayer 1 units
+wait 400
+assert alive 1
+killplayer 1 prod
+wait 600
+assert defeated 1
+assert alive 2
+assert alive 8
+assert gameover 1
+assert chat defeated
+assert fog_revealed
+shot defeat_8p.png

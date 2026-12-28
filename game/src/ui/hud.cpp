@@ -356,6 +356,7 @@ void UICache::idle_game() {
 
 	if (e->gv.entities.empty()) {
 		cam_started = false;
+		gameover_dismissed = false;
 		last_age = 0;
 	}
 
@@ -431,7 +432,14 @@ void UICache::idle_game() {
 		else
 			fmt = pv.init.name + (pv.resigned ? " resigned." : " defeated.");
 		e->add_chat_text(fmt);
-		play_sfx(SfxId::player_resign);
+		if (pos == e->cv.playerindex) {
+			selected.clear();
+			build_menu = 0;
+			placing = 0;
+			gameover_dismissed = false;
+		} else {
+			play_sfx(SfxId::player_resign);
+		}
 	}
 }
 

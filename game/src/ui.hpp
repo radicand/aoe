@@ -269,6 +269,7 @@ class UICache final {
 	EntityType pending_place_type = EntityType::max;
 	int pending_place_tx = 0, pending_place_ty = 0;
 	bool cam_started;
+	bool gameover_dismissed = false;
 	float start_x, start_y;
 	std::string help_line;
 	mutable std::string notice_line;

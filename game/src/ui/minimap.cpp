@@ -138,8 +138,9 @@ void UICache::update_fog() {
 
 	const PlayerView *pv = me < e->gv.players.size() ? &e->gv.players[me] : nullptr;
 	const bool in_editor = e->menu_state == MenuState::editor_scenario;
-	const bool no_fog = in_editor || (pv && pv->no_fog);
-	const bool explored_all = in_editor || (pv && pv->explored);
+	const bool local_defeated = !in_editor && pv && !pv->alive;
+	const bool no_fog = in_editor || e->cv.gameover || local_defeated || (pv && pv->no_fog);
+	const bool explored_all = in_editor || e->cv.gameover || local_defeated || (pv && pv->explored);
 
 	if (no_fog) {
 		std::fill(fog.begin(), fog.end(), 2);

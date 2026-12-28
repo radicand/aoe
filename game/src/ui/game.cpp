@@ -2,6 +2,7 @@
 
 #include "../legacy/limits.hpp"
 #include "../world/production.hpp"
+#include "menu_theme.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -390,49 +391,20 @@ void UICache::show_multiplayer_game() {
 	btn_left -= rbtns.bnds.w * scale;
 	if (menu_btn(e->tex1, a, "Chat", btn_left, scale, true)) {
 		e->sfx.play_sfx(SfxId::ui_click);
-		e->show_chat = !e->show_chat;
-		if (e->show_chat)
+		e->show_chat_history = !e->show_chat_history;
+		if (e->show_chat_history) {
+			e->show_chat = false;
 			e->chat_focus = true;
+		}
 	}
 
 	menubar_bottom += menubar_h;
 
-	if (e->show_chat)
-	{
-		if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-			e->show_chat = false;
-			e->chat_line.clear();
-		} else {
-			Frame f;
+	// Always draw fading on-screen chat messages (AoE1 TMessagePanel style)
+	e->show_chat_overlay(menubar_left, menubar_bottom, scale);
 
-			ImGui::SetNextWindowPos(ImVec2(menubar_left, menubar_bottom));
-
-			if (f.begin("Chat", e->show_chat, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoCollapse)) {
-				ImGui::SetWindowSize(ImVec2(400, 0));
-
-				{
-					Child ch;
-
-					if (ch.begin("ChatHistory", ImVec2(ImGui::GetContentRegionAvail().x, ImGui::GetWindowHeight() * 0.8f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
-						for (std::string &s : e->chat)
-							ImGui::TextWrapped("%s", s.c_str());
-
-					ImGui::SetScrollHereY(1.0f);
-				}
-
-				if (e->chat_focus) {
-					ImGui::SetKeyboardFocusHere();
-					e->chat_focus = false;
-				}
-				e->show_chat_line(f);
-				ImGui::SameLine();
-				if (ImGui::Button("Close")) {
-					e->show_chat = false;
-					e->chat_line.clear();
-				}
-			}
-		}
-	}
+	// Draw quick Enter chat bar or full scrollable Chat History dialog
+	e->show_ingame_chat_ui(menubar_left, menubar_bottom, scale);
 
 	menubar_w = rbottom.bnds.w * scale;
 	menubar_h = rbottom.bnds.h * scale;
@@ -457,8 +429,68 @@ void UICache::show_multiplayer_game() {
 	if (e->show_diplomacy)
 		e->show_multiplayer_diplomacy();
 
-	if (e->cv.gameover) {
-		str_scream(e->cv.victory ? "Victory" : "Game Over");
+	const PlayerView *local_pv = e->cv.playerindex < e->gv.players.size() ? &e->gv.players[e->cv.playerindex] : nullptr;
+	const bool local_defeated = local_pv && !local_pv->alive;
+	const bool show_end_state = e->cv.gameover || local_defeated;
+	const bool is_victory = e->cv.gameover && e->cv.victory;
+
+	if (show_end_state) {
+		const char *headline = is_victory ? "You are victorious!" : "You were defeated!";
+		if (!gameover_dismissed) {
+			ImGuiIO &io = ImGui::GetIO();
+			float pw = std::min(460.0f, io.DisplaySize.x - 40.0f);
+			float ph = 166.0f;
+			float px = (io.DisplaySize.x - pw) * 0.5f;
+			float py = (io.DisplaySize.y - ph) * 0.5f;
+
+			ImGui::SetNextWindowPos(ImVec2(px, py), ImGuiCond_Always);
+			ImGui::SetNextWindowSize(ImVec2(pw, ph), ImGuiCond_Always);
+			ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
+				| ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse
+				| ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground;
+
+			if (ImGui::Begin("##end_game_banner", nullptr, flags)) {
+				ImDrawList *dl = ImGui::GetWindowDrawList();
+				const BackgroundColors &bcol = a.bkg_cols.at(is_victory ? io::DrsId::bkg_victory : io::DrsId::bkg_defeat);
+				draw_beveled_panel(dl, px, py, pw, ph, bcol, 232);
+
+				{
+					FontGuard fg(fnt.copper2);
+					ImVec2 hsz = ImGui::CalcTextSize(headline);
+					ImVec2 hpos(px + (pw - hsz.x) * 0.5f, py + 22.0f);
+					dl->AddText(ImVec2(hpos.x + 2, hpos.y + 2), IM_COL32(0, 0, 0, 220), headline);
+					dl->AddText(hpos, is_victory ? IM_COL32(252, 214, 96, 255) : IM_COL32(236, 118, 92, 255), headline);
+				}
+
+				const char *sub = "The entire map has been revealed.";
+				ImVec2 ssz = ImGui::CalcTextSize(sub);
+				ImVec2 spos(px + (pw - ssz.x) * 0.5f, py + 72.0f);
+				dl->AddText(ImVec2(spos.x + 1, spos.y + 1), IM_COL32(0, 0, 0, 200), sub);
+				dl->AddText(spos, IM_COL32(230, 216, 188, 255), sub);
+
+				float bw = (pw - 56.0f) * 0.5f;
+				float bh = 38.0f;
+				float by = py + ph - bh - 18.0f;
+				if (classic_button("##end_watch", "Watch Map", px + 20.0f, by, bw, bh,
+					bcol, e->sfx)) {
+					gameover_dismissed = true;
+				}
+				if (classic_button("##end_quit", "End Game", px + 36.0f + bw, by, bw, bh,
+					bcol, e->sfx)) {
+					e->quit_game(is_victory ? MenuState::victory : MenuState::defeat);
+				}
+			}
+			ImGui::End();
+		} else {
+			// Unobtrusive spectating pill at top-center
+			const char *tag = is_victory ? "Victory — Watching Map" : "Defeated — Watching Map";
+			ImVec2 tsz = ImGui::CalcTextSize(tag);
+			float tx = vp->WorkPos.x + (vp->WorkSize.x - tsz.x) * 0.5f;
+			float ty = menubar_bottom + 6.0f;
+			lst->AddRectFilled(ImVec2(tx - 10, ty - 3), ImVec2(tx + tsz.x + 10, ty + tsz.y + 3), IM_COL32(20, 15, 11, 205), 3.0f);
+			lst->AddRect(ImVec2(tx - 10, ty - 3), ImVec2(tx + tsz.x + 10, ty + tsz.y + 3), IM_COL32(180, 146, 82, 220), 3.0f);
+			str2(ImVec2(tx, ty), tag);
+		}
 	} else if (!e->client->is_running()) {
 		str_scream("Game Paused");
 	}
