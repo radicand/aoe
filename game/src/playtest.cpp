@@ -33,6 +33,17 @@ struct PlaytestAccess {
 	static IClient *client(Engine &e) { return e.client.get(); }
 	static Audio &sfx(Engine &e) { return e.sfx; }
 	static const std::deque<std::string> &chat(Engine &e) { return e.chat; }
+	static const std::deque<ChatEntry> &chat_entries(Engine &e) { return e.chat_entries; }
+	static bool is_hosting(Engine &e) { return e.is_hosting(); }
+	static const std::string &room_code(Engine &e) { return e.active_room_code; }
+	static void set_mp_tab(Engine &e, int tab) { e.mp_tab = tab; }
+	static void set_upnp(Engine &e, bool on) { e.upnp_enabled = on; }
+	static void set_username(Engine &e, const std::string &u) { e.username = u; }
+	static void set_mp_ready(Engine &e, bool r) { e.multiplayer_ready = r; }
+	static void mp_host(Engine &e, uint16_t port, bool online) { e.start_server(port, online); }
+	static void mp_join(Engine &e, const std::string &host, uint16_t port) { e.start_client(host.c_str(), port); }
+	static void mp_join_room(Engine &e, const std::string &code) { e.join_online_room(code); }
+	static void goto_mp_settings(Engine &e) { next_menu_state = MenuState::multiplayer_settings; }
 };
 
 namespace {
@@ -757,6 +768,26 @@ void run_cmd(Engine &e, const std::string &line) {
 			ack(ok ? "ok assert" : "error " + what + " " + std::to_string(pid));
 			return;
 		}
+		if (what == "fog_revealed") {
+			const auto &fg = PlaytestAccess::ui(e).fog_grid();
+			if (fg.empty()) {
+				ack("error fog_revealed empty");
+				return;
+			}
+			size_t hidden = 0;
+			for (uint8_t v : fg)
+				if (v != 2)
+					++hidden;
+			ack(hidden == 0 ? "ok assert" : "error fog_revealed hidden=" + std::to_string(hidden));
+			return;
+		}
+		if (what == "gameover") {
+			int want = 1;
+			in >> want;
+			int got = PlaytestAccess::cv(e).gameover ? 1 : 0;
+			ack(got == want ? "ok assert" : "error gameover want=" + std::to_string(want) + " got=" + std::to_string(got));
+			return;
+		}
 		if (what == "chat") {
 			std::string want;
 			std::getline(in, want);
@@ -1071,6 +1102,369 @@ void run_cmd(Engine &e, const std::string &line) {
 			}
 		}
 		ack("error menu " + name);
+		return;
+	}
+	if (cmd == "mp") {
+		std::string sub;
+		in >> sub;
+		if (sub == "tab") {
+			int tab = 0;
+			in >> tab;
+			PlaytestAccess::set_mp_tab(e, tab);
+			ack("ok mp tab");
+			return;
+		}
+		if (sub == "upnp") {
+			int on = 0;
+			in >> on;
+			PlaytestAccess::set_upnp(e, on != 0);
+			ack("ok mp upnp");
+			return;
+		}
+		if (sub == "name") {
+			std::string u;
+			in >> u;
+			if (!u.empty()) {
+				PlaytestAccess::set_username(e, u);
+				if (IClient *c = PlaytestAccess::client(e); c && c->connected())
+					c->send_username(u);
+			}
+			ack("ok mp name");
+			return;
+		}
+		if (sub == "host") {
+			uint16_t port = 34570;
+			std::string mode;
+			in >> port >> mode;
+			if (PlaytestAccess::cv(e).me == invalid_ref && !PlaytestAccess::is_hosting(e)) {
+				// Keep custom name if already set via `mp name`, otherwise default
+				PlaytestAccess::mp_host(e, port, mode == "online");
+			}
+			ack("ok mp host");
+			return;
+		}
+		if (sub == "join") {
+			std::string host;
+			uint16_t port = 34570;
+			in >> host >> port;
+			if (host.empty())
+				host = "127.0.0.1";
+			PlaytestAccess::mp_join(e, host, port);
+			ack("ok mp join");
+			return;
+		}
+		if (sub == "joinroom") {
+			std::string code;
+			in >> code;
+			if (code.empty()) {
+				ack("error mp joinroom empty");
+				return;
+			}
+			PlaytestAccess::mp_join_room(e, code);
+			ack("ok mp joinroom");
+			return;
+		}
+		if (sub == "claim") {
+			unsigned slot = 0;
+			in >> slot;
+			if (IClient *c = PlaytestAccess::client(e); c && c->connected()) {
+				c->claim_player(slot);
+				ack("ok mp claim");
+			} else {
+				ack("error mp not connected");
+			}
+			return;
+		}
+		if (sub == "slots") {
+			unsigned count = 4;
+			in >> count;
+			if (IClient *c = PlaytestAccess::client(e); c && c->connected()) {
+				c->send_players_resize(count + first_player_idx);
+				ack("ok mp slots");
+			} else {
+				ack("error mp not connected");
+			}
+			return;
+		}
+		if (sub == "slot") {
+			unsigned idx = 1;
+			std::string kind_s;
+			in >> idx >> kind_s;
+			SlotKind k = SlotKind::open;
+			if (kind_s == "cpu") k = SlotKind::cpu;
+			else if (kind_s == "closed") k = SlotKind::closed;
+			if (IClient *c = PlaytestAccess::client(e); c && c->connected()) {
+				c->send_set_player_slot_kind(idx, k);
+				ack("ok mp slot");
+			} else {
+				ack("error mp not connected");
+			}
+			return;
+		}
+		if (sub == "civ") {
+			unsigned idx = 1, civ = 0;
+			in >> idx >> civ;
+			if (IClient *c = PlaytestAccess::client(e); c && c->connected()) {
+				c->send_set_player_civ(idx, civ);
+				ack("ok mp civ");
+			} else {
+				ack("error mp not connected");
+			}
+			return;
+		}
+		if (sub == "team") {
+			unsigned idx = 1, team = 0;
+			in >> idx >> team;
+			if (IClient *c = PlaytestAccess::client(e); c && c->connected()) {
+				c->send_set_player_team(idx, team);
+				ack("ok mp team");
+			} else {
+				ack("error mp not connected");
+			}
+			return;
+		}
+		if (sub == "size" || sub == "age" || sub == "cheats" || sub == "seed") {
+			unsigned val = 0;
+			in >> val;
+			if (IClient *c = PlaytestAccess::client(e); c && c->connected()) {
+				ScenarioSettings scn = PlaytestAccess::cv(e).scn;
+				if (sub == "size") { scn.width = scn.height = val; scn.square = true; }
+				else if (sub == "age") { scn.age = (int)val; }
+				else if (sub == "cheats") { scn.cheating = (val != 0); }
+				else if (sub == "seed") { scn.seed = val; }
+				c->send_scn_vars(scn);
+				ack("ok mp " + sub);
+			} else {
+				ack("error mp not connected");
+			}
+			return;
+		}
+		if (sub == "ready") {
+			int r = 1;
+			in >> r;
+			if (IClient *c = PlaytestAccess::client(e); c && c->connected()) {
+				PlaytestAccess::set_mp_ready(e, r != 0);
+				c->send_ready(r != 0);
+				ack("ok mp ready");
+			} else {
+				ack("error mp not connected");
+			}
+			return;
+		}
+		if (sub == "start") {
+			if (IClient *c = PlaytestAccess::client(e); c && c->connected()) {
+				c->send_start_game();
+				ack("ok mp start");
+			} else {
+				ack("error mp not connected");
+			}
+			return;
+		}
+		if (sub == "chat") {
+			std::string ch_s;
+			in >> ch_s;
+			std::string text;
+			std::getline(in, text);
+			if (!text.empty() && text[0] == ' ')
+				text.erase(text.begin());
+			ChatChannel ch = ChatChannel::all;
+			if (ch_s == "allies" || ch_s == "ally") ch = ChatChannel::allies;
+			else if (ch_s == "coop") ch = ChatChannel::coop;
+			if (IClient *c = PlaytestAccess::client(e); c && c->connected()) {
+				c->send_chat_text(text, ch);
+				ack("ok mp chat");
+			} else {
+				ack("error mp not connected");
+			}
+			return;
+		}
+		if (sub == "move") {
+			float dx = 3.0f, dy = 0.0f;
+			in >> dx >> dy;
+			IClient *c = PlaytestAccess::client(e);
+			unsigned me = PlaytestAccess::cv(e).playerindex;
+			GameView &gv = PlaytestAccess::gv(e);
+			if (!c || !c->connected() || me < first_player_idx) {
+				ack("error mp move not playing");
+				return;
+			}
+			const Entity *vil = nullptr;
+			for (const Entity &ent : gv.entities) {
+				if (ent.playerid == me && ent.is_alive() && is_worker(ent.type)) {
+					vil = &ent;
+					break;
+				}
+			}
+			if (!vil) {
+				ack("error mp move no villager");
+				return;
+			}
+			float tx = std::clamp(vil->x + dx, 2.0f, std::max(2.0f, (float)gv.t.w - 3.0f));
+			float ty = std::clamp(vil->y + dy, 2.0f, std::max(2.0f, (float)gv.t.h - 3.0f));
+			c->entity_move(vil->ref, tx, ty);
+			std::ostringstream oss;
+			oss << "ok mp move ref=" << vil->ref.first << ":" << vil->ref.second
+				<< " from=" << vil->x << "," << vil->y << " to=" << tx << "," << ty;
+			ack(oss.str());
+			return;
+		}
+		if (sub == "train") {
+			IClient *c = PlaytestAccess::client(e);
+			unsigned me = PlaytestAccess::cv(e).playerindex;
+			GameView &gv = PlaytestAccess::gv(e);
+			if (!c || !c->connected() || me < first_player_idx) {
+				ack("error mp train not playing");
+				return;
+			}
+			for (const Entity &ent : gv.entities) {
+				if (ent.playerid == me && ent.is_alive() && ent.type == EntityType::town_center) {
+					c->entity_train(ent.ref, EntityType::villager);
+					ack("ok mp train");
+					return;
+				}
+			}
+			ack("error mp train no tc");
+			return;
+		}
+		if (sub == "canceltrain") {
+			IClient *c = PlaytestAccess::client(e);
+			unsigned me = PlaytestAccess::cv(e).playerindex;
+			GameView &gv = PlaytestAccess::gv(e);
+			if (!c || !c->connected() || me < first_player_idx) {
+				ack("error mp canceltrain not playing");
+				return;
+			}
+			for (const Entity &ent : gv.entities) {
+				if (ent.playerid == me && ent.is_alive() && ent.type == EntityType::town_center) {
+					c->entity_cancel_train(ent.ref);
+					ack("ok mp canceltrain");
+					return;
+				}
+			}
+			ack("error mp canceltrain no tc");
+			return;
+		}
+		if (sub == "selfdestruct") {
+			IClient *c = PlaytestAccess::client(e);
+			unsigned me = PlaytestAccess::cv(e).playerindex;
+			GameView &gv = PlaytestAccess::gv(e);
+			if (!c || !c->connected() || me < first_player_idx) {
+				ack("error mp selfdestruct not playing");
+				return;
+			}
+			unsigned killed = 0;
+			for (const Entity &ent : gv.entities) {
+				if (ent.playerid == me && ent.is_alive()) {
+					c->entity_kill(ent.ref);
+					++killed;
+				}
+			}
+			ack("ok mp selfdestruct " + std::to_string(killed));
+			return;
+		}
+		if (sub == "info") {
+			IClient *c = PlaytestAccess::client(e);
+			const ClientView &cv = PlaytestAccess::cv(e);
+			const GameView &gv = PlaytestAccess::gv(e);
+			unsigned ready_cnt = 0;
+			for (const auto &kv : cv.peers)
+				if (kv.second.is_ready()) ++ready_cnt;
+			unsigned slot1_owners = 0;
+			for (const auto &kv : cv.scn.owners)
+				if (kv.second == 1) ++slot1_owners;
+
+			int food = 0, wood = 0, gold = 0, stone = 0;
+			unsigned pop = 0, popcap = 0, age = (unsigned)cv.scn.age;
+			int ptype = -1;
+			if (cv.playerindex < gv.players.size()) {
+				const PlayerView &pv = gv.players[cv.playerindex];
+				food = pv.res.food; wood = pv.res.wood; gold = pv.res.gold; stone = pv.res.stone;
+				pop = pv.pop; popcap = pv.pop_cap; age = pv.age;
+				ptype = (int)pv.init.type;
+			}
+			unsigned tc_train = 0;
+			unsigned my_alive = 0;
+			for (const Entity &ent : gv.entities) {
+				if (ent.playerid == cv.playerindex && ent.is_alive()) {
+					++my_alive;
+					if (ent.type == EntityType::town_center)
+						tc_train = ent.train_count;
+				}
+			}
+			std::string alive_mask;
+			for (unsigned i = first_player_idx; i < gv.players.size(); ++i)
+				alive_mask.push_back(gv.players[i].alive ? '1' : '0');
+
+			std::string tr = cv.transport_label;
+			for (char &ch : tr) if (ch == ' ') ch = '_';
+
+			std::ostringstream oss;
+			oss << "ok mpinfo"
+				<< " menu=" << (unsigned)PlaytestAccess::menu(e)
+				<< " assets=" << (PlaytestAccess::assets_good(e) ? 1 : 0)
+				<< " connected=" << (c && c->connected() ? 1 : 0)
+				<< " hosting=" << (PlaytestAccess::is_hosting(e) ? 1 : 0)
+				<< " slot=" << cv.playerindex
+				<< " peers=" << cv.peers.size()
+				<< " ready=" << ready_cnt
+				<< " slot1_owners=" << slot1_owners
+				<< " slots=" << (cv.scn.players.size() > 1 ? cv.scn.players.size() - 1 : 0)
+				<< " width=" << cv.scn.width
+				<< " age=" << age
+				<< " ptype=" << ptype
+				<< " food=" << food << " wood=" << wood << " gold=" << gold << " stone=" << stone
+				<< " pop=" << pop << " popcap=" << popcap
+				<< " tc_train=" << tc_train
+				<< " my_alive=" << my_alive
+				<< " entities=" << gv.entities.size()
+				<< " alive_mask=" << (alive_mask.empty() ? "-" : alive_mask)
+				<< " gameover=" << (cv.gameover ? 1 : 0)
+				<< " victory=" << (cv.victory ? 1 : 0)
+				<< " room=" << (PlaytestAccess::room_code(e).empty() ? "-" : PlaytestAccess::room_code(e))
+				<< " transport=" << (tr.empty() ? "-" : tr)
+				<< " chats=" << PlaytestAccess::chat_entries(e).size();
+			ack(oss.str());
+			return;
+		}
+		if (sub == "chatlog") {
+			std::string path;
+			in >> path;
+			path = path.empty() ? path_of("chatlog.txt") : resolve_path(path);
+			std::ostringstream oss;
+			for (const ChatEntry &ce : PlaytestAccess::chat_entries(e)) {
+				oss << (unsigned)ce.channel << "|" << (unsigned)ce.player_color << "|" << ce.sender << "|" << ce.text << "\n";
+			}
+			write_text(path, oss.str());
+			ack("ok mp chatlog " + path);
+			return;
+		}
+		if (sub == "units") {
+			std::string path;
+			in >> path;
+			path = path.empty() ? path_of("units.txt") : resolve_path(path);
+			std::ostringstream oss;
+			for (const Entity &ent : PlaytestAccess::gv(e).entities) {
+				if (ent.playerid == Player::gaia)
+					continue;
+				oss << ent.ref.first << ":" << ent.ref.second
+					<< " p=" << ent.playerid
+					<< " t=" << (unsigned)ent.type
+					<< " alive=" << (ent.is_alive() ? 1 : 0)
+					<< " state=" << (unsigned)ent.state
+					<< " x=" << ent.x << " y=" << ent.y
+					<< " train=" << ent.train_count
+					<< " hp=" << ent.stats.hp << "\n";
+			}
+			write_text(path, oss.str());
+			ack("ok mp units " + path);
+			return;
+		}
+		if (sub == "settings") {
+			PlaytestAccess::goto_mp_settings(e);
+			ack("ok mp settings");
+			return;
+		}
+		ack("error mp " + sub);
 		return;
 	}
 	if (cmd == "select") {
