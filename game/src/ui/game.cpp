@@ -12,7 +12,7 @@ namespace aoe {
 
 using namespace ui;
 
-void UICache::draw_tile(uint8_t id, uint8_t h, int x, int y, const ImVec2 &size, ImU32 col) {
+void UICache::draw_tile(uint16_t id, uint8_t h, int x, int y, const ImVec2 &size, ImU32 col) {
 	const gfx::ImageRef &img = imgtile(id);
 
 	ImVec2 tpos(e->tilepos(x, y, left, top, h));
@@ -187,6 +187,8 @@ void UICache::show_particles() {
 	for (const Particle &p : e->gv.particles) {
 		float x = p.x, y = p.y;
 		int ix = (int)x, iy = (int)y;
+		if (tile_fog(ix, iy) < 2)
+			continue;
 		uint8_t h = e->gv.t.h_at(ix, iy);
 		ImVec2 tpos(e->tilepos(x + 1, y, left, top, h));
 
@@ -370,8 +372,9 @@ void UICache::show_multiplayer_game() {
 	if (vp->WorkSize.x > menubar_w)
 		menubar_left = vp->WorkPos.x + (vp->WorkSize.x - menubar_w) / 2;
 
-	// TODO fetch from player view
-	PlayerView &p = e->gv.players.at(e->cv.playerindex);
+	if (e->cv.playerindex >= e->gv.players.size())
+		return;
+	PlayerView &p = e->gv.players[e->cv.playerindex];
 
 	StrId age_id = StrId::age_stone;
 	if (p.age == 2) age_id = StrId::age_tool;
@@ -498,8 +501,8 @@ void UICache::show_multiplayer_game() {
 
 	show_hud_selection(menubar_left, top, menubar_h);
 	show_minimap(menubar_left, top, menubar_w, menubar_h);
-	show_status_line(menubar_left, top);
 	show_idle_villager_badge();
+	show_status_line(menubar_left, top);
 
 	if (e->m_show_achievements)
 		e->show_multiplayer_achievements();
@@ -553,7 +556,7 @@ void UICache::show_multiplayer_game() {
 					bcol, e->sfx)) {
 					gameover_dismissed = true;
 				}
-				if (classic_button("##end_quit", "End Game", px + 36.0f + bw, by, bw, bh,
+				if (classic_button("##end_quit", "Achievements", px + 36.0f + bw, by, bw, bh,
 					bcol, e->sfx)) {
 					e->quit_game(is_victory ? MenuState::victory : MenuState::defeat);
 				}
@@ -569,7 +572,7 @@ void UICache::show_multiplayer_game() {
 			lst->AddRect(ImVec2(tx - 10, ty - 3), ImVec2(tx + tsz.x + 10, ty + tsz.y + 3), IM_COL32(180, 146, 82, 220), 3.0f);
 			str2(ImVec2(tx, ty), tag);
 		}
-	} else if (!e->client->is_running()) {
+	} else if (e->client && !e->client->is_running()) {
 		str_scream("Game Paused");
 	}
 }

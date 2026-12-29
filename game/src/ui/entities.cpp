@@ -182,7 +182,7 @@ void UICache::load_entities() {
 				unsigned frames = s_build.count();
 				unsigned frame = 0;
 				if (frames > 1 && ent.stats.maxhp > 1)
-					frame = std::min(frames - 1, (ent.stats.hp - 1) * frames / ent.stats.maxhp);
+					frame = std::min(frames - 1, (ent.stats.hp > 0 ? ent.stats.hp - 1 : 0u) * frames / ent.stats.maxhp);
 				add(ent, s_build.try_at(ent.playerid, frame), tpos.x, tpos.y, z_ground + tpos.y);
 				continue;
 			}
@@ -241,8 +241,6 @@ void UICache::load_entities() {
 					entities.emplace_back(ent.ref, fimg.ref, x0, y0, fimg.bnds.w, fimg.bnds.h, fimg.s0, fimg.t0, fimg.s1, fimg.t1, z + 0.1f, false);
 				}
 			}
-		} else if (is_boat(ent.type)) {
-			continue;
 		} else if (is_resource(ent.type)) {
 			if (!ent.is_alive() && !is_stump(ent.type))
 				continue;
@@ -335,7 +333,8 @@ void UICache::load_entities() {
 			float x0 = tpos.x - tc.hotspot_x;
 			float y0 = tpos.y - tc.hotspot_y;
 
-			entities.emplace_back(ent.ref, tc.ref, x0, y0, tc.bnds.w, tc.bnds.h, tc.s0, tc.t0, tc.s1, tc.t1, tpos.y, ent.xflip);
+			const float rz = is_stump(ent.type) ? (z_ground + tpos.y - 1.0f) : tpos.y;
+			entities.emplace_back(ent.ref, tc.ref, x0, y0, tc.bnds.w, tc.bnds.h, tc.s0, tc.t0, tc.s1, tc.t1, rz, ent.xflip);
 		} else {
 			// figure out orientation and animation
 			float x = ent.x, y = ent.y;
@@ -615,7 +614,7 @@ void UICache::show_projectiles() {
 		if (!kind)
 			continue;
 		uint8_t fog_v = tile_fog((int)ent.x, (int)ent.y);
-		if (fog_v == 0 || (fog_v == 1 && ent.playerid != me && !is_building(ent.type)))
+		if (fog_v == 0 || (fog_v == 1 && ent.playerid != me))
 			continue;
 
 		float reload = proj_reload(ent.type, kind);
@@ -640,7 +639,7 @@ void UICache::show_projectiles() {
 		float max_r = kind == 3 ? 10.5f : (kind == 2 ? 9.5f : (kind == 4 ? 3.5f : 7.5f));
 		float tx = ent.x + dir_x * (max_r * 0.65f);
 		float ty = ent.y + dir_y * (max_r * 0.65f);
-		if (Entity *tgt = e->gv.try_get(ent.target_ref); tgt && tgt->is_alive()) {
+		if (Entity *tgt = e->gv.try_get(ent.target_ref); tgt && tgt->is_alive() && (tgt->playerid == me || tile_fog((int)tgt->x, (int)tgt->y) >= 2)) {
 			tx = tgt->x;
 			ty = tgt->y;
 		} else if (ent.proj_tx != 0.0f || ent.proj_ty != 0.0f) {
@@ -650,6 +649,8 @@ void UICache::show_projectiles() {
 			float best_score = 1e9f;
 			for (const Entity &other : e->gv.entities) {
 				if (!other.is_alive() || other.playerid == ent.playerid || (other.playerid == Player::gaia && !is_predator(other.type)) || is_resource(other.type))
+					continue;
+				if (other.playerid != me && tile_fog((int)other.x, (int)other.y) < 2)
 					continue;
 				float ox = other.x - ent.x, oy = other.y - ent.y;
 				float dist = std::sqrt(ox * ox + oy * oy);

@@ -43,23 +43,12 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 
 	switch (type) {
 	case EntityType::town_center:
-		if (bronze) {
+		if (bronze)
 			local_age(18, 36, iron ? 2 : 0);
-			if (native_pack) {
-				anim(347, 10, 0.08, 0, -24);
-				anim(491, 12, 0.11, 0, -38);
-			}
-		} else if (native_pack && tool) {
+		else if (native_pack && tool)
 			shared(9280, 0, 0);
-			anim(347, 10, 0.08, 0, -22);
-			anim(491, 12, 0.11, 0, -36);
-		} else {
+		else
 			shared(280, 230, tool ? 2 : 1);
-			if (native_pack) {
-				anim(347, 10, 0.08, 0, -18);
-				anim(491, 12, 0.11, 0, -32);
-			}
-		}
 		break;
 	case EntityType::barracks:
 		if (bronze)
@@ -68,21 +57,15 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 			shared(9254, 0, 0);
 		else
 			shared(254, 229, 0);
-		if (native_pack)
-			anim(9492, 8, 0.10, -22, -62);
 		break;
 	case EntityType::house:
 		if (native_pack) {
-			if (bronze) {
+			if (bronze)
 				local_age(21, 40, iron ? 2 : 1);
-				anim(491, 12, 0.13, -6, -42);
-			} else if (tool) {
+			else if (tool)
 				shared(9218, 0, 0);
-				anim(491, 12, 0.13, -4, -38);
-			} else {
+			else
 				shared(218, 233, 0);
-				anim(491, 12, 0.13, 2, -32);
-			}
 		} else if (age >= 2) {
 			local(21, 40, age - 2);
 		} else {
@@ -92,7 +75,7 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 		}
 		break;
 	case EntityType::granary:
-		if (native_pack && !tool)
+		if (native_pack && !bronze)
 			shared(9220, 0, 0);
 		else
 			local_age(20, 39, iron);
@@ -104,8 +87,6 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 			shared(9527, 0, 0);
 		else
 			shared(527, 235, 0);
-		if (native_pack && bronze)
-			anim(491, 12, 0.12, 8, -42);
 		break;
 	case EntityType::dock:
 		if (bronze)
@@ -143,15 +124,9 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 		break;
 	case EntityType::siege_workshop:
 		local_age(19, 38, iron ? 1 : 0);
-		if (native_pack)
-			anim(9492, 8, 0.10, -26, -54);
 		break;
 	case EntityType::temple:
 		local_age(29, 48, iron);
-		if (native_pack) {
-			anim(347, 10, 0.08, -22, -16);
-			anim(491, 12, 0.12, -22, -30);
-		}
 		break;
 	case EntityType::government_center:
 		local_age(22, 41, iron);
@@ -162,9 +137,7 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 			shared(688, 237, 0);
 		else
 			shared(593, 236, 0);
-		if (native_pack) {
-			anim(9492, 8, 0.09, 2, -88);
-		} else {
+		if (!native_pack) {
 			anim(347, 10, 0.05, 0, -78);
 			anim(347, 10, 0.05, 16, -84);
 			anim(347, 10, 0.05, -24, -85);
@@ -174,8 +147,6 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 	case EntityType::guard_tower:
 	case EntityType::ballista_tower:
 		local(31, 50, (native_pack && type == EntityType::ballista_tower) ? 1 : 0);
-		if (native_pack)
-			anim(9492, 8, 0.09, 2, -96);
 		break;
 	case EntityType::wall:
 		if (!native_pack)

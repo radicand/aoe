@@ -20,6 +20,7 @@
 #include <cstdint>
 
 #include <initializer_list>
+#include <mutex>
 #include <vector>
 
 /**
@@ -240,6 +241,8 @@ class UICache final {
 	std::vector<VisualEntity> entities, entities_deceased;
 	std::vector<VisualEntity> particles; // recycle for 'visual particle'
 	std::vector<IdPoolRef> selected;
+	std::vector<IdPoolRef> drag_preview;
+	IdPoolRef hovered = invalid_ref;
 	std::vector<VisualTile> display_area;
 	float left, top, scale;
 	std::string btnsel;
@@ -252,15 +255,21 @@ class UICache final {
 	Game scn_game;
 	MemoryEditor mem;
 	SDL_Rect gmb_top, gmb_bottom; // game menu bars
+	std::vector<SDL_Rect> hud_overlay_rects; // floating HUD badges/banners
 	SDL_Rect minimap_rect{};
 	bool minimap_dragging = false;
 	unsigned minimap_tex = 0;
 	unsigned minimap_w = 0, minimap_h = 0, minimap_seed = 0;
 	uint64_t minimap_fog_hash = 0;
 	double minimap_fog_next = 0.0;
+	mutable std::mutex m_fog;
 	std::vector<uint8_t> fog;
 	unsigned fog_w = 0, fog_h = 0, fog_seed = 0, fog_player = 0;
 	uint64_t fog_hash = 0;
+	IdPoolRef last_idle_ref = invalid_ref;
+	double last_idle_time = -10.0;
+	bool last_idle_focused = false;
+	unsigned idle_cycle_idx = 0;
 	bool select_started, multi_select, btn_left;
 	int build_menu;
 	int placing;
@@ -314,7 +323,7 @@ public:
 	std::optional<Entity> first_selected_worker();
 
 	bool try_select(EntityType type, unsigned playerid);
-	bool find_idle_villager(unsigned playerid);
+	bool find_idle_villager(unsigned playerid, bool focus_immediately = false);
 	void focus_camera(const Entity &ent);
 
 	void load();
@@ -345,7 +354,7 @@ public:
 
 	void str_scream(const char *txt);
 
-	const gfx::ImageRef &imgtile(uint8_t v);
+	const gfx::ImageRef &imgtile(uint16_t v);
 
 	void set_scn(io::Scenario&);
 
@@ -354,13 +363,15 @@ public:
 	bool try_train_hotkey(char key);
 	bool build_menu_open() const noexcept { return build_menu >= 0; }
 	void close_build_menu() noexcept { build_menu = -1; }
+	bool is_placing() const noexcept { return placing >= 0; }
+	void cancel_placement() noexcept { placing = -1; }
 	bool placement_valid(EntityType type, int tx, int ty);
 
 	void show_debug(bool &open);
 private:
 	void play_sfx(SfxId id, int loops=0);
 	void play_world_sfx(SfxId id, float wx, float wy, unsigned owner_pid);
-	void draw_tile(uint8_t id, uint8_t h, int x, int y, const ImVec2 &size, ImU32 col);
+	void draw_tile(uint16_t id, uint8_t h, int x, int y, const ImVec2 &size, ImU32 col);
 	void show_terrain();
 	/** Show user selected entities. */
 	void show_selections();
@@ -375,9 +386,12 @@ private:
 
 	void load_entities();
 
+	bool point_in_hud(float x, float y) const;
 	void game_mouse_process();
 	void mouse_left_process();
 	void mouse_right_process();
+	void update_hover_and_preview();
+	void filter_area_selection(std::vector<IdPoolRef> &refs) const;
 
 	bool menu_btn(ImTextureID tex, const Assets &a, const char *lbl, float x, float scale, bool small);
 	bool frame_btn(const BackgroundColors &col, const char *lbl, float x, float y, float w, float h, float scale, bool invert=false);

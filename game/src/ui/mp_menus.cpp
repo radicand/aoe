@@ -1308,11 +1308,16 @@ void Engine::show_multiplayer_diplomacy() {
 				ImGui::TextWrapped("%s", pv.init.name.c_str());
 				r.next();
 				r.str(sp_civ_name(pv.init.civ));
-				r.str(pv.init.team ? std::to_string(pv.init.team) : "-");
+				std::string team_str = "-";
+				if (pv.init.team >= 1 && pv.init.team < 10)
+					team_str = std::to_string(pv.init.team);
+				else if (pv.init.team >= 10)
+					team_str = "FFA";
+				r.str(team_str);
 
 				if (i == my_idx)
 					r.str("You / Co-op");
-				else if (my_team && pv.init.team == my_team)
+				else if (my_team && my_team < 10 && pv.init.team == my_team)
 					r.str("Ally");
 				else
 					r.str("Enemy");

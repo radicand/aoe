@@ -127,13 +127,17 @@ void UICache::update_fog() {
 		return;
 	const unsigned me = e->cv.playerindex;
 	const size_t n = (size_t)t.w * (size_t)t.h;
-	if (fog.size() != n || fog_w != t.w || fog_h != t.h || fog_seed != t.seed || fog_player != me) {
-		fog.assign(n, 0);
-		fog_w = t.w;
-		fog_h = t.h;
-		fog_seed = t.seed;
-		fog_player = me;
-		minimap_fog_hash = 0;
+	std::vector<uint8_t> next_fog;
+	{
+		std::lock_guard<std::mutex> lk(m_fog);
+		if (fog.size() != n || fog_w != t.w || fog_h != t.h || fog_seed != t.seed || fog_player != me) {
+			next_fog.assign(n, 0);
+			fog_seed = t.seed;
+			fog_player = me;
+			minimap_fog_hash = 0;
+		} else {
+			next_fog = fog;
+		}
 	}
 
 	const PlayerView *pv = me < e->gv.players.size() ? &e->gv.players[me] : nullptr;
@@ -143,9 +147,9 @@ void UICache::update_fog() {
 	const bool explored_all = in_editor || e->cv.gameover || local_defeated || (pv && pv->explored);
 
 	if (no_fog) {
-		std::fill(fog.begin(), fog.end(), 2);
+		std::fill(next_fog.begin(), next_fog.end(), 2);
 	} else {
-		for (uint8_t &v : fog) {
+		for (uint8_t &v : next_fog) {
 			if (v == 2)
 				v = 1;
 			else if (explored_all && v == 0)
@@ -157,9 +161,18 @@ void UICache::update_fog() {
 				continue;
 			if (ent.playerid != me && ent.type != EntityType::wonder)
 				continue;
-			// Wonders are revealed to all players once started (tact_wnd.cpp); unbuilt foundations otherwise reveal only their footprint.
-			int r = (ent.type == EntityType::wonder && ent.playerid != me) ? 4
-				: ((is_building(ent.type) && !ent.built) ? 1 : (entity_los(ent.type) + (pv ? civ_los_bonus(pv->init.civ, ent.type) : 0)));
+			// Wonders reveal only their own tile as explored (not live vision around enemy units).
+			if (ent.type == EntityType::wonder && ent.playerid != me) {
+				int cx = (int)ent.x, cy = (int)ent.y;
+				if (cx >= 0 && cx < w && cy >= 0 && cy < h) {
+					uint8_t &cell = next_fog[(size_t)cy * (size_t)w + (size_t)cx];
+					if (cell < 1)
+						cell = 1;
+				}
+				continue;
+			}
+			// Unbuilt foundations reveal only their footprint.
+			int r = (is_building(ent.type) && !ent.built) ? 1 : (entity_los(ent.type) + (pv ? civ_los_bonus(pv->init.civ, ent.type) : 0));
 			int cx = (int)ent.x, cy = (int)ent.y;
 			int x0 = std::max(0, cx - r), x1 = std::min(w - 1, cx + r);
 			int y0 = std::max(0, cy - r), y1 = std::min(h - 1, cy + r);
@@ -167,7 +180,7 @@ void UICache::update_fog() {
 			for (int y = y0; y <= y1; ++y) {
 				int dy = y - cy;
 				int dy2 = dy * dy;
-				uint8_t *row = &fog[(size_t)y * (size_t)w];
+				uint8_t *row = &next_fog[(size_t)y * (size_t)w];
 				for (int x = x0; x <= x1; ++x) {
 					int dx = x - cx;
 					if (dx * dx + dy2 <= r2)
@@ -180,13 +193,20 @@ void UICache::update_fog() {
 	// Fast FNV-1a hash of fog grid (sampled every 2 tiles) to detect minimap updates cheaply.
 	uint64_t h = 1469598103934665603ULL;
 	for (size_t i = 0; i < n; i += 2) {
-		h ^= (uint64_t)fog[i];
+		h ^= (uint64_t)next_fog[i];
 		h *= 1099511628211ULL;
 	}
-	fog_hash = h ? h : 1ULL;
+	{
+		std::lock_guard<std::mutex> lk(m_fog);
+		fog.swap(next_fog);
+		fog_w = t.w;
+		fog_h = t.h;
+		fog_hash = h ? h : 1ULL;
+	}
 }
 
 uint8_t UICache::tile_fog(int x, int y) const noexcept {
+	std::lock_guard<std::mutex> lk(m_fog);
 	if (fog.empty() || !fog_w || !fog_h)
 		return 2;
 	int cx = std::clamp(x, 0, (int)fog_w - 1);
@@ -197,6 +217,11 @@ uint8_t UICache::tile_fog(int x, int y) const noexcept {
 static void rebuild_minimap_tex(Terrain &t, const std::vector<uint8_t> &fog, unsigned &tex_id, unsigned &cached_w, unsigned &cached_h, unsigned &cached_seed) {
 	if (!t.w || !t.h)
 		return;
+	if (tex_id && (cached_w != t.w || cached_h != t.h || cached_seed != t.seed)) {
+		GLuint old = (GLuint)tex_id;
+		glDeleteTextures(1, &old);
+		tex_id = 0;
+	}
 	if (!tex_id) {
 		GLuint id = 0;
 		glGenTextures(1, &id);
@@ -294,20 +319,35 @@ bool UICache::minimap_right_input() {
 	if (!mm_to_tile(io.MousePos.x, io.MousePos.y, (float)e->gv.t.w, (float)e->gv.t.h, cx, cy, hw, hh, tx, ty))
 		return false;
 
+	if (!e->client)
+		return true;
 	unsigned gx = (unsigned)std::clamp((int)tx, 0, (int)e->gv.t.w - 1);
 	unsigned gy = (unsigned)std::clamp((int)ty, 0, (int)e->gv.t.h - 1);
+	bool moved = false;
 	for (IdPoolRef ref : selected) {
 		Entity *ent = e->gv.try_get(ref);
 		if (!ent || ent->playerid != player_index() || is_building(ent->type))
 			continue;
 		e->client->entity_move(ent->ref, gx, gy);
+		moved = true;
 	}
+	if (moved)
+		play_sfx(SfxId::hud_click);
 	return true;
 }
 
 void UICache::show_minimap(float menubar_left, float top, float menubar_w, float menubar_h) {
 	Terrain &t = e->gv.t;
-	if (!t.w || !t.h || !bkg || !vp)
+	if (!t.w || !t.h) {
+		if (minimap_tex) {
+			GLuint old = (GLuint)minimap_tex;
+			glDeleteTextures(1, &old);
+			minimap_tex = 0;
+			minimap_w = minimap_h = minimap_seed = 0;
+		}
+		return;
+	}
+	if (!bkg || !vp)
 		return;
 
 	const double now = ImGui::GetTime();
@@ -414,10 +454,11 @@ void UICache::show_minimap(float menubar_left, float top, float menubar_w, float
 		};
 		float vhw = vp->WorkSize.x * 0.5f;
 		float vhh = (vp->WorkSize.y - menubar_h) * 0.5f;
-		ImVec2 c0 = cam_to_mm(e->cam_x - vhw, e->cam_y - vhh);
-		ImVec2 c1 = cam_to_mm(e->cam_x + vhw, e->cam_y - vhh);
-		ImVec2 c2 = cam_to_mm(e->cam_x + vhw, e->cam_y + vhh);
-		ImVec2 c3 = cam_to_mm(e->cam_x - vhw, e->cam_y + vhh);
+		float vcy = e->cam_y - menubar_h * 0.5f;
+		ImVec2 c0 = cam_to_mm(e->cam_x - vhw, vcy - vhh);
+		ImVec2 c1 = cam_to_mm(e->cam_x + vhw, vcy - vhh);
+		ImVec2 c2 = cam_to_mm(e->cam_x + vhw, vcy + vhh);
+		ImVec2 c3 = cam_to_mm(e->cam_x - vhw, vcy + vhh);
 		bkg->AddQuad(c0, c1, c2, c3, IM_COL32(255, 255, 255, 235), 1.2f);
 	}
 

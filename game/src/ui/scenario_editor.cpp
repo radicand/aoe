@@ -67,6 +67,8 @@ void UICache::show_editor_scenario() {
 	t1 = bkg.t0 + (bkg.t1 - bkg.t0) * h / bkg.bnds.h;
 
 	lst->AddImage(e->tex1, ImVec2(menubar_left, vp->WorkPos.y), ImVec2(menubar_right, vp->WorkPos.y + h * scale), ImVec2(bkg.s0, bkg.t0), ImVec2(bkg.s1, t1));
+	gmb_top = { (int)menubar_left, (int)vp->WorkPos.y, (int)(menubar_right - menubar_left), (int)(h * scale) };
+	hud_overlay_rects.clear();
 
 	h = 143.0f;
 	float t0 = bkg.t0 + (bkg.t1 - bkg.t0) * (bkg.bnds.h - h) / bkg.bnds.h;
@@ -75,6 +77,7 @@ void UICache::show_editor_scenario() {
 	float menubar2_bottom = vp->WorkPos.y + vp->WorkSize.y;
 
 	lst->AddImage(e->tex1, ImVec2(menubar_left, menubar2_top), ImVec2(menubar_right, menubar2_bottom), ImVec2(bkg.s0, t0), ImVec2(bkg.s1, bkg.t1));
+	gmb_bottom = { (int)menubar_left, (int)menubar2_top, (int)(menubar_right - menubar_left), (int)(menubar2_bottom - menubar2_top) };
 
 	// draw buttons
 	BackgroundColors col;
@@ -130,6 +133,7 @@ void UICache::show_editor_scenario() {
 				scn_edit.load(scn);
 			} catch (io::BadScenarioError &e) {
 				scn_edit.load(path.c_str());
+				set_scn(scn);
 			}
 			e->cam_reset();
 		} catch (std::runtime_error &e) {
@@ -151,8 +155,8 @@ void UICache::show_editor_scenario() {
 	}
 
 	if (!scn.data.empty()) {
+		static bool show_hex = false;
 		FontGuard fg(NULL);
-		mem.DrawWindow("raw filedata", scn.data.data(), scn.data.size());
 
 		Frame f;
 
@@ -178,6 +182,15 @@ void UICache::show_editor_scenario() {
 
 			f.str("Instructions:");
 			ImGui::TextWrapped("%s", scn.instructions.c_str());
+
+			if (f.btn(show_hex ? "Hide Raw Hex Dump" : "Raw Hex Dump"))
+				show_hex = !show_hex;
+		}
+
+		if (show_hex) {
+			if (ImGui::Begin("raw filedata", &show_hex, ImGuiWindowFlags_NoScrollbar))
+				mem.DrawContents(scn.data.data(), scn.data.size());
+			ImGui::End();
 		}
 	}
 

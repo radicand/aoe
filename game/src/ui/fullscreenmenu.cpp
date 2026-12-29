@@ -77,17 +77,24 @@ static inline bool PointInMenuButton(const MenuButton *btn, int mx, int my)
 	return PointInFRect(pt, btn->bnds);
 }
 
+static inline bool is_interactive(const MenuButton &btn) noexcept
+{
+	return !(btn.state & ((unsigned)MenuButtonState::hidden | (unsigned)MenuButtonState::disabled));
+}
+
 void FullscreenMenu::mouse_down(int mx, int my, Audio &sfx) {
 	if (selecting != SelectMode::wait)
 		return;
 
 	// special button that cannot be selected using keyboard navigation
-	if (PointInMenuButton(&quitButton, mx, my) && !quitButton.is_hidden()) {
+	if (PointInMenuButton(&quitButton, mx, my) && is_interactive(quitButton)) {
 		quitButton.activate();
 		selecting = SelectMode::mouse;
 		sfx.play_sfx(SfxId::ui_click);
 		return;
 	}
+
+	bool any_activated = false;
 
 	for (unsigned j = 0; j < ogCount; ++j) {
 		OrthogonalGroup &og = orthogonal[j];
@@ -96,7 +103,8 @@ void FullscreenMenu::mouse_down(int mx, int my, Audio &sfx) {
 		for (unsigned i = 0; i < og.buttonCount; ++i) {
 			MenuButton &btn = og.buttons[i];
 
-			if (!og.activated && !btn.is_hidden() && PointInMenuButton(&btn, mx, my)) {
+			if (!any_activated && is_interactive(btn) && PointInMenuButton(&btn, mx, my)) {
+				any_activated = true;
 				og.activated = true; // only one button can be activated
 				btn.activate();
 				og.selected = i;
@@ -107,11 +115,13 @@ void FullscreenMenu::mouse_down(int mx, int my, Audio &sfx) {
 				btn.deactivate();
 			}
 		}
+	}
 
-		if (!og.activated) {
+	if (!any_activated && ogIndex < ogCount) {
+		OrthogonalGroup &og = orthogonal[ogIndex];
+		if (og.selected < og.buttonCount)
 			og.buttons[og.selected].select();
-			selecting = SelectMode::mouse;
-		}
+		selecting = SelectMode::mouse;
 	}
 }
 
@@ -126,7 +136,7 @@ void FullscreenMenu::mouse_up(int mx, int my) {
 	OrthogonalGroup &og = orthogonal[ogIndex];
 
 	// special button that cannot be selected using keyboard navigation
-	if (PointInMenuButton(&quitButton, mx, my) && !quitButton.is_hidden() && (quitButton.state & mactive))
+	if (PointInMenuButton(&quitButton, mx, my) && is_interactive(quitButton) && (quitButton.state & mactive))
 		throw 0;
 
 	quitButton.state &= ~mactive;
@@ -137,7 +147,7 @@ void FullscreenMenu::mouse_up(int mx, int my) {
 	MenuButton *btn = &og.buttons[og.selected];
 	og.activated = false;
 
-	if (PointInMenuButton(btn, mx, my) && !btn->is_hidden()) {
+	if (PointInMenuButton(btn, mx, my) && is_interactive(*btn)) {
 		btn->state = (btn->state | mselected) & ~mactive;
 		og.fnActivate(og.selected);
 	} else {
@@ -162,8 +172,12 @@ void FullscreenMenu::key_down(GameKey key, Audio &sfx) {
 		return;
 
 	OrthogonalGroup &og = orthogonal[ogIndex];
+	if (og.buttonCount == 0)
+		return;
 
 	if (key == GameKey::ui_back || key == GameKey::ui_select) {
+		if (key == GameKey::ui_select && (og.selected >= og.buttonCount || !is_interactive(og.buttons[og.selected])))
+			return;
 		selecting = SelectMode::keyboard;
 		sfx.play_sfx(SfxId::ui_click);
 
@@ -174,6 +188,7 @@ void FullscreenMenu::key_down(GameKey key, Audio &sfx) {
 	}
 
 	unsigned old = og.selected;
+	unsigned next = og.selected;
 
 	if (key == GameKey::ui_tabulate) {
 		if (ogCount > 1) {
@@ -181,11 +196,33 @@ void FullscreenMenu::key_down(GameKey key, Audio &sfx) {
 			return;
 		}
 
-		inc(og.selected, og.buttonCount - 1);
+		for (unsigned step = 0; step < og.buttonCount; ++step) {
+			inc(next, og.buttonCount - 1);
+			if (is_interactive(og.buttons[next])) {
+				og.selected = next;
+				break;
+			}
+		}
 	} else if (key == GameKey::ui_prev) {
-		dec(og.selected);
+		for (unsigned step = 0; step < og.buttonCount; ++step) {
+			if (next == 0)
+				break;
+			dec(next);
+			if (is_interactive(og.buttons[next])) {
+				og.selected = next;
+				break;
+			}
+		}
 	} else if (key == GameKey::ui_next) {
-		inc_to(og.selected, og.buttonCount - 1);
+		for (unsigned step = 0; step < og.buttonCount; ++step) {
+			if (next + 1 >= og.buttonCount)
+				break;
+			inc_to(next, og.buttonCount - 1);
+			if (is_interactive(og.buttons[next])) {
+				og.selected = next;
+				break;
+			}
+		}
 	} else if (og.fnCustom) {
 		og.fnCustom(key);
 	}

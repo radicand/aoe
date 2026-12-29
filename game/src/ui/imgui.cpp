@@ -43,49 +43,32 @@ static int input_text_resize(ImGuiInputTextCallbackData *data)
 bool InputText(const char *label, std::string &buf, ImGuiInputTextFlags flags)
 {
 	/*
-	 * ImGui assumes the buffer is '\0' terminated. This is really annoying,
-	 * as we have to add one to prevent ImGui messing with our string, and we
-	 * have to remove it after our InputText call as we want a proper C++ string.
+	 * ImGui assumes the buffer is '\0' terminated and non-empty (buf_size >= 1).
+	 * Append a NUL terminator for the call, then trim back to the first NUL so
+	 * embedded or trailing NULs never leak into the C++ string.
 	 */
-
-	// make imgui happy
-	if (!buf.empty() && buf.back() != '\0')
-		buf.push_back('\0');
+	buf.push_back('\0');
 
 	bool v = InputText(label, buf.data(), buf.size(), flags | ImGuiInputTextFlags_CallbackResize, input_text_resize, &buf);
 
-	// revert imgui mess
-	if (!buf.empty() && buf.back() == '\0')
-		buf.pop_back();
-
-	if (v) {
-		size_t pos = buf.find_last_of('\0');
-		if (pos != std::string::npos)
-			buf.erase(pos);
-	}
+	size_t nul = buf.find('\0');
+	if (nul != std::string::npos)
+		buf.resize(nul);
 
 	return v;
 }
 
 bool InputTextMultiline(const char *label, std::string &buf, const ImVec2 &size, ImGuiInputTextFlags flags)
 {
-	// make imgui happy
-	if (!buf.empty() && buf.back() != '\0')
-		buf.push_back('\0');
+	buf.push_back('\0');
 
 	bool v = InputTextMultiline(label, buf.data(), buf.size(), size, flags | ImGuiInputTextFlags_CallbackResize, input_text_resize, &buf);
 
-	// revert imgui mess
-	if (!buf.empty() && buf.back() == '\0')
-		buf.pop_back();
+	size_t nul = buf.find('\0');
+	if (nul != std::string::npos)
+		buf.resize(nul);
 
-	if (v) {
-		size_t pos = buf.find_last_of('\0');
-		if (pos != std::string::npos)
-			buf.erase(pos);
-	}
-
-	return false;
+	return v;
 }
 
 /* Wrapper to get combo elements from c++ vector<string>. */

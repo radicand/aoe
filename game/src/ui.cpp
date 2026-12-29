@@ -471,30 +471,52 @@ void UICache::game_mouse_process() {
 
 	ImGuiIO &io = ImGui::GetIO();
 
-	if (io.WantCaptureMouse)
+	if (io.WantCaptureMouse) {
+		hovered = invalid_ref;
+		drag_preview.clear();
 		return;
+	}
 
 	mouse_left_process();
 	mouse_right_process();
+	update_hover_and_preview();
 }
 
 void UICache::collect(std::vector<IdPoolRef> &dst, const SDL_Rect &area, bool filter) {
 	dst.clear();
 
-	// click
 	std::vector<std::pair<float, size_t>> selected;
+	const float ax0 = (float)area.x;
+	const float ay0 = (float)area.y;
+	const float ax1 = (float)(area.x + area.w);
+	const float ay1 = (float)(area.y + area.h);
 
-	// first pass to filter all rectangles
+	// Match entities whose core sprite rect or ground position intersects the drag area.
 	for (size_t i = 0; i < entities.size(); ++i) {
 		VisualEntity &v = entities[i];
+		if (Entity *ent = e->gv.try_get(v.ref); ent && is_stump(ent->type))
+			continue;
 
-		float mid_x = v.x + v.w * 0.5f, mid_y = v.y + v.h * 0.5f;
+		float ix = v.w * 0.15f;
+		float iy = v.h * 0.15f;
+		float vx0 = v.x + ix, vy0 = v.y + iy;
+		float vx1 = v.x + v.w - ix, vy1 = v.y + v.h - iy;
+		bool hit = (vx1 >= ax0 && vx0 <= ax1 && vy1 >= ay0 && vy0 <= ay1);
 
-		if (mid_x >= area.x && mid_x < area.x + area.w && mid_y >= area.y && mid_y < area.y + area.h)
+		if (!hit) {
+			if (Entity *ent = e->gv.try_get(v.ref)) {
+				int gx = std::clamp((int)ent->x, 0, (int)e->gv.t.w - 1);
+				int gy = std::clamp((int)ent->y, 0, (int)e->gv.t.h - 1);
+				uint8_t h = e->gv.t.h_at(gx, gy);
+				ImVec2 pos = is_building(ent->type) ? building_pos(ent->type, ent->x, ent->y) : e->mappos(ent->x, ent->y, left, top, h);
+				hit = (pos.x >= ax0 && pos.x <= ax1 && pos.y >= ay0 && pos.y <= ay1);
+			}
+		}
+
+		if (hit)
 			selected.emplace_back(v.z, i);
 	}
 
-	Assets &a = *e->assets.get();
 	std::set<IdPoolRef> refs;
 
 	// second pass to remove duplicates
@@ -513,8 +535,6 @@ void UICache::collect(std::vector<IdPoolRef> &dst, const SDL_Rect &area, bool fi
 	// sort on Z-order. NOTE: order is flipped compared to drawing
 	std::sort(selected.begin(), selected.end(), [](const auto &lhs, const auto &rhs) { return lhs.first > rhs.first; });
 
-	//printf("selected: %llu\n", (unsigned long long)selected.size());
-
 	// store entities and filter invalid and dead ones
 	for (auto kv : selected) {
 		VisualEntity &v = entities[kv.second];
@@ -529,148 +549,378 @@ void UICache::collect(std::vector<IdPoolRef> &dst, const SDL_Rect &area, bool fi
 	}
 }
 
+static bool sprite_mask_hit(const VisualEntity &v, const gfx::ImageRef &r, float off_x, float off_y, int margin) {
+	if (off_x < v.x - margin || off_x >= v.x + v.w + margin || off_y < v.y - margin || off_y >= v.y + v.h + margin)
+		return false;
+
+	if (r.mask.empty())
+		return true;
+
+	int iy = (int)std::floor(off_y - v.y);
+	int ix = (int)std::floor(off_x - v.x);
+	int y0 = std::max(0, iy - margin);
+	int y1 = std::min((int)r.mask.size() - 1, iy + margin);
+
+	for (int y = y0; y <= y1; ++y) {
+		auto row = r.mask.at((size_t)y);
+		if (row.second <= row.first)
+			continue;
+		int rx0 = v.xflip ? (v.w - row.second) : row.first;
+		int rx1 = v.xflip ? (v.w - row.first) : row.second;
+		if (ix >= rx0 - margin && ix < rx1 + margin)
+			return true;
+	}
+	return false;
+}
+
+static bool point_in_diamond(float px, float py, const ImVec2 &tl, const ImVec2 &tb, const ImVec2 &tr, const ImVec2 &tt) {
+	float cx = (tl.x + tr.x) * 0.5f;
+	float cy = (tt.y + tb.y) * 0.5f;
+	float hw = std::max(1.0f, std::fabs(tr.x - tl.x) * 0.5f);
+	float hh = std::max(1.0f, std::fabs(tb.y - tt.y) * 0.5f);
+	return std::fabs(px - cx) / hw + std::fabs(py - cy) / hh <= 1.0f;
+}
+
 void UICache::collect(std::vector<IdPoolRef> &dst, float off_x, float off_y, bool filter) {
 	dst.clear();
 
-	// click
-	std::vector<std::pair<float, size_t>> selected;
-
-	// first pass to filter all rectangles (with generous padding on resources/fish/trees)
-	for (size_t i = 0; i < entities.size(); ++i) {
-		VisualEntity &v = entities[i];
-		float pad = 0.0f;
-		if (Entity *ent = e->gv.try_get(v.ref); ent && (is_resource(ent->type) || is_fish(ent->type) || is_tree(ent->type) || ent->is_harvestable_carcass()))
-			pad = 10.0f;
-
-		if (off_x >= v.x - pad && off_x < v.x + v.w + pad && off_y >= v.y - pad && off_y < v.y + v.h + pad)
-			selected.emplace_back(v.z, i);
-	}
+	struct HitCandidate {
+		int tier;     // 0 = direct sprite hit, 1 = building footprint hit, 2 = generous proximity fallback
+		float z;      // frontmost first for tier 0/1
+		float dist2;  // closest first for tier 2
+		float depth;  // isometric front-to-back tie-breaker (ent.x + ent.y)
+		IdPoolRef ref;
+	};
 
 	Assets &a = *e->assets.get();
-	std::set<IdPoolRef> refs;
+	std::map<IdPoolRef, HitCandidate> best;
 
-	// second pass to filter by silhouttes and to remove duplicates
-	for (auto it = selected.begin(); it != selected.end();) {
-		VisualEntity &v = entities[it->second];
-
-		int y = (int)(off_y - v.y);
-
-		const gfx::ImageRef &r = a.at(v.imgref);
-
-		// Rectangular sprites intentionally clear `mask`; also allow bounding-box clicks on resources/fish/trees.
-		Entity *ent = e->gv.try_get(v.ref);
-		bool skip_mask = r.mask.empty() || (ent && (is_resource(ent->type) || is_fish(ent->type) || is_tree(ent->type) || ent->is_harvestable_carcass()));
-		if (!skip_mask) {
-			// ignore if out of range
-			if (y < 0 || y >= (int)r.mask.size()) {
-				it = selected.erase(it);
-				continue;
-			}
-
-			auto row = r.mask.at(y);
-			int x = (int)(off_x - v.x);
-
-			// ignore if point not on line
-			if (v.xflip) {
-				if (x < v.w - row.second || x >= v.w - row.first) {
-					it = selected.erase(it);
-					continue;
-				}
-			} else if (x < row.first || x >= row.second) {
-				it = selected.erase(it);
-				continue;
-			}
+	auto consider = [&](IdPoolRef ref, int tier, float z, float dist2, float depth) {
+		auto it = best.find(ref);
+		if (it == best.end()) {
+			best.emplace(ref, HitCandidate{tier, z, dist2, depth, ref});
+			return;
 		}
+		HitCandidate &cur = it->second;
+		bool better = false;
+		if (tier != cur.tier)
+			better = tier < cur.tier;
+		else if (tier < 2)
+			better = (z != cur.z) ? (z > cur.z) : (depth > cur.depth);
+		else
+			better = (dist2 != cur.dist2) ? (dist2 < cur.dist2) : (depth > cur.depth);
+		if (better)
+			cur = HitCandidate{tier, z, dist2, depth, ref};
+	};
 
-		// ignore if already added
-		if (!refs.emplace(v.ref).second) {
-			it = selected.erase(it);
+	for (size_t i = 0; i < entities.size(); ++i) {
+		const VisualEntity &v = entities[i];
+		Entity *ent = e->gv.try_get(v.ref);
+		if (ent && is_stump(ent->type))
+			continue;
+		if (filter && (!ent || (!ent->is_alive() && !ent->is_harvestable_carcass())))
+			continue;
+
+		const float depth = ent ? (ent->x + ent->y) : v.z;
+		const gfx::ImageRef &r = a.at(v.imgref);
+		bool is_res = ent && (is_resource(ent->type) || is_fish(ent->type) || is_tree(ent->type) || ent->is_harvestable_carcass());
+		bool is_bld = ent && is_building(ent->type);
+
+		int mask_margin = is_res ? 5 : 3;
+		if (sprite_mask_hit(v, r, off_x, off_y, mask_margin)) {
+			consider(v.ref, 0, v.z, 0.0f, depth);
 			continue;
 		}
 
-		++it;
-	}
+		// Buildings with open courtyards (e.g. Town Center, Farms) should also be clickable anywhere on their footprint.
+		if (is_bld) {
+			int ix = (int)ent->x, iy = (int)ent->y;
+			uint8_t h = e->gv.t.h_at((unsigned)std::clamp(ix, 0, (int)e->gv.t.w - 1), (unsigned)std::clamp(iy, 0, (int)e->gv.t.h - 1));
+			int span = std::max(1, (int)entity_info.at((unsigned)ent->type).size);
+			int bx = ix - span / 2, by = iy - span / 2;
+			ImVec2 tl(e->mappos(bx, by, left, top, h));
+			ImVec2 tb(e->mappos(bx + span, by, left, top, h));
+			ImVec2 tr(e->mappos(bx + span, by + span, left, top, h));
+			ImVec2 tt(e->mappos(bx, by + span, left, top, h));
+			if (point_in_diamond(off_x, off_y, tl, tb, tr, tt)) {
+				consider(v.ref, 1, v.z, 0.0f, depth);
+				continue;
+			}
+		}
 
-	// sort on Z-order. NOTE: order is flipped compared to drawing
-	std::sort(selected.begin(), selected.end(), [](const auto &lhs, const auto &rhs) { return lhs.first > rhs.first; });
-
-	//printf("selected: %llu\n", (unsigned long long)selected.size());
-
-	// store entities and filter invalid and dead ones
-	for (auto kv : selected) {
-		VisualEntity &v = entities[kv.second];
-
-		if (filter) {
-			Entity *ent = e->gv.try_get(v.ref);
-			if (ent && (ent->is_alive() || ent->is_harvestable_carcass()))
-				dst.emplace_back(v.ref);
-		} else {
-			dst.emplace_back(v.ref);
+		// Generous proximity fallback so slightly off-pixel clicks near thin units/resources still work effortlessly.
+		float pad = is_bld ? 8.0f : 12.0f;
+		if (off_x >= v.x - pad && off_x < v.x + v.w + pad && off_y >= v.y - pad && off_y < v.y + v.h + pad) {
+			float cx = v.x + v.w * 0.5f;
+			float cy = v.y + v.h * 0.5f;
+			float dx = off_x - cx, dy = off_y - cy;
+			consider(v.ref, 2, v.z, dx * dx + dy * dy, depth);
 		}
 	}
+
+	std::vector<HitCandidate> hits;
+	hits.reserve(best.size());
+	for (auto &kv : best)
+		hits.push_back(kv.second);
+
+	std::sort(hits.begin(), hits.end(), [](const HitCandidate &lhs, const HitCandidate &rhs) {
+		if (lhs.tier != rhs.tier)
+			return lhs.tier < rhs.tier;
+		if (lhs.tier < 2) {
+			if (lhs.z != rhs.z)
+				return lhs.z > rhs.z;
+			if (lhs.depth != rhs.depth)
+				return lhs.depth > rhs.depth;
+			return lhs.ref < rhs.ref;
+		}
+		if (lhs.dist2 != rhs.dist2)
+			return lhs.dist2 < rhs.dist2;
+		if (lhs.depth != rhs.depth)
+			return lhs.depth > rhs.depth;
+		return lhs.ref < rhs.ref;
+	});
+
+	for (const HitCandidate &h : hits)
+		dst.emplace_back(h.ref);
 }
 
-const gfx::ImageRef &UICache::imgtile(uint8_t id) {
+const gfx::ImageRef &UICache::imgtile(uint16_t id) {
 	TileType type = Terrain::tile_type(id);
 	unsigned subimage = Terrain::tile_img(id);
+	if (Terrain::tile_hasoverlay(id) && (subimage & 0x1e00u)) {
+		type = Terrain::tile_base(id);
+		subimage &= ~0x1e00u;
+	}
 
 	Assets &a = *e->assets.get();
-	return a.at(t_imgs.at((unsigned)type).imgs.at(subimage));
+	unsigned tidx = (unsigned)type;
+	if (tidx >= t_imgs.size() || t_imgs[tidx].imgs.empty())
+		tidx = 0;
+	const auto &imgs = t_imgs[tidx].imgs;
+	if (subimage >= imgs.size())
+		subimage = 0;
+	return a.at(imgs[subimage]);
 }
+
+namespace {
+
+struct SilhouetteShader {
+	GLuint prog = 0;
+	GLint u_proj = -1;
+	GLint u_tex = -1;
+	bool init_tried = false;
+
+	bool ensure() {
+		if (prog)
+			return true;
+		if (init_tried)
+			return false;
+		init_tried = true;
+
+		static const char *vs_src =
+			"#version 330 core\n"
+			"layout (location = 0) in vec2 Position;\n"
+			"layout (location = 1) in vec2 UV;\n"
+			"layout (location = 2) in vec4 Color;\n"
+			"uniform mat4 ProjMtx;\n"
+			"out vec2 Frag_UV;\n"
+			"out vec4 Frag_Color;\n"
+			"void main() {\n"
+			"    Frag_UV = UV;\n"
+			"    Frag_Color = Color;\n"
+			"    gl_Position = ProjMtx * vec4(Position.xy, 0.0, 1.0);\n"
+			"}\n";
+
+		static const char *fs_src =
+			"#version 330 core\n"
+			"in vec2 Frag_UV;\n"
+			"in vec4 Frag_Color;\n"
+			"uniform sampler2D Texture;\n"
+			"out vec4 Out_Color;\n"
+			"void main() {\n"
+			"    float a = smoothstep(0.45, 0.75, texture(Texture, Frag_UV.st).a);\n"
+			"    Out_Color = vec4(Frag_Color.rgb, a * Frag_Color.a);\n"
+			"}\n";
+
+		GLuint vs = glCreateShader(GL_VERTEX_SHADER);
+		glShaderSource(vs, 1, &vs_src, nullptr);
+		glCompileShader(vs);
+		GLint ok = 0;
+		glGetShaderiv(vs, GL_COMPILE_STATUS, &ok);
+		if (!ok) {
+			glDeleteShader(vs);
+			return false;
+		}
+
+		GLuint fs = glCreateShader(GL_FRAGMENT_SHADER);
+		glShaderSource(fs, 1, &fs_src, nullptr);
+		glCompileShader(fs);
+		glGetShaderiv(fs, GL_COMPILE_STATUS, &ok);
+		if (!ok) {
+			glDeleteShader(vs);
+			glDeleteShader(fs);
+			return false;
+		}
+
+		prog = glCreateProgram();
+		glAttachShader(prog, vs);
+		glAttachShader(prog, fs);
+		glLinkProgram(prog);
+		glDeleteShader(vs);
+		glDeleteShader(fs);
+
+		glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+		if (!ok) {
+			glDeleteProgram(prog);
+			prog = 0;
+			return false;
+		}
+
+		u_proj = glGetUniformLocation(prog, "ProjMtx");
+		u_tex = glGetUniformLocation(prog, "Texture");
+		return true;
+	}
+};
+
+SilhouetteShader g_sil_shader;
+
+void silhouette_draw_cb(const ImDrawList*, const ImDrawCmd *cmd) {
+	if (!g_sil_shader.ensure())
+		return;
+	ImDrawData *dd = ImGui::GetDrawData();
+	if (!dd)
+		return;
+
+	float L = dd->DisplayPos.x;
+	float R = dd->DisplayPos.x + dd->DisplaySize.x;
+	float T = dd->DisplayPos.y;
+	float B = dd->DisplayPos.y + dd->DisplaySize.y;
+	const float ortho[4][4] = {
+		{ 2.0f / (R - L),     0.0f,               0.0f, 0.0f },
+		{ 0.0f,               2.0f / (T - B),     0.0f, 0.0f },
+		{ 0.0f,               0.0f,              -1.0f, 0.0f },
+		{ (R + L) / (L - R),  (T + B) / (B - T),  0.0f, 1.0f },
+	};
+
+	glUseProgram(g_sil_shader.prog);
+	glUniform1i(g_sil_shader.u_tex, 0);
+	glUniformMatrix4fv(g_sil_shader.u_proj, 1, GL_FALSE, &ortho[0][0]);
+
+	glEnableVertexAttribArray(0);
+	glEnableVertexAttribArray(1);
+	glEnableVertexAttribArray(2);
+	glVertexAttribPointer(0, 2, GL_FLOAT,         GL_FALSE, sizeof(ImDrawVert), (const GLvoid*)offsetof(ImDrawVert, pos));
+	glVertexAttribPointer(1, 2, GL_FLOAT,         GL_FALSE, sizeof(ImDrawVert), (const GLvoid*)offsetof(ImDrawVert, uv));
+	glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE,  sizeof(ImDrawVert), (const GLvoid*)offsetof(ImDrawVert, col));
+
+	bool additive = (cmd->UserCallbackData != nullptr);
+	if (additive) {
+		glBlendEquation(GL_FUNC_ADD);
+		glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+	} else {
+		glBlendEquation(GL_FUNC_ADD);
+		glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	}
+}
+
+} // namespace
 
 void UICache::show_selections() {
 	ZoneScoped;
 
-	ImGuiViewport *vp = ImGui::GetMainViewport();
 	ImDrawList *lst = ImGui::GetBackgroundDrawList();
 
+	// Compute visual top-center bounds for selected entities so HP bars sit cleanly above sprites,
+	// and draw a subtle x-ray silhouette for selected units occluded behind trees or buildings.
+	std::map<IdPoolRef, ImVec2> top_anchor;
+	std::map<IdPoolRef, float> sprite_w;
+	if (!selected.empty()) {
+		std::set<IdPoolRef> sel_set(selected.begin(), selected.end());
+		static const float kGhostDirs[4][2] = {
+			{ 1.25f, 0.0f }, { -1.25f, 0.0f }, { 0.0f, 1.25f }, { 0.0f, -1.25f }
+		};
+
+		for (size_t i = 0; i < entities.size(); ++i) {
+			const VisualEntity &v = entities[i];
+			if (!sel_set.count(v.ref))
+				continue;
+
+			float cx = v.x + v.w * 0.5f;
+			float top_y = v.y;
+			auto it = top_anchor.find(v.ref);
+			if (it == top_anchor.end()) {
+				top_anchor[v.ref] = ImVec2(cx, top_y);
+				sprite_w[v.ref] = (float)v.w;
+			} else {
+				it->second.y = std::min(it->second.y, top_y);
+				sprite_w[v.ref] = std::max(sprite_w[v.ref], (float)v.w);
+			}
+
+			// If a selected mobile unit is behind a tree or building, draw a subtle x-ray silhouette through it.
+			Entity *ent = e->gv.try_get(v.ref);
+			if (ent && ent->is_alive() && !is_building(ent->type) && !is_resource(ent->type)) {
+				bool occluded = false;
+				for (size_t j = i + 1; j < entities.size(); ++j) {
+					const VisualEntity &o = entities[j];
+					if (o.ref == v.ref)
+						continue;
+					if (o.x < v.x + v.w && o.x + o.w > v.x && o.y < v.y + v.h && o.y + o.h > v.y) {
+						Entity *oent = e->gv.try_get(o.ref);
+						if (oent && (is_tree(oent->type) || is_building(oent->type))) {
+							occluded = true;
+							break;
+						}
+					}
+				}
+				if (occluded) {
+					lst->AddCallback(silhouette_draw_cb, nullptr);
+					for (int d = 0; d < 4; ++d) {
+						lst->AddImage(e->tex1,
+							ImVec2(v.x + kGhostDirs[d][0], v.y + kGhostDirs[d][1]),
+							ImVec2(v.x + v.w + kGhostDirs[d][0], v.y + v.h + kGhostDirs[d][1]),
+							ImVec2(v.s0, v.t0), ImVec2(v.s1, v.t1), IM_COL32(255, 244, 165, 95));
+					}
+					lst->AddImage(e->tex1, ImVec2(v.x, v.y), ImVec2(v.x + v.w, v.y + v.h),
+						ImVec2(v.s0, v.t0), ImVec2(v.s1, v.t1), IM_COL32(255, 248, 195, 55));
+					lst->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
+				}
+			}
+		}
+	}
+
+	// Draw compact, crisp health bars above selected living units & buildings.
 	for (IdPoolRef ref : selected) {
 		Entity *ent = e->gv.try_get(ref);
-		if (!ent)
+		if (!ent || !ent->is_alive() || is_resource(ent->type) || ent->stats.maxhp == 0)
 			continue;
 
-		// determine entity (i.e. unit or building) size
-		const EntityInfo &i = entity_info.at((unsigned)ent->type);
-		float size = i.size;
+		auto it = top_anchor.find(ref);
+		if (it == top_anchor.end())
+			continue;
 
-		float x = ent->x, y = ent->y;
-		int ix = ent->x, iy = ent->y;
-		uint8_t h = e->gv.t.h_at(ix, iy);
+		float ratio = std::clamp((float)ent->stats.hp / (float)ent->stats.maxhp, 0.0f, 1.0f);
+		float bw = is_building(ent->type)
+			? std::clamp(sprite_w[ref] * 0.40f, 34.0f, 56.0f)
+			: std::clamp(sprite_w[ref] * 0.85f, 22.0f, 34.0f);
+		float bh = 4.0f;
+		float bx = std::floor(it->second.x - bw * 0.5f);
+		float by = std::floor(it->second.y - bh - 5.0f);
 
-		// outline the footprint
-		int span = std::max(1, (int)size);
-		int bx = ix - span / 2, by = iy - span / 2;
+		ImU32 fill = ratio > 0.55f ? IM_COL32(72, 224, 88, 245)
+			: (ratio > 0.25f ? IM_COL32(242, 198, 52, 245) : IM_COL32(236, 68, 56, 245));
 
-		ImVec2 tl(e->mappos(bx, by, left, top, h));
-		ImVec2 tb(e->mappos(bx + span, by, left, top, h));
-		ImVec2 tr(e->mappos(bx + span, by + span, left, top, h));
-		ImVec2 tt(e->mappos(bx, by + span, left, top, h));
-
-		if (!is_building(ent->type)) {
-			float offx = left, offy = top;
-			float box_sz = size;
-			if (is_resource(ent->type) || is_fish(ent->type) || is_tree(ent->type))
-				box_sz = std::max(box_sz, 22.0f);
-
-			tl = ImVec2(e->mappos(x, y, offx - 2 * box_sz, offy, h));
-			tb = ImVec2(e->mappos(x, y, offx, offy + box_sz, h));
-			tr = ImVec2(e->mappos(x, y, offx + 2 * box_sz, offy, h));
-			tt = ImVec2(e->mappos(x, y, offx, offy - box_sz, h));
-		}
-
-		lst->AddLine(tl, tb, IM_COL32_WHITE);
-		lst->AddLine(tb, tr, IM_COL32_WHITE);
-		lst->AddLine(tr, tt, IM_COL32(255, 255, 255, 160));
-		lst->AddLine(tt, tl, IM_COL32(255, 255, 255, 160));
+		lst->AddRectFilled(ImVec2(bx - 1.0f, by - 1.0f), ImVec2(bx + bw + 1.0f, by + bh + 1.0f), IM_COL32(12, 12, 12, 210));
+		lst->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), IM_COL32(48, 22, 20, 220));
+		if (ratio > 0.0f)
+			lst->AddRectFilled(ImVec2(bx, by), ImVec2(bx + std::max(1.0f, bw * ratio), by + bh), fill);
 	}
 
 	if (multi_select) {
 		ImGuiIO &io = ImGui::GetIO();
-
-		lst->AddRect(
-			ImVec2(std::min(start_x, io.MousePos.x), std::min(start_y, io.MousePos.y)),
-			ImVec2(std::max(start_x, io.MousePos.x), std::max(start_y, io.MousePos.y)), IM_COL32_WHITE
-		);
+		ImVec2 p0(std::min(start_x, io.MousePos.x), std::min(start_y, io.MousePos.y));
+		ImVec2 p1(std::max(start_x, io.MousePos.x), std::max(start_y, io.MousePos.y));
+		lst->AddRectFilled(p0, p1, IM_COL32(220, 248, 190, 28));
+		lst->AddRect(p0, p1, IM_COL32(246, 250, 215, 220), 0.0f, 0, 1.5f);
 	}
 }
 
@@ -693,8 +943,99 @@ void UICache::show_entities() {
 		lst->AddImage(e->tex1, ImVec2(v.x, v.y), ImVec2(v.x + v.w, v.y + v.h), ImVec2(v.s0, v.t0), ImVec2(v.s1, v.t1));
 	}
 
+	std::set<IdPoolRef> sel_set(selected.begin(), selected.end());
+	std::set<IdPoolRef> prev_set(drag_preview.begin(), drag_preview.end());
+	const unsigned me = player_index();
+
+	struct HighlightSpec {
+		ImU32 inner_col = 0;
+		ImU32 outer_col = 0;
+		ImU32 lift_col = 0;
+		float inner_r = 0.0f;
+		float outer_r = 0.0f;
+	};
+
+	auto highlight_style = [&](IdPoolRef ref, HighlightSpec &out) -> bool {
+		bool is_sel = sel_set.count(ref) != 0;
+		bool is_prev = !is_sel && prev_set.count(ref) != 0;
+		bool is_hov = !is_sel && !is_prev && (ref == hovered);
+		if (!is_sel && !is_prev && !is_hov)
+			return false;
+
+		Entity *ent = e->gv.try_get(ref);
+		bool is_res = ent && (is_resource(ent->type) || is_fish(ent->type) || is_tree(ent->type) || ent->is_harvestable_carcass());
+		bool is_bld = ent && is_building(ent->type);
+		bool is_enemy = ent && !is_res && ent->playerid != me && (ent->playerid != Player::gaia || is_predator(ent->type));
+
+		int r = 255, g = 244, b = 176; // warm white-gold for friendly
+		if (is_prev) {
+			r = 200; g = 255; b = 165; // crisp mint-gold for drag preview
+		} else if (is_enemy) {
+			r = 255; g = 104; b = 82;  // coral-red for enemy/predator
+		} else if (is_res) {
+			r = 255; g = 216; b = 96;  // warm amber for resources/trees/berries
+		}
+
+		if (is_sel) {
+			// Feathered two-ring silhouette aura: refined & crisp on units, slightly softer on detailed buildings.
+			out.inner_col = IM_COL32(r, g, b, is_bld ? 175 : 225);
+			out.outer_col = IM_COL32(r, g, b, is_bld ? 55 : 75);
+			out.lift_col  = IM_COL32(r, g, b, is_bld ? 26 : 36);
+			out.inner_r   = is_bld ? 1.25f : 1.35f;
+			out.outer_r   = is_bld ? 2.4f  : 2.5f;
+		} else if (is_prev) {
+			out.inner_col = IM_COL32(r, g, b, 195);
+			out.outer_col = IM_COL32(r, g, b, 55);
+			out.lift_col  = IM_COL32(r, g, b, 24);
+			out.inner_r   = 1.25f;
+			out.outer_r   = 2.1f;
+		} else {
+			out.inner_col = IM_COL32(r, g, b, is_bld ? 95 : 125);
+			out.outer_col = 0;
+			out.lift_col  = IM_COL32(r, g, b, 18);
+			out.inner_r   = 1.15f;
+			out.outer_r   = 0.0f;
+		}
+		return true;
+	};
+
+	static const float kDirs[8][2] = {
+		{ 1.0f,  0.0f }, { -1.0f,  0.0f }, { 0.0f,  1.0f }, {  0.0f, -1.0f },
+		{ 0.707f, 0.707f }, { -0.707f, 0.707f }, { 0.707f, -0.707f }, { -0.707f, -0.707f },
+	};
+
 	for (VisualEntity &v : entities) {
-		lst->AddImage(e->tex1, ImVec2(v.x, v.y), ImVec2(v.x + v.w, v.y + v.h), ImVec2(v.s0, v.t0), ImVec2(v.s1, v.t1));
+		HighlightSpec hs;
+		if (highlight_style(v.ref, hs)) {
+			// 1. Feathered silhouette aura around the entity's actual shape
+			lst->AddCallback(silhouette_draw_cb, nullptr);
+			if (hs.outer_col && hs.outer_r > 0.0f) {
+				for (int d = 0; d < 8; ++d) {
+					float ox = kDirs[d][0] * hs.outer_r;
+					float oy = kDirs[d][1] * hs.outer_r;
+					lst->AddImage(e->tex1, ImVec2(v.x + ox, v.y + oy), ImVec2(v.x + v.w + ox, v.y + v.h + oy),
+						ImVec2(v.s0, v.t0), ImVec2(v.s1, v.t1), hs.outer_col);
+				}
+			}
+			for (int d = 0; d < 8; ++d) {
+				float ox = kDirs[d][0] * hs.inner_r;
+				float oy = kDirs[d][1] * hs.inner_r;
+				lst->AddImage(e->tex1, ImVec2(v.x + ox, v.y + oy), ImVec2(v.x + v.w + ox, v.y + v.h + oy),
+					ImVec2(v.s0, v.t0), ImVec2(v.s1, v.t1), hs.inner_col);
+			}
+			lst->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
+
+			// 2. Normal sprite
+			lst->AddImage(e->tex1, ImVec2(v.x, v.y), ImVec2(v.x + v.w, v.y + v.h), ImVec2(v.s0, v.t0), ImVec2(v.s1, v.t1));
+
+			// 3. Subtle warm additive lift so the highlighted entity pops off the terrain
+			lst->AddCallback(silhouette_draw_cb, (void*)1);
+			lst->AddImage(e->tex1, ImVec2(v.x, v.y), ImVec2(v.x + v.w, v.y + v.h),
+				ImVec2(v.s0, v.t0), ImVec2(v.s1, v.t1), hs.lift_col);
+			lst->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
+		} else {
+			lst->AddImage(e->tex1, ImVec2(v.x, v.y), ImVec2(v.x + v.w, v.y + v.h), ImVec2(v.s0, v.t0), ImVec2(v.s1, v.t1));
+		}
 	}
 }
 
@@ -887,7 +1228,7 @@ void DrawFullscreenMenu(FullscreenMenu &mm, Audio &sfx, Assets &ass)
 
 	Frame f;
 
-	if (!f.begin(mainMenu.frameTitle, ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBackground))
+	if (!f.begin(mm.frameTitle, ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBackground))
 		return; // should never happen, but just in case
 
 	// optional: title
@@ -1180,8 +1521,8 @@ void DrawText(const SDL_Rect &bnds, const char *str, ImU32 col, TextHalign halig
 void DrawTextShadow(const SDL_Rect &bnds, const char *str, ImU32 col, TextHalign halign, bool vmiddle, int margin, ImU32 bgcol)
 {
 	SDL_Rect sh_bnds{ bnds.x - margin, bnds.y + margin, bnds.w, bnds.h };
-	DrawText(sh_bnds, str, bgcol, halign, true);
-	DrawText(bnds, str, col, halign, true);
+	DrawText(sh_bnds, str, bgcol, halign, vmiddle);
+	DrawText(bnds, str, col, halign, vmiddle);
 }
 
 }

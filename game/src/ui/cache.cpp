@@ -5,6 +5,7 @@
 #include "../world/production.hpp"
 #include "building_gfx.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 
@@ -52,8 +53,91 @@ static constexpr bool point_in_rect(float x, float y, const SDL_Rect &rect)
 	return x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h;
 }
 
+bool UICache::point_in_hud(float x, float y) const {
+	if (point_in_rect(x, y, gmb_top) || point_in_rect(x, y, gmb_bottom))
+		return true;
+	for (const SDL_Rect &r : hud_overlay_rects) {
+		if (point_in_rect(x, y, r))
+			return true;
+	}
+	return false;
+}
+
 unsigned UICache::player_index() const {
 	return e->cv.playerindex;
+}
+
+void UICache::filter_area_selection(std::vector<IdPoolRef> &refs) const {
+	// filter all non controllable entities
+	bool has_units = false, has_buildings = false;
+
+	for (auto it = refs.begin(); it != refs.end();) {
+		IdPoolRef ref = *it;
+		Entity *ent = e->gv.try_get(ref);
+
+		if (!ent || player_index() != ent->playerid) {
+			it = refs.erase(it);
+			continue;
+		}
+
+		if (is_building(ent->type))
+			has_buildings = true;
+		else if (!is_resource(ent->type))
+			has_units = true;
+
+		++it;
+	}
+
+	// prefer selecting units over buildings
+	if (has_units) {
+		for (auto it = refs.begin(); it != refs.end();) {
+			IdPoolRef ref = *it;
+			Entity *ent = e->gv.try_get(ref);
+
+			if (!ent || is_building(ent->type) || is_resource(ent->type))
+				it = refs.erase(it);
+			else
+				++it;
+		}
+	} else if (has_buildings) {
+		for (auto it = refs.begin(); it != refs.end();) {
+			IdPoolRef ref = *it;
+			Entity *ent = e->gv.try_get(ref);
+
+			if (!ent || !is_building(ent->type))
+				it = refs.erase(it);
+			else
+				++it;
+		}
+	}
+}
+
+void UICache::update_hover_and_preview() {
+	hovered = invalid_ref;
+	drag_preview.clear();
+
+	ImGuiIO &io = ImGui::GetIO();
+	if (io.WantCaptureMouse || placing >= 0)
+		return;
+
+	if (multi_select) {
+		SDL_Rect area;
+		area.x = (int)std::min(start_x, io.MousePos.x);
+		area.y = (int)std::min(start_y, io.MousePos.y);
+		area.w = (int)std::max(start_x, io.MousePos.x) - area.x;
+		area.h = (int)std::max(start_y, io.MousePos.y) - area.y;
+		collect(drag_preview, area);
+		filter_area_selection(drag_preview);
+		return;
+	}
+
+	if (point_in_hud(io.MousePos.x, io.MousePos.y))
+		return;
+
+	std::vector<IdPoolRef> hits;
+	collect(hits, io.MousePos.x, io.MousePos.y);
+	if (!hits.empty())
+		hovered = hits.front();
 }
 
 void UICache::mouse_left_process() {
@@ -61,37 +145,39 @@ void UICache::mouse_left_process() {
 
 	ImGuiIO &io = ImGui::GetIO();
 
-	bool old = btn_left;
-	btn_left = io.MouseDown[0];
+	const bool pressed = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+	const bool released = ImGui::IsMouseReleased(ImGuiMouseButton_Left);
+	const bool down = io.MouseDown[0];
+	btn_left = down;
 
-	float dx = 0, dy = 0;
-
-	if (select_started) {
-		dx = start_x - io.MousePos.x;
-		dy = start_y - io.MousePos.y;
+	if (minimap_left_input()) {
+		select_started = false;
+		multi_select = false;
+		return;
 	}
 
-	if (fabs(dx) > 3 || fabs(dy) > 3)
+	if (pressed) {
+		// ignore starting a map selection when clicking on the HUD bars or overlay badges
+		if (!point_in_hud(io.MousePos.x, io.MousePos.y)) {
+			select_started = true;
+			multi_select = false;
+			start_x = io.MousePos.x;
+			start_y = io.MousePos.y;
+		}
+	}
+
+	if (!select_started)
+		return;
+
+	// Use an 8px drag threshold so natural hand/trackpad micro-movement during a click doesn't trigger box-select.
+	float dx = io.MousePos.x - start_x;
+	float dy = io.MousePos.y - start_y;
+	if (dx * dx + dy * dy >= 64.0f)
 		multi_select = true;
 
-	if (minimap_left_input())
+	// Wait until release (also handles same-frame press+release taps cleanly).
+	if (down && !released)
 		return;
-
-	// stop if not changed
-	if (old == btn_left || io.MouseDownDuration[0] > 0.0f)
-		return;
-
-	// ignore selecting units when mouse is on bottom hud area
-	if (point_in_rect(io.MousePos.x, io.MousePos.y, gmb_bottom))
-		return;
-
-	if (io.MouseDown[0]) {
-		select_started = true;
-		multi_select = false;
-		start_x = io.MousePos.x;
-		start_y = io.MousePos.y;
-		return;
-	}
 
 	bool select_area = multi_select;
 	multi_select = select_started = false;
@@ -101,7 +187,7 @@ void UICache::mouse_left_process() {
 		if (pick_tile(io.MousePos.x, io.MousePos.y, tx, ty)) {
 			EntityType type = (EntityType)placing;
 			std::optional<Entity> worker = first_selected_worker();
-			if (worker.has_value() && placement_valid(type, tx, ty)) {
+			if (e->client && worker.has_value() && placement_valid(type, tx, ty)) {
 				pending_builders.clear();
 				for (IdPoolRef ref : selected) {
 					if (ref == worker->ref)
@@ -123,9 +209,7 @@ void UICache::mouse_left_process() {
 		return;
 	}
 
-	ImGuiViewport *vp = ImGui::GetMainViewport();
-
-	if (!select_area && (point_in_rect(io.MousePos.x, io.MousePos.y, gmb_top) || point_in_rect(io.MousePos.x, io.MousePos.y, gmb_bottom)))
+	if (!select_area && point_in_hud(io.MousePos.x, io.MousePos.y))
 		return;
 
 	build_menu = -1;
@@ -139,62 +223,15 @@ void UICache::mouse_left_process() {
 		area.h = (int)std::max(start_y, io.MousePos.y) - area.y;
 
 		collect(this->selected, area);
+		filter_area_selection(this->selected);
 	} else {
 		collect(this->selected, io.MousePos.x, io.MousePos.y);
+		if (!this->selected.empty())
+			this->selected.resize(1);
 	}
 
 	if (this->selected.empty())
 		return;
-
-	if (select_area) {
-		// filter all non controllable entities
-		bool has_units = false, has_buildings = false;
-
-		for (auto it = this->selected.begin(); it != this->selected.end();) {
-			IdPoolRef ref = *it;
-			Entity *ent = e->gv.try_get(ref);
-
-			if (!ent || player_index() != ent->playerid) {
-				it = this->selected.erase(it);
-				continue;
-			}
-
-			if (is_building(ent->type))
-				has_buildings = true;
-			else if (!is_resource(ent->type))
-				has_units = true;
-
-			++it;
-		}
-
-		// prefer selecting units over buildings
-		if (has_units) {
-			for (auto it = this->selected.begin(); it != this->selected.end();) {
-				IdPoolRef ref = *it;
-				Entity *ent = e->gv.try_get(ref);
-
-				if (is_building(ent->type))
-					it = this->selected.erase(it);
-				else
-					++it;
-			}
-		} else if (has_buildings) {
-			for (auto it = this->selected.begin(); it != this->selected.end();) {
-				IdPoolRef ref = *it;
-				Entity *ent = e->gv.try_get(ref);
-
-				if (!is_building(ent->type))
-					it = this->selected.erase(it);
-				else
-					++it;
-			}
-		}
-
-		if (this->selected.empty())
-			return;
-	} else {
-		this->selected.resize(1);
-	}
 
 	IdPoolRef ref = *this->selected.begin();
 	Entity *ent = e->gv.try_get(ref);
@@ -296,7 +333,10 @@ void UICache::mouse_right_process() {
 		return;
 	}
 
-	if (selected.empty())
+	if (point_in_hud(io.MousePos.x, io.MousePos.y))
+		return;
+
+	if (!e->client || selected.empty())
 		return;
 
 	// find visual tile
@@ -321,48 +361,66 @@ void UICache::mouse_right_process() {
 
 		if (!targets.empty()) {
 			const unsigned me = e->cv.playerindex;
-			// Prefer the first actionable target (skip friendly non-building units standing in front of a carcass/resource)
-			IdPoolRef t = targets.front();
+			bool has_priest_sel = false;
+			for (IdPoolRef r : selected) {
+				if (Entity *se = e->gv.try_get(r); se && se->playerid == me && se->type == EntityType::priest) {
+					has_priest_sel = true;
+					break;
+				}
+			}
+			// Pick the first actionable target; ignore friendly non-building units unless healing with a Priest
+			// so right-clicking onto a friendly unit group falls through to ground movement.
+			IdPoolRef t = invalid_ref;
 			for (IdPoolRef cand : targets) {
 				if (Entity *ce = e->gv.try_get(cand)) {
-					if (ce->playerid == me && !is_building(ce->type) && !is_resource(ce->type))
+					if (ce->playerid == me && !is_building(ce->type) && !is_resource(ce->type)) {
+						if (has_priest_sel && ce->is_alive() && ce->stats.hp < ce->stats.maxhp) {
+							t = cand;
+							break;
+						}
 						continue;
+					}
 					t = cand;
 					break;
 				}
 			}
 
-			if (Entity *te = e->gv.try_get(t)) {
-				bool is_atk = te->playerid != me && (te->playerid != Player::gaia || (is_fauna(te->type) && te->is_alive())) && !is_resource(te->type);
-				target_flashes.push_back({t, te->x, te->y, ImGui::GetTime(), 0.65, is_atk});
-			}
-
-			bool played_cmd = false;
-			for (IdPoolRef r : selected) {
-				Entity &ent = e->gv.get(r);
-				e->client->entity_infer(ent.ref, t);
-				if (!played_cmd && ent.playerid == me && !is_building(ent.type) && !is_resource(ent.type)) {
-					played_cmd = true;
-					if (is_worker(ent.type)) play_sfx(SfxId::villager_move);
-					else if (is_boat(ent.type)) play_sfx(SfxId::ship_move);
-					else if (ent.type == EntityType::priest) play_sfx(SfxId::priest_move);
-					else if (ent.type == EntityType::war_elephant || ent.type == EntityType::armored_elephant || ent.type == EntityType::elephant_archer) play_sfx(SfxId::elephant_move);
-					else if (ent.type >= EntityType::ballista && ent.type <= EntityType::heavy_catapult) play_sfx(SfxId::siege_move);
-					else if (ent.type == EntityType::chariot_archer || ent.type == EntityType::horse_archer || ent.type == EntityType::heavy_horse_archer || (ent.type >= EntityType::scout && ent.type <= EntityType::scythe_chariot)) play_sfx(SfxId::cavalry_move);
-					else if (ent.type >= EntityType::slinger && ent.type <= EntityType::composite_bowman) play_sfx(SfxId::archer_move);
-					else play_sfx(SfxId::military_move);
+			if (t != invalid_ref) {
+				if (Entity *te = e->gv.try_get(t)) {
+					bool is_atk = te->playerid != me && (te->playerid != Player::gaia || (is_fauna(te->type) && te->is_alive())) && !is_resource(te->type);
+					target_flashes.push_back({t, te->x, te->y, ImGui::GetTime(), 0.65, is_atk});
 				}
-			}
 
-			return;
+				bool played_cmd = false;
+				for (IdPoolRef r : selected) {
+					Entity *ent = e->gv.try_get(r);
+					if (!ent)
+						continue;
+					e->client->entity_infer(ent->ref, t);
+					if (!played_cmd && ent->playerid == me && !is_building(ent->type) && !is_resource(ent->type)) {
+						played_cmd = true;
+						if (is_worker(ent->type)) play_sfx(SfxId::villager_move);
+						else if (is_boat(ent->type)) play_sfx(SfxId::ship_move);
+						else if (ent->type == EntityType::priest) play_sfx(SfxId::priest_move);
+						else if (ent->type == EntityType::war_elephant || ent->type == EntityType::armored_elephant || ent->type == EntityType::elephant_archer) play_sfx(SfxId::elephant_move);
+						else if (ent->type >= EntityType::ballista && ent->type <= EntityType::heavy_catapult) play_sfx(SfxId::siege_move);
+						else if (ent->type == EntityType::chariot_archer || ent->type == EntityType::horse_archer || ent->type == EntityType::heavy_horse_archer || (ent->type >= EntityType::scout && ent->type <= EntityType::scythe_chariot)) play_sfx(SfxId::cavalry_move);
+						else if (ent->type >= EntityType::slinger && ent->type <= EntityType::composite_bowman) play_sfx(SfxId::archer_move);
+						else play_sfx(SfxId::military_move);
+					}
+				}
+
+				return;
+			}
 		}
 	}
 
-	// no entities found to interact with, search tiles
-	for (VisualTile &vt : display_area) {
+	// no entities found to interact with, search tiles front-to-back
+	for (auto it = display_area.rbegin(); it != display_area.rend(); ++it) {
+		VisualTile &vt = *it;
 		if (mx >= vt.bnds.x && mx < vt.bnds.x + vt.bnds.w && my >= vt.bnds.y && my < vt.bnds.y + vt.bnds.h) {
 			// get actual image
-			uint8_t id = gv.t.tile_at(vt.tx, vt.ty);
+			uint16_t id = gv.t.tile_at(vt.tx, vt.ty);
 			uint8_t h = gv.t.h_at(vt.tx, vt.ty);
 			if (!id) {
 				// TODO does not work yet :/
@@ -371,6 +429,8 @@ void UICache::mouse_right_process() {
 				id = 0;
 				continue;
 			}
+			if (Terrain::tile_hasoverlay(id))
+				id = Terrain::tile_id(Terrain::tile_base(id), Terrain::tile_img(id) & ~0x1e00u);
 
 			const gfx::ImageRef &r = imgtile(id);
 
@@ -418,13 +478,16 @@ void UICache::mouse_right_process() {
 }
 
 bool UICache::pick_tile(float mx, float my, int &tx, int &ty) {
-	for (VisualTile &vt : display_area) {
+	for (auto it = display_area.rbegin(); it != display_area.rend(); ++it) {
+		VisualTile &vt = *it;
 		if (mx < vt.bnds.x || mx >= vt.bnds.x + vt.bnds.w || my < vt.bnds.y || my >= vt.bnds.y + vt.bnds.h)
 			continue;
 
-		uint8_t id = e->gv.t.tile_at(vt.tx, vt.ty);
+		uint16_t id = e->gv.t.tile_at(vt.tx, vt.ty);
 		if (!id)
 			continue;
+		if (Terrain::tile_hasoverlay(id))
+			id = Terrain::tile_id(Terrain::tile_base(id), Terrain::tile_img(id) & ~0x1e00u);
 
 		const gfx::ImageRef &r = imgtile(id);
 		int y = (int)(my - vt.bnds.y);
@@ -445,11 +508,13 @@ bool UICache::pick_tile(float mx, float my, int &tx, int &ty) {
 }
 
 bool UICache::placement_valid(EntityType type, int tx, int ty) {
+	if ((unsigned)type >= entity_info.size())
+		return false;
 	if (!e->gv.t.terrain_allows_building(type, tx, ty))
 		return false;
 
-	auto pv = e->gv.players.size() > player_index() ? &e->gv.players.at(player_index()) : nullptr;
-	if (!pv || !pv->res.can_afford(entity_info.at((unsigned)type).cost))
+	auto pv = e->gv.players.size() > player_index() ? &e->gv.players[player_index()] : nullptr;
+	if (!pv || !pv->res.can_afford(civ_building_cost(pv->init.civ, type)))
 		return false;
 	bool required = true;
 	for (const BuildRule &rule : build_rules()) {
@@ -467,7 +532,12 @@ bool UICache::placement_valid(EntityType type, int tx, int ty) {
 	int x0 = tx - span / 2, y0 = ty - span / 2;
 
 	for (const Entity &other : e->gv.entities) {
-		if (!other.is_alive() || is_stump(other.type))
+		if (!other.is_alive() || is_stump(other.type) || other.type == EntityType::bird1)
+			continue;
+		if (other.playerid != player_index() && other.playerid != Player::gaia && tile_fog((int)other.x, (int)other.y) < 2)
+			continue;
+		if (other.playerid == player_index() && is_worker(other.type)
+			&& std::find(selected.begin(), selected.end(), other.ref) != selected.end())
 			continue;
 
 		int ox = (int)other.x, oy = (int)other.y;
@@ -486,10 +556,12 @@ bool UICache::placement_valid(EntityType type, int tx, int ty) {
 }
 
 void UICache::show_placement() {
-	if (placing < 0)
+	if (placing < 0 || player_index() >= e->gv.players.size())
 		return;
 
 	ImGuiIO &io = ImGui::GetIO();
+	if (point_in_hud(io.MousePos.x, io.MousePos.y))
+		return;
 	int tx = 0, ty = 0;
 	if (!pick_tile(io.MousePos.x, io.MousePos.y, tx, ty))
 		return;
@@ -499,7 +571,7 @@ void UICache::show_placement() {
 	ImVec2 tpos(building_pos(type, tx, ty));
 	ImU32 tint = placement_valid(type, tx, ty) ? IM_COL32(120, 255, 120, 180) : IM_COL32(255, 80, 80, 180);
 
-	const PlayerView &owner = e->gv.players.at(player_index());
+	const PlayerView &owner = e->gv.players[player_index()];
 	for (const BldLayer &layer : building_layers(type, owner.init.civ, owner.age, anim_seconds(), wall_facet(false, false, false, false), a.native_pack)) {
 		const ImageSet &set = a.anim_at((io::DrsId)layer.slp);
 		const gfx::ImageRef &img = a.at(set.try_at(player_index(), layer.frame < set.count() ? layer.frame : 0));
