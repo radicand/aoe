@@ -22,11 +22,13 @@ Inspired by classic ancient-era real-time strategy games (*Age of Empires* and *
 | :---: | :---: |
 | ![Stone Age Settlement](doc/images/stone_age.png) | ![Bronze Age Army](doc/images/bronze_army.png) |
 
-| Iron Age Metropolis & Colosseum Wonder | Mediterranean Coast & Quarries |
+| Iron Age Metropolis & Colossus Wonder | Mediterranean Coast & Roman Academy |
 | :---: | :---: |
-| ![Iron Age Metropolis](doc/images/gameplay.png) | ![Mediterranean Coastal City](doc/images/coastal_city.png) |
+| ![Iron Age Metropolis & Colossus Wonder](doc/images/gameplay.png) | ![Mediterranean Coast & Roman Academy](doc/images/coastal_city.png) |
 
-![Egyptian Iron Age City & Great Pyramid Wonder](doc/images/egyptian_city.png)
+| Egyptian Iron Age City & Great Pyramid Wonder | Victory & Post-Game Achievements Screen |
+| :---: | :---: |
+| ![Egyptian Iron Age City & Great Pyramid Wonder](doc/images/egyptian_city.png) | ![Victory & Post-Game Achievements Screen](doc/images/achievements.png) |
 
 ---
 
@@ -49,13 +51,14 @@ This repository began as a fork of [FolkertVanVerseveld/aoe](https://github.com/
 * **Articulated Unit Animations** — Hand-illustrated 4-frame × 5-direction sprite sheets for Villager tasks (walking, chopping wood, mining, foraging, farming, hunting, fishing, building) and combat archetypes (Clubman, Axeman, Short/Broad Swordsman, Legion, Archer, Hoplite, Cavalry, Priest), plus smooth wheel-rolling and recoil animations for siege weapons and chariots.
 * **74 Unique Technology Icons & Custom HUD** — Bespoke painted icons for every researchable technology, unit, building, and civilization UI theme.
 * **Living World & Destruction** — Seamless grass, desert, shoreline, and deep water terrain; varied stone quarries, gold outcrops, berry bushes, and forests; huntable wildlife (gazelles, lions, wild elephants, alligators) with butchered carcass states; animated fire, smoke, waving pennants, arcing siege boulders with impact bursts, and size-matched destroyed building rubble (`1×1` through `5×5`).
-* **Bundled Audio** — Original ancient-world MIDI soundtrack (`music1.mid`–`music9.mid`, `open.mid`, `won.mid`, `lost.mid`) synthesized via an embedded General MIDI SF3 SoundFont (`antiquity_gm.sf3`) with stereo hall reverb, paired with spatial CC0 foley sound effects, terrain ambience, unit voice lines, and chat taunts.
+* **Bundled Audio** — Original ancient-world MIDI soundtrack (`music1.mid`–`music9.mid`, `open.mid`, `won.mid`, `lost.mid`) synthesized via an embedded General MIDI SF3 SoundFont (`antiquity_gm.sf3`) with stereo hall reverb, paired with prioritized spatial CC0 foley sound effects, terrain ambience, unit voice lines, and chat taunts.
 
 ### Gameplay & Engine
 * **16 Civilizations** with unique civilization bonuses displayed on setup screens and applied to both players and AI.
 * **Complete Unit Roster** — Villagers, infantry lines, archers & slingers, cavalry, camel riders, chariots & scythe chariots, war & armored elephants, priests, wheeled siege (stone throwers, catapults, ballistas, helepolis), and naval units (fishing boats, transports, galleys, fire galleys, juggernauts).
-* **Skirmish, AI & Multiplayer** — Procedurally generated random maps, fog of war, isometric minimap, computer AI opponents, local/LAN & WebRTC P2P multiplayer, Wonder countdown victory, Trade Ship dock-to-dock trading, delayed siege boulders with splash damage, walkable farms, idle villager alerts, target flashes, click-to-cancel training queues, building/training hotkeys, and classic singleplayer chat cheats (press `Enter` in-game).
-* **Optional Legacy Asset Loader** — Although completely unnecessary to play, the legacy DRS/SLP loader remains intact for users who own original retail files and want to load them optionally.
+* **Skirmish, AI & Multiplayer** — Procedurally generated random maps, fog of war, isometric minimap, computer AI opponents, local/LAN & hardened WebRTC P2P multiplayer, Wonder countdown victory, Trade Ship dock-to-dock trading, delayed siege boulders with splash damage, walkable farms, melee strike follow-through, villager auto-build chaining, and classic singleplayer chat cheats (press `Enter` in-game).
+* **Polished HUD & Post-Game Achievements** — 2×5 command grid with active training/research progress bars and queue badges, click-to-cancel queues, building/training hotkeys, idle villager alert badge and `.` hotkey (select all idle villagers and cycle camera), human-owned move-to markers, quit confirmation dialogs, and a full tabbed **Achievements & Timeline** screen (Summary, Military, Economy, Religion, Technology, and Timeline graphs with player awards).
+* **Optional Legacy Asset Loader** — Although completely unnecessary to play, the bounds-checked legacy DRS/SLP/PE/scenario loader remains intact for users who own original retail files and want to load them optionally.
 
 ---
 
