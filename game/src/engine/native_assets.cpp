@@ -245,6 +245,10 @@ static bool is_magenta_key(uint8_t r, uint8_t g, uint8_t b, uint8_t a, float &lu
 }
 
 static gfx::Surface crop_subrect(SDL_Surface *src, int sx, int sy, int sw, int sh, SDL_Color tint = {255,255,255,255}) {
+	if (!src || src->w <= 0 || src->h <= 0)
+		return make_rgba(1, 1);
+	sx = std::clamp(sx, 0, src->w - 1);
+	sy = std::clamp(sy, 0, src->h - 1);
 	sw = std::max(1, std::min(sw, src->w - sx));
 	sh = std::max(1, std::min(sh, src->h - sy));
 	gfx::Surface dst = make_rgba(sw, sh);
@@ -673,8 +677,10 @@ bool NativeAssetAdapter::try_load_background(io::DrsId id, gfx::Image &out_img, 
 				int cols = spec->count("cols") ? std::max(1, std::atoi(spec->at("cols").c_str())) : 1;
 				int rows = spec->count("rows") ? std::max(1, std::atoi(spec->at("rows").c_str())) : 1;
 				int cell = spec->count("cell") ? std::max(0, std::atoi(spec->at("cell").c_str())) : 0;
-				int cw = src->w / cols, ch = src->h / rows;
-				crop = {(cell % cols) * cw, (cell / cols) * ch, cw, ch};
+				int cx = cell % cols;
+				int cy = std::min(cell / cols, rows - 1);
+				int cw = std::max(1, src->w / cols), ch = std::max(1, src->h / rows);
+				crop = {cx * cw, cy * ch, cw, ch};
 			}
 		}
 	}
@@ -712,19 +718,24 @@ static int classify_unit_anim_kind(int id_i) {
 	if (id_i == 417 || id_i == 420 || id_i == 421 || id_i == 9750 || id_i == 9760) return 0; // parked wooden siege engines stay rock-solid
 	if (id_i == 656 || id_i == 659 || id_i == 660 || id_i == 650 || id_i == 665 || id_i == 794 || id_i == 9751 || id_i == 9761) return 12; // wheeled roll (siege & chariots)
 	if (id_i == 207 || id_i == 208 || id_i == 629 || id_i == 9752 || id_i == 9762) return 13; // siege recoil fire
+	if (id_i == 679 || id_i == 684 || id_i == 9741) return 14; // pike_move
+	if (id_i == 221 || id_i == 9742) return 15; // pike_attack
+	if (id_i == 651 || id_i == 661 || id_i == 662 || id_i == 663 || id_i == 666 || id_i == 669
+		|| id_i == 789 || id_i == 790 || id_i == 9721 || id_i == 9731
+		|| id_i == 478 || id_i == 480 || id_i == 667 || id_i == 680 || id_i == 528 || id_i == 673) return 16; // gallop
+	if (id_i == 210 || id_i == 211 || id_i == 216 || id_i == 227 || id_i == 760 || id_i == 761 || id_i == 9732) return 17; // cavalry_attack
 	if (id_i == 9710 || id_i == 9720 || id_i == 9730 || id_i == 9740) return 1; // elite stand
-	if (id_i == 9711 || id_i == 9721 || id_i == 9731 || id_i == 9741) return 2; // elite move
-	if (id_i == 9712 || id_i == 9722 || id_i == 9732 || id_i == 9742) return 3; // elite attack
+	if (id_i == 9711) return 2; // elite move
+	if (id_i == 9712 || id_i == 9722) return 3; // elite attack
 	if (id_i == 9713 || id_i == 9723 || id_i == 9733 || id_i == 9743 || id_i == 9753 || id_i == 9763) return 8; // elite die
 	if (id_i == 479 || id_i == 428 || id_i == 497) return 10; // graze
-	if (id_i == 478 || id_i == 480 || id_i == 667 || id_i == 680 || id_i == 528 || id_i == 673) return 2; // move
 	if (id_i == 625 || id_i == 627) return 4; // chop
 	if (id_i == 633) return 5; // mine
 	if (id_i == 628) return 6; // build
 	if (id_i == 632) return 7; // forage
-	if ((id_i >= 650 && id_i <= 685) || id_i == 789 || id_i == 790 || id_i == 794 || id_i == 796) return 2; // move
+	if ((id_i >= 650 && id_i <= 685) || id_i == 796) return 2; // move
 	if ((id_i >= 202 && id_i <= 227) || id_i == 624 || id_i == 629 || id_i == 631 || id_i == 634
-		|| id_i == 760 || id_i == 761 || id_i == 764 || id_i == 766) return 3; // attack
+		|| id_i == 764 || id_i == 766) return 3; // attack
 	if ((id_i >= 308 && id_i <= 343) || id_i == 768 || id_i == 769 || id_i == 771 || id_i == 773) return 8; // die
 	if (id_i >= 373 && id_i <= 402 && id_i != 386 && id_i != 392) return 9; // decay
 	if ((id_i >= 412 && id_i <= 445) || id_i == 776 || id_i == 777 || id_i == 781 || id_i == 783) return 1; // stand
@@ -735,8 +746,10 @@ std::string NativeAssetAdapter::canonical_anim_key(io::DrsId id) const {
 	if (!active)
 		return {};
 	int iid = (int)id;
-	if (is_legacy_color_overlay_slp(iid) || is_wall_shadow_slp(iid))
+	if (is_legacy_color_overlay_slp(iid))
 		return "stub_1x1";
+	if (is_wall_shadow_slp(iid))
+		return "wall_shadow_3f";
 	const auto *spec = find_spec(iid, "slp");
 	if (!spec || !spec->count("file"))
 		return {};
@@ -746,6 +759,8 @@ std::string NativeAssetAdapter::canonical_anim_key(io::DrsId id) const {
 	};
 	int ak = (get("cols") == "1" && get("rows") == "5") ? classify_unit_anim_kind(iid) : 0;
 	return get("file") + "|" + get("cols") + "|" + get("rows") + "|" + get("cell")
+		+ "|" + get("row_start") + "|" + get("row_count") + "|" + get("col_start") + "|" + get("col_count")
+		+ "|" + get("tint") + "|" + get("logical_w") + "|" + get("logical_h")
 		+ "|" + get("scale") + "|" + get("hotspot_x") + "|" + get("hotspot_y") + "|" + std::to_string(ak);
 }
 
@@ -829,9 +844,12 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 		const bool cap_scale = (iid < 50000 && scale > max_atlas_scale && !mask_src && !(target_lw > 0 && target_lh > 0));
 		for (int r = r0; r < r0 + rc; ++r) {
 			for (int c = c0; c < c0 + cc; ++c) {
+				int fhx = hx, fhy = hy;
 				gfx::Surface sub = crop_subrect(src, c * cell_w, r * cell_h, cell_w, cell_h, tint);
 				if (target_lw > 0 && target_lh > 0 && std::abs((float)cell_w / cell_h - (float)target_lw / target_lh) > 0.08f) {
 					sub = resize_bilinear(sub.get(), target_lw, target_lh);
+					fhx = (int)std::lround((float)hx * (float)target_lw / (float)lw);
+					fhy = (int)std::lround((float)hy * (float)target_lh / (float)lh);
 					scale = 1.0f;
 				} else if (cap_scale) {
 					int nw = std::max(1, (int)std::lround(cell_w * (max_atlas_scale / scale)));
@@ -841,7 +859,7 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 				frames.push_back(std::move(sub));
 				if (mask_src && mask_src->w == src->w && mask_src->h == src->h)
 					mframes.push_back(crop_subrect(mask_src, c * cell_w, r * cell_h, cell_w, cell_h));
-				hotspots.emplace_back(hx, hy);
+				hotspots.emplace_back(fhx, fhy);
 			}
 		}
 		if (cap_scale)
@@ -850,7 +868,12 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 		// Synthesize crisp multi-frame articulated animations from 1x5 (S, SW, W, NW, N) unit/fauna/ship turnarounds
 		// while keeping ground shadow pinned stationary and passing through any hand-authored multi-column sheets untouched.
 		if (cc == 1 && rc == 5 && frames.size() == 5 && mframes.empty() && iid < 50000) {
-			enum class AnimKind { none, stand, move, attack, work_chop, work_mine, work_build, work_forage, die, decay, graze, ship, roll, siege_fire };
+			enum class AnimKind {
+				none, stand, move, gallop, pike_move,
+				attack, cavalry_attack, pike_attack,
+				work_chop, work_mine, work_build, work_forage,
+				die, decay, graze, ship, roll, siege_fire
+			};
 			auto classify = [&](int id_i) -> AnimKind {
 				// Ships
 				if (id_i == 473 || id_i == 639 || id_i == 647 || id_i == 691 || id_i == 692 || id_i == 693 || id_i == 791)
@@ -864,28 +887,38 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 				// Siege firing uses mechanical carriage recoil (no melee sword-arc!)
 				if (id_i == 207 || id_i == 208 || id_i == 629 || id_i == 9752 || id_i == 9762)
 					return AnimKind::siege_fire;
+				// Phalanx / Hoplite / Centurion disciplined march & sarissa/spear thrust
+				if (id_i == 679 || id_i == 684 || id_i == 9741)
+					return AnimKind::pike_move;
+				if (id_i == 221 || id_i == 9742)
+					return AnimKind::pike_attack;
+				// Mounted cavalry, camel, elephant & quadruped gallop (no bipedal center-split!)
+				if (id_i == 651 || id_i == 661 || id_i == 662 || id_i == 663 || id_i == 666 || id_i == 669
+					|| id_i == 789 || id_i == 790 || id_i == 9721 || id_i == 9731
+					|| id_i == 478 || id_i == 480 || id_i == 667 || id_i == 680 || id_i == 528 || id_i == 673)
+					return AnimKind::gallop;
+				// Mounted melee charge attack (rigid lunge + rider slash, no horse size distortion)
+				if (id_i == 210 || id_i == 211 || id_i == 216 || id_i == 227 || id_i == 760 || id_i == 761 || id_i == 9732)
+					return AnimKind::cavalry_attack;
 				// Dedicated native elite upgraded unit SLPs
 				if (id_i == 9710 || id_i == 9720 || id_i == 9730 || id_i == 9740) return AnimKind::stand;
-				if (id_i == 9711 || id_i == 9721 || id_i == 9731 || id_i == 9741) return AnimKind::move;
-				if (id_i == 9712 || id_i == 9722 || id_i == 9732 || id_i == 9742) return AnimKind::attack;
+				if (id_i == 9711) return AnimKind::move;
+				if (id_i == 9712 || id_i == 9722) return AnimKind::attack;
 				if (id_i == 9713 || id_i == 9723 || id_i == 9733 || id_i == 9743 || id_i == 9753 || id_i == 9763) return AnimKind::die;
 				// Fauna grazing / idle
 				if (id_i == 479 || id_i == 428 || id_i == 497)
 					return AnimKind::graze;
-				// Fauna move
-				if (id_i == 478 || id_i == 480 || id_i == 667 || id_i == 680 || id_i == 528 || id_i == 673)
-					return AnimKind::move;
 				// Worker specialized actions
 				if (id_i == 625 || id_i == 627) return AnimKind::work_chop;
 				if (id_i == 633) return AnimKind::work_mine;
 				if (id_i == 628) return AnimKind::work_build;
 				if (id_i == 632) return AnimKind::work_forage;
-				// Move SLPs
-				if ((id_i >= 650 && id_i <= 685) || id_i == 789 || id_i == 790 || id_i == 794 || id_i == 796)
+				// Biped Move SLPs
+				if ((id_i >= 650 && id_i <= 685) || id_i == 796)
 					return AnimKind::move;
 				// Attack SLPs
 				if ((id_i >= 202 && id_i <= 227) || id_i == 624 || id_i == 629 || id_i == 631 || id_i == 634
-					|| id_i == 760 || id_i == 761 || id_i == 764 || id_i == 766)
+					|| id_i == 764 || id_i == 766)
 					return AnimKind::attack;
 				// Die SLPs
 				if ((id_i >= 308 && id_i <= 343) || id_i == 768 || id_i == 769 || id_i == 771 || id_i == 773)
@@ -918,7 +951,12 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 						return py >= shad_top && a > 0 && a < 145 && r < 45 && g < 45 && b < 45;
 					};
 					float ph = (float)k / (float)std::max(1, mult) * 6.2831853f;
+					// Facing forward vector in screen space for S(0), SW(1), W(2), NW(3), N(4)
+					static constexpr float k_fwd_x[5] = { 0.0f, -0.78f, -1.0f, -0.78f,  0.0f };
+					static constexpr float k_fwd_y[5] = { 0.72f, 0.42f,  0.0f, -0.42f, -0.72f };
 					float dir_x = (face_idx == 0 || face_idx == 4) ? 0.0f : -1.0f;
+					float fwd_x = k_fwd_x[std::clamp(face_idx, 0, 4)];
+					float fwd_y = k_fwd_y[std::clamp(face_idx, 0, 4)];
 
 					if (ak == AnimKind::die || ak == AnimKind::decay) {
 						// Progressive topple onto the ground around foot pivot (0 -> 88 deg),
@@ -960,13 +998,16 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 					if (ak == AnimKind::ship) bob = std::sin(ph) * 1.4f;
 					else if (ak == AnimKind::roll) bob = (k % 2 == 1) ? -0.5f : 0.0f; // subtle road rumble only
 
+					const float half_w = w * 0.5f;
+					const float body_r = std::max(8.0f, std::min(half_w * 0.75f, (float)foot_y * 0.24f));
+
 					for (int y = 0; y < h; ++y) {
 						float u = std::clamp((float)(foot_y - y) / (float)std::max(1, foot_y), 0.0f, 1.0f); // 0=feet, 1=head
 						for (int x = 0; x < w; ++x) {
 							float off_x = 0.0f, off_y = bob;
 							if (ak == AnimKind::stand) {
 								// Subtle breathing in upper torso only — feet remain locked to the ground
-								off_y += (k == 1 ? -0.9f : 0.0f) * u;
+								off_y += (k == 1 ? -0.7f : 0.0f) * u;
 							} else if (ak == AnimKind::roll) {
 								// Smooth wheeled carriage roll: gentle terrain rock on chassis, zero leg-scissor!
 								off_y += std::sin(ph) * 0.7f * u;
@@ -974,19 +1015,77 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 								// Mechanical wind-up (k=0) -> launch recoil rock-back (k=1..2) -> heavy settle (k=3)
 								float recoil = (k == 0) ? 0.5f : (k == 1 ? -2.2f : (k == 2 ? -3.4f : -0.8f));
 								off_x += recoil * (dir_x != 0.0f ? dir_x : 0.4f) * (0.35f + 0.65f * u);
-								off_y += (k == 2 ? -1.6f : (k == 1 ? -1.0f : 0.0f)) * u;
-							} else if (ak == AnimKind::move) {
-								// Grounded stride: gentle vertical bounce scales with u (0 at planted feet!)
-								off_y += -std::abs(std::sin(ph)) * 1.1f * u;
-								// Lower legs (u < 0.38): opposite-phase horizontal stride with minimal toe lift
-								if (u < 0.38f) {
-									float side = (x < w / 2) ? 1.0f : -1.0f;
-									float stride = std::sin(ph) * side;
-									off_x += stride * 3.2f * (1.0f - u / 0.38f);
-									off_y -= std::max(0.0f, stride) * 0.9f * (1.0f - u / 0.38f);
+								off_y += (k == 2 ? -1.4f : (k == 1 ? -0.8f : 0.0f));
+							} else if (ak == AnimKind::gallop) {
+								// Volume-preserving quadruped canter/gallop: zero center-split stretch or width pulsing!
+								float nx = (x - half_w) / std::max(1.0f, half_w); // [-1, +1]
+								if (face_idx == 0 || face_idx == 4) {
+									// Front/back view: clean vertical canter bounce + alternating hoof lift only
+									off_y += -std::abs(std::sin(ph)) * 1.8f;
+									if (u < 0.26f) {
+										float leg_u = 1.0f - u / 0.26f;
+										float side = std::clamp(-nx * 2.5f, -1.0f, 1.0f);
+										off_y -= std::max(0.0f, std::sin(ph) * side) * 1.8f * leg_u;
+									}
 								} else {
-									// Upper torso leans slightly forward into stride + counter-sway
-									off_x += std::sin(ph) * 1.3f * (u - 0.38f);
+									// Side/diagonal view: rhythmic canter suspension + gentle front/hind pitch
+									off_y += -std::sin(ph) * 1.5f;
+									off_y += nx * std::cos(ph) * 1.35f * std::min(1.0f, 0.35f + u);
+									// Phase-offset front/hind leg swing strictly in lower leg band, smoothly zero at belly center
+									if (u < 0.28f) {
+										float leg_u = 1.0f - u / 0.28f;
+										float front_w = std::clamp((-nx - 0.12f) / 0.45f, 0.0f, 1.0f);
+										float hind_w  = std::clamp(( nx - 0.12f) / 0.45f, 0.0f, 1.0f);
+										float f_s = std::sin(ph);
+										float h_s = std::sin(ph + 2.35f);
+										off_x += (f_s * front_w + h_s * hind_w) * 2.2f * leg_u;
+										off_y -= (std::max(0.0f, f_s) * front_w + std::max(0.0f, h_s) * hind_w) * 1.6f * leg_u;
+									}
+								}
+							} else if (ak == AnimKind::cavalry_attack) {
+								// Rigid forward charge lunge + subtle rider lean (preserves horse size 100%)
+								float lunge = (k == 0) ? -1.8f : (k == 1 ? 2.4f : (k == 2 ? 4.8f : 1.0f));
+								off_x += lunge * fwd_x;
+								off_y += lunge * fwd_y * 0.65f + (k == 1 ? -1.2f : (k == 2 ? -0.6f : 0.0f));
+								if (u > 0.55f) {
+									float rider_u = (u - 0.55f) / 0.45f;
+									off_x += lunge * 0.35f * fwd_x * rider_u;
+								}
+							} else if (ak == AnimKind::pike_move) {
+								// Disciplined upright phalanx march: crisp central leg stride + steady march bounce, zero torso rock!
+								float march_bob = -std::abs(std::sin(ph)) * 1.7f;
+								off_y += march_bob;
+								float dx_c = (float)x - half_w;
+								if (u < 0.36f && std::abs(dx_c) < body_r * 1.35f) {
+									float leg_u = 1.0f - u / 0.36f;
+									float side = std::clamp(-dx_c / std::max(3.0f, body_r * 0.45f), -1.0f, 1.0f);
+									float stride = std::sin(ph) * side;
+									off_x += stride * 2.3f * leg_u;
+									off_y -= std::max(0.0f, stride) * 2.0f * leg_u;
+								} else if (std::abs(dx_c) > body_r) {
+									// Subtle pike-tip march cadence without shearing the shaft
+									off_y += std::sin(ph * 2.0f) * 0.7f * std::min(1.0f, (std::abs(dx_c) - body_r) / std::max(10.0f, half_w - body_r));
+								}
+							} else if (ak == AnimKind::pike_attack) {
+								// True 4-frame sarissa/spear thrust along facing axis (coil -> lunge -> full thrust -> recover)
+								float thrust = (k == 0) ? -3.6f : (k == 1 ? 4.2f : (k == 2 ? 9.5f : 1.6f));
+								float dx_c = (float)x - half_w;
+								bool on_pike = std::abs(dx_c) > body_r * 0.85f && u > 0.12f;
+								float body_scale = on_pike ? 1.15f : (u > 0.25f ? 0.78f : 0.35f);
+								off_x += thrust * fwd_x * body_scale;
+								off_y += thrust * fwd_y * body_scale * 0.75f + (k == 0 ? 0.8f : (k == 2 ? -0.6f : 0.0f));
+							} else if (ak == AnimKind::move) {
+								// Grounded biped stride with smooth central taper (no center seam)
+								off_y += -std::abs(std::sin(ph)) * 1.4f;
+								float dx_c = (float)x - half_w;
+								if (u < 0.36f) {
+									float leg_u = 1.0f - u / 0.36f;
+									float side = std::clamp(-dx_c / std::max(3.5f, body_r * 0.5f), -1.0f, 1.0f);
+									float stride = std::sin(ph) * side;
+									off_x += stride * 2.4f * leg_u;
+									off_y -= std::max(0.0f, stride) * 1.5f * leg_u;
+								} else {
+									off_x += std::sin(ph) * 0.8f * (u - 0.36f);
 								}
 							} else if (ak == AnimKind::graze) {
 								// Unmistakable quadruped head-dip grazing cycle (frames 1..2 dip down to nibble)
@@ -995,15 +1094,14 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 								off_y += dip * head_side * u * 9.5f;
 								off_x -= dip * head_side * u * 3.5f * (face_idx == 0 ? 0.0f : 1.0f);
 							} else if (ak == AnimKind::attack || ak == AnimKind::work_chop || ak == AnimKind::work_mine || ak == AnimKind::work_build || ak == AnimKind::work_forage) {
-								// Dramatic wind-up (k=0) -> strike lunge (k=1..2) -> recovery (k=3)
-								float swing = (k == 0) ? -0.7f : (k == 1 ? 0.45f : (k == 2 ? 1.0f : 0.15f));
+								// Crisp wind-up (k=0) -> strike lunge (k=1..2) -> recovery (k=3) in all 8 directions without height distortion
+								float swing = (k == 0) ? -0.75f : (k == 1 ? 0.55f : (k == 2 ? 1.15f : 0.15f));
 								if (ak == AnimKind::work_forage) {
-									// Deep kneeling bend forward
-									off_y += std::max(0.0f, swing) * u * 8.0f;
-									off_x += std::max(0.0f, swing) * dir_x * u * 4.5f;
+									off_y += std::max(0.0f, swing) * u * 6.5f;
+									off_x += std::max(0.0f, swing) * dir_x * u * 4.0f;
 								} else {
-									off_x += swing * (dir_x != 0.0f ? dir_x : 0.6f) * u * 7.0f;
-									off_y += (k == 2 ? 3.5f : (k == 0 ? -2.8f : 0.0f)) * u;
+									off_x += swing * fwd_x * (2.5f + 4.5f * u);
+									off_y += swing * fwd_y * (2.0f + 3.0f * u) + (k == 2 ? 1.4f : (k == 0 ? -1.4f : 0.0f));
 								}
 							} else if (ak == AnimKind::ship) {
 								// Gentle sail billow on upper half
@@ -1022,20 +1120,41 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 						}
 					}
 
-					// Crisp animated tool/weapon motion arc on strike frame (k == 2) so chopping/mining/building/combat pops!
-					if (k == 2 && (ak == AnimKind::work_chop || ak == AnimKind::work_mine || ak == AnimKind::work_build || ak == AnimKind::attack)) {
-						int cx = w / 2 + (int)(dir_x * w * 0.22f);
-						int cy = (int)(foot_y * 0.46f);
+					// Crisp weapon motion VFX on strike frame (k == 2)
+					if (k == 2 && ak == AnimKind::pike_attack) {
+						// Linear metallic spear-thrust flash & glint along the exact pike direction
+						float tip_dist = std::min((float)w * 0.40f, 36.0f);
+						float tx = half_w + fwd_x * tip_dist;
+						float ty = foot_y * 0.52f + fwd_y * tip_dist * 0.65f;
+						for (int s = 0; s <= 14; ++s) {
+							float t = (float)s / 14.0f;
+							int px = (int)std::lround(tx - fwd_x * (1.0f - t) * 14.0f);
+							int py = (int)std::lround(ty - fwd_y * (1.0f - t) * 9.0f);
+							uint8_t a = (uint8_t)std::clamp((int)(230.0f * t), 30, 230);
+							blend_px(dst.get(), px, py, 245, 248, 255, a);
+							blend_px(dst.get(), px, py + 1, 215, 230, 255, (uint8_t)(a * 0.7f));
+						}
+					} else if ((k == 1 || k == 2) && (ak == AnimKind::work_chop || ak == AnimKind::work_mine || ak == AnimKind::work_build || ak == AnimKind::attack || ak == AnimKind::cavalry_attack)) {
+						// Crisp weapon slash arc oriented along the unit's true facing vector (all 8 directions!)
+						float reach = (ak == AnimKind::cavalry_attack) ? (w * 0.24f) : (w * 0.26f);
+						float cx = half_w + fwd_x * reach;
+						float cy = foot_y * (ak == AnimKind::cavalry_attack ? 0.36f : 0.48f) + fwd_y * (reach * 0.65f);
 						Rgb arc_c = (ak == AnimKind::work_mine) ? Rgb{255, 224, 120}
 							: (ak == AnimKind::work_build ? Rgb{235, 196, 128}
-							: (ak == AnimKind::work_chop ? Rgb{235, 235, 225} : Rgb{255, 240, 200}));
-						for (int step = -7; step <= 7; ++step) {
-							float ang = step * 0.16f;
-							int px = cx + (int)std::lround(std::cos(ang) * 11.0f * (dir_x < 0 ? -1.0f : 1.0f));
-							int py = cy + (int)std::lround(std::sin(ang) * 13.0f);
-							uint8_t a = (uint8_t)std::clamp(210 - std::abs(step) * 20, 40, 210);
+							: (ak == AnimKind::work_chop ? Rgb{235, 235, 225} : Rgb{245, 248, 255}));
+						float base_ang = std::atan2(fwd_y, fwd_x);
+						float sweep_r = (ak == AnimKind::cavalry_attack) ? 14.0f : 12.0f;
+						int s0 = (k == 1) ? -8 : -4;
+						int s1 = (k == 1) ? 2 : 9;
+						for (int step = s0; step <= s1; ++step) {
+							float ang = base_ang + step * 0.14f;
+							int px = (int)std::lround(cx + std::cos(ang) * sweep_r);
+							int py = (int)std::lround(cy + std::sin(ang) * sweep_r * 0.85f);
+							float fade = (k == 2) ? 1.0f : 0.65f;
+							uint8_t a = (uint8_t)std::clamp((int)((225 - std::abs(step - (k == 2 ? 2 : -3)) * 18) * fade), 35, 230);
 							blend_px(dst.get(), px, py, arc_c.r, arc_c.g, arc_c.b, a);
-							blend_px(dst.get(), px + 1, py, arc_c.r, arc_c.g, arc_c.b, (uint8_t)(a * 0.7f));
+							blend_px(dst.get(), px + 1, py, arc_c.r, arc_c.g, arc_c.b, (uint8_t)(a * 0.75f));
+							blend_px(dst.get(), px, py + 1, arc_c.r, arc_c.g, arc_c.b, (uint8_t)(a * 0.6f));
 						}
 					}
 					return dst;
@@ -2023,9 +2142,9 @@ void NativeAssetAdapter::load_audio_manifest(Audio &audio) {
 				continue;
 			SfxId id = *maybe_id;
 
-			float gain = props.count("gain") ? std::max(0.0f, (float)std::atof(props.at("gain").c_str())) : 1.0f;
-			float jitter = props.count("pitch_jitter") ? std::clamp((float)std::atof(props.at("pitch_jitter").c_str()), 0.0f, 0.35f) : 0.0f;
-			Uint64 cd_ms = props.count("cooldown_ms") ? (Uint64)std::max(0, std::atoi(props.at("cooldown_ms").c_str())) : 0;
+			float gain = props.count("gain") ? std::max(0.0f, (float)std::atof(props.at("gain").c_str())) : -1.0f;
+			float jitter = props.count("pitch_jitter") ? std::clamp((float)std::atof(props.at("pitch_jitter").c_str()), 0.0f, 0.35f) : -1.0f;
+			Uint64 cd_ms = props.count("cooldown_ms") ? (Uint64)std::max(0, std::atoi(props.at("cooldown_ms").c_str())) : UINT64_MAX;
 			std::optional<SfxId> fb = std::nullopt;
 			if (props.count("fallback"))
 				fb = Audio::sfx_id_from_name(props.at("fallback"));

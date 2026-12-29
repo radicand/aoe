@@ -128,6 +128,8 @@ Tileset ImagePacker::collect(int w, int h) {
 	{
 		ZoneScopedN("copy");
 		ts.surf.reset(SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32));
+		if (!ts.surf)
+			throw std::runtime_error(std::string("cannot create atlas surface: ") + SDL_GetError());
 		std::memset(ts.surf->pixels, 0, (size_t)ts.surf->pitch * h);
 
 		std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> tmp(nullptr, SDL_DestroySurface);

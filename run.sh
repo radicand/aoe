@@ -13,5 +13,6 @@ if [[ -f "$DLS" ]]; then
 elif [[ -f "$SF2" ]]; then
   export SDL_SOUNDFONTS="$SF2"
 fi
-cd "$BUILD"
-exec ./empires
+export AOE_NATIVE_OVERLAY="${AOE_NATIVE_OVERLAY:-$ROOT/assets}"
+cd "$ROOT"
+exec "$BUILD/empires" "$@"

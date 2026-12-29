@@ -62,10 +62,15 @@ IdPoolRef ImageSet::try_at(unsigned index) const {
 }
 
 IdPoolRef ImageSet::try_at(unsigned color, unsigned index) const {
+	if (imgs.empty())
+		return invalid_ref;
+
 	if (!dynamic)
 		return imgs[index % imgs.size()];
 
 	size_t image_count = imgs.size() / MAX_PLAYERS;
+	if (image_count == 0)
+		return imgs[index % imgs.size()];
 	return imgs[((color % MAX_PLAYERS) * image_count + index % image_count) % imgs.size()];
 }
 
@@ -102,6 +107,8 @@ void Animation::load(io::DRS &drs, const SDL_Palette *pal, io::DrsId id) {
 }
 
 Image &Animation::subimage(unsigned index, unsigned player) {
+	if (image_count == 0 || !images)
+		throw std::out_of_range("Animation has no images");
 	return dynamic ? images[(player % MAX_PLAYERS) * image_count + index % image_count] : images[index % image_count];
 }
 

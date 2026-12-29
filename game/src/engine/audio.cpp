@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -98,13 +99,48 @@ static const std::map<SfxId, SfxPriority> prios = {
 	{SfxId::ship_spawn, SfxPriority::medium},
 	{SfxId::priest_spawn, SfxPriority::medium},
 
+	{SfxId::worker_wood_attack, SfxPriority::medium},
+	{SfxId::worker_miner_attack, SfxPriority::medium},
+	{SfxId::worker_berries_attack, SfxPriority::medium},
+	{SfxId::worker_build, SfxPriority::medium},
+	{SfxId::worker_farm, SfxPriority::medium},
+	{SfxId::worker_fish, SfxPriority::medium},
+	{SfxId::worker_hunt, SfxPriority::medium},
+
+	{SfxId::villager1, SfxPriority::medium},
+	{SfxId::villager2, SfxPriority::medium},
+	{SfxId::villager3, SfxPriority::medium},
+	{SfxId::villager4, SfxPriority::medium},
+	{SfxId::villager5, SfxPriority::medium},
+	{SfxId::villager6, SfxPriority::medium},
+	{SfxId::villager7, SfxPriority::medium},
+
 	{SfxId::priest_attack_random, SfxPriority::medium},
+	{SfxId::priest_attack1, SfxPriority::medium},
+	{SfxId::priest_attack2, SfxPriority::medium},
 	{SfxId::villager_attack_random, SfxPriority::medium},
+	{SfxId::villager_attack1, SfxPriority::medium},
+	{SfxId::villager_attack2, SfxPriority::medium},
+	{SfxId::villager_attack3, SfxPriority::medium},
+	{SfxId::villager_attack4, SfxPriority::medium},
 	{SfxId::melee_attack_random, SfxPriority::medium},
+	{SfxId::melee_attack1, SfxPriority::medium},
+	{SfxId::melee_attack2, SfxPriority::medium},
+	{SfxId::melee_attack3, SfxPriority::medium},
+	{SfxId::melee_attack4, SfxPriority::medium},
 	{SfxId::archer_attack_random, SfxPriority::medium},
+	{SfxId::archer_attack1, SfxPriority::medium},
+	{SfxId::archer_attack2, SfxPriority::medium},
+	{SfxId::archer_attack3, SfxPriority::medium},
+	{SfxId::archer_attack4, SfxPriority::medium},
 	{SfxId::cavalry_attack_random, SfxPriority::medium},
+	{SfxId::cavalry_attack1, SfxPriority::medium},
+	{SfxId::cavalry_attack2, SfxPriority::medium},
 	{SfxId::elephant_attack, SfxPriority::medium},
 	{SfxId::siege_attack_random, SfxPriority::medium},
+	{SfxId::siege_attack1, SfxPriority::medium},
+	{SfxId::siege_attack2, SfxPriority::medium},
+	{SfxId::siege_attack3, SfxPriority::medium},
 	{SfxId::catapult_attack, SfxPriority::medium},
 	{SfxId::ballista_attack, SfxPriority::medium},
 	{SfxId::boulder_hit, SfxPriority::medium},
@@ -113,12 +149,25 @@ static const std::map<SfxId, SfxPriority> prios = {
 	{SfxId::ship_attack, SfxPriority::medium},
 
 	{SfxId::villager_die_random, SfxPriority::medium},
+	{SfxId::villager_die1, SfxPriority::medium},
+	{SfxId::villager_die2, SfxPriority::medium},
+	{SfxId::villager_die3, SfxPriority::medium},
+	{SfxId::villager_die4, SfxPriority::medium},
+	{SfxId::villager_die5, SfxPriority::medium},
+	{SfxId::villager_die6, SfxPriority::medium},
+	{SfxId::villager_die7, SfxPriority::medium},
+	{SfxId::villager_die8, SfxPriority::medium},
+	{SfxId::villager_die9, SfxPriority::medium},
+	{SfxId::villager_die10, SfxPriority::medium},
 	{SfxId::cavalry_die, SfxPriority::medium},
 	{SfxId::elephant_die, SfxPriority::medium},
 	{SfxId::animal_die, SfxPriority::medium},
 	{SfxId::siege_die, SfxPriority::medium},
 	{SfxId::ship_die, SfxPriority::medium},
 	{SfxId::bld_die_random, SfxPriority::medium},
+	{SfxId::bld_die1, SfxPriority::medium},
+	{SfxId::bld_die2, SfxPriority::medium},
+	{SfxId::bld_die3, SfxPriority::medium},
 
 	{SfxId::amb_water, SfxPriority::low},
 	{SfxId::amb_forest, SfxPriority::low},
@@ -472,6 +521,7 @@ void Audio::open(int freq, SDL_AudioFormat format, int channels, int /*chunksz*/
 		this->format = dev_spec.format;
 		printf("freq=%d, channels=%d, format=0x%X\n", dev_spec.freq, dev_spec.channels, (unsigned)dev_spec.format);
 	} else {
+		dev_spec = spec;
 		this->freq = freq;
 		this->channels = channels;
 		this->format = format;
@@ -543,6 +593,18 @@ void Audio::set_soundfont(const std::string &path) {
 		tsf_close(midi_synth);
 		midi_synth = nullptr;
 	}
+	if (music_playing && !music_is_pcm) {
+		if (!music_file.empty()) {
+			std::string file = music_file;
+			int loops = music_loops;
+			if (!start_midi_locked(file.c_str(), loops)) {
+				music_loaded = false;
+				music_playing = false;
+			}
+		} else {
+			ensure_soundfont_locked();
+		}
+	}
 }
 
 bool Audio::ensure_soundfont_locked() {
@@ -583,6 +645,46 @@ void Audio::resume() {
 		SDL_ResumeAudioDevice(device);
 }
 
+static std::mutex g_sfx_loop_m;
+struct SfxLoopState {
+	std::vector<float> stereo;
+	size_t byte_pos = 0;
+};
+static std::unordered_map<SDL_AudioStream*, SfxLoopState> g_sfx_loops;
+
+static void SDLCALL sfx_loop_callback(void * /*userdata*/, SDL_AudioStream *stream, int additional_amount, int /*total_amount*/) {
+	if (!stream || additional_amount <= 0)
+		return;
+	std::unique_lock<std::mutex> lk(g_sfx_loop_m, std::try_to_lock);
+	if (!lk.owns_lock())
+		return;
+	auto it = g_sfx_loops.find(stream);
+	if (it == g_sfx_loops.end() || it->second.stereo.empty())
+		return;
+	SfxLoopState &st = it->second;
+	const uint8_t *bytes = reinterpret_cast<const uint8_t*>(st.stereo.data());
+	const size_t total = st.stereo.size() * sizeof(float);
+	if (total == 0)
+		return;
+	size_t rem = (size_t)additional_amount;
+	while (rem > 0) {
+		if (st.byte_pos >= total)
+			st.byte_pos = 0;
+		size_t chunk = std::min(rem, total - st.byte_pos);
+		SDL_PutAudioStreamData(stream, bytes + st.byte_pos, (int)chunk);
+		st.byte_pos += chunk;
+		rem -= chunk;
+	}
+}
+
+static void clear_sfx_loop(SDL_AudioStream *stream) {
+	if (!stream)
+		return;
+	SDL_SetAudioStreamGetCallback(stream, nullptr, nullptr);
+	std::lock_guard<std::mutex> lk(g_sfx_loop_m);
+	g_sfx_loops.erase(stream);
+}
+
 void Audio::shutdown() {
 	if (!is_open())
 		return;
@@ -605,6 +707,7 @@ void Audio::shutdown() {
 		std::lock_guard<std::mutex> lk(m_mix);
 		for (SfxChannel &ch : sfx_channels) {
 			if (ch.stream) {
+				clear_sfx_loop(ch.stream);
 				SDL_DestroyAudioStream(ch.stream);
 				ch.stream = nullptr;
 			}
@@ -743,11 +846,11 @@ void Audio::load(IniParser &ini) {
 	set_music_volume(music_vol);
 	set_sound_volume(sfx_vol);
 
-	enable_music = ini.get_or_default(section, "music_enabled", true);
-	enable_sound = ini.get_or_default(section, "sounds_enabled", true);
+	bool want_music = ini.get_or_default(section, "music_enabled", true);
+	bool want_sound = ini.get_or_default(section, "sounds_enabled", true);
 
-	set_enable_music(enable_music);
-	set_enable_sound(enable_sound);
+	set_enable_music(want_music);
+	set_enable_sound(want_sound);
 }
 
 void Audio::set_music_volume(double v) {
@@ -772,8 +875,10 @@ void Audio::panic() {
 	stop_music();
 	std::lock_guard<std::mutex> lk(m_mix);
 	for (SfxChannel &ch : sfx_channels) {
-		if (ch.stream)
+		if (ch.stream) {
+			clear_sfx_loop(ch.stream);
 			SDL_ClearAudioStream(ch.stream);
+		}
 	}
 }
 
@@ -887,68 +992,83 @@ void Audio::play_music(const char *file, int loops) {
 }
 
 void Audio::play_music(MusicId id, int loops) {
-	auto it = jukebox.find(id);
-	if (it == jukebox.end()) {
-		fprintf(stderr, "%s: cannot play music id %u: not found\n", __func__, (unsigned)id);
-		return;
-	}
-
-	if (id == MusicId::game) {
-		playlist.clear();
-		std::string dir = music_dir(it->second);
-		for (unsigned n = 1; n <= 32; ++n) {
-			std::string path = music_track_path(dir, n);
-			if (path.empty())
-				break;
-			playlist.push_back(path);
+	std::string target_path;
+	int use_loops = loops;
+	bool should_play = false;
+	{
+		std::lock_guard<std::mutex> lk(m_music);
+		auto it = jukebox.find(id);
+		if (it == jukebox.end()) {
+			fprintf(stderr, "%s: cannot play music id %u: not found\n", __func__, (unsigned)id);
+			return;
 		}
-		if (playlist.empty())
-			playlist.push_back(it->second);
-		playlist_i = 0;
-		playlist_on = true;
-		play_music(playlist[playlist_i].c_str(), 0);
-		return;
+
+		if (id == MusicId::game) {
+			playlist.clear();
+			std::string dir = music_dir(it->second);
+			for (unsigned n = 1; n <= 32; ++n) {
+				std::string path = music_track_path(dir, n);
+				if (path.empty())
+					break;
+				playlist.push_back(path);
+			}
+			if (playlist.empty())
+				playlist.push_back(it->second);
+			playlist_i = 0;
+			playlist_on = true;
+			target_path = playlist[playlist_i];
+			use_loops = 0;
+			should_play = true;
+		} else {
+			playlist_on = false;
+			playlist.clear();
+			playlist_i = 0;
+
+			use_loops = (id == MusicId::menu && loops == 0) ? -1 : loops;
+			if (it->second != music_file || !music_playing) {
+				target_path = it->second;
+				should_play = true;
+			}
+		}
 	}
 
-	playlist_on = false;
-	playlist.clear();
-	playlist_i = 0;
-
-	int use_loops = (id == MusicId::menu && loops == 0) ? -1 : loops;
-	if (it->second != music_file || !music_playing)
-		play_music(it->second.c_str(), use_loops);
+	if (should_play)
+		play_music(target_path.c_str(), use_loops);
 }
 
 unsigned Audio::music_track() const noexcept {
+	std::lock_guard<std::mutex> lk(const_cast<std::mutex&>(m_music));
 	return playlist_on ? playlist_i + 1 : 0;
 }
 
 unsigned Audio::music_track_count() const noexcept {
+	std::lock_guard<std::mutex> lk(const_cast<std::mutex&>(m_music));
 	return playlist_on ? (unsigned)playlist.size() : 0;
 }
 
 void Audio::next_music_track() {
-	if (!playlist_on || playlist.empty())
-		return;
-	playlist_i = (playlist_i + 1) % (unsigned)playlist.size();
-	play_music(playlist[playlist_i].c_str(), 0);
+	std::string next_path;
+	{
+		std::lock_guard<std::mutex> lk(m_music);
+		if (!playlist_on || playlist.empty())
+			return;
+		playlist_i = (playlist_i + 1) % (unsigned)playlist.size();
+		next_path = playlist[playlist_i];
+	}
+	play_music(next_path.c_str(), 0);
 }
 
 void Audio::tick_music() {
-	if (!playlist_on || playlist.empty())
-		return;
-	if (!enable_music)
-		return;
-	bool playing = false;
-	bool loaded = false;
+	bool should_advance = false;
 	{
 		std::lock_guard<std::mutex> lk(m_music);
-		playing = music_playing;
-		loaded = music_loaded;
+		if (!playlist_on || playlist.empty() || !enable_music)
+			return;
+		if (!music_playing && music_loaded)
+			should_advance = true;
 	}
-	if (playing || !loaded)
-		return;
-	next_music_track();
+	if (should_advance)
+		next_music_track();
 }
 
 void Audio::stop_music() {
@@ -989,8 +1109,10 @@ void Audio::set_enable_sound(bool enable) {
 		if (!enable_sound)
 			return;
 		for (SfxChannel &ch : sfx_channels) {
-			if (ch.stream)
+			if (ch.stream) {
+				clear_sfx_loop(ch.stream);
 				SDL_ClearAudioStream(ch.stream);
+			}
 		}
 		enable_sound = false;
 	}
@@ -1001,9 +1123,11 @@ void Audio::play_clip_locked(const WavClip &clip, SfxPriority prio, int loops, f
 		return;
 
 	auto find_free = [&](SfxPriority p) -> int {
+		std::lock_guard<std::mutex> lk(g_sfx_loop_m);
 		for (size_t i = 0; i < sfx_channels.size(); ++i) {
 			SfxChannel &ch = sfx_channels[i];
-			if (ch.prio == p && ch.stream && SDL_GetAudioStreamQueued(ch.stream) == 0)
+			if (ch.prio == p && ch.stream && g_sfx_loops.find(ch.stream) == g_sfx_loops.end()
+				&& SDL_GetAudioStreamAvailable(ch.stream) == 0 && SDL_GetAudioStreamQueued(ch.stream) == 0)
 				return (int)i;
 		}
 		return -1;
@@ -1038,6 +1162,7 @@ void Audio::play_clip_locked(const WavClip &clip, SfxPriority prio, int loops, f
 		return;
 
 	SfxChannel &ch = sfx_channels[(size_t)idx];
+	clear_sfx_loop(ch.stream);
 	SDL_ClearAudioStream(ch.stream);
 
 	int pitched_freq = std::clamp((int)std::lround(clip.freq * std::clamp(pitch_mul, 0.5f, 2.0f)), 4000, 192000);
@@ -1066,10 +1191,23 @@ void Audio::play_clip_locked(const WavClip &clip, SfxPriority prio, int loops, f
 		}
 	}
 
-	int count = loops < 0 ? 1 : (loops + 1);
-	const int byte_len = (int)(stereo.size() * sizeof(float));
-	for (int i = 0; i < count; ++i)
-		SDL_PutAudioStreamData(ch.stream, stereo.data(), byte_len);
+	if (loops < 0 && !stereo.empty()) {
+		{
+			std::lock_guard<std::mutex> lk(g_sfx_loop_m);
+			SfxLoopState st;
+			st.stereo = std::move(stereo);
+			st.byte_pos = 0;
+			g_sfx_loops[ch.stream] = std::move(st);
+		}
+		SDL_SetAudioStreamGetCallback(ch.stream, &sfx_loop_callback, nullptr);
+	} else {
+		int count = loops + 1;
+		const int byte_len = (int)(stereo.size() * sizeof(float));
+		for (int i = 0; i < count; ++i)
+			SDL_PutAudioStreamData(ch.stream, stereo.data(), byte_len);
+		// Flush resampler tail so SDL3 drains the stream cleanly to 0 queued/available bytes.
+		SDL_FlushAudioStream(ch.stream);
+	}
 	ch.last_used = ++play_seq;
 }
 
@@ -1177,13 +1315,21 @@ std::optional<TauntId> Audio::is_taunt(const std::string &s) {
 	if (it != str_taunts.end())
 		return it->second;
 
-	int v;
-	if (sscanf(s.data(), "%d", &v) == 1) {
-		unsigned idx = (unsigned)std::abs(v);
-		if (idx == 30 || idx == 999)
-			return TauntId::max;
-		if (idx > 0 && idx - 1 < (unsigned)TauntId::max)
-			return (TauntId)(idx - 1);
+	const char *start = s.c_str();
+	while (*start && std::isspace((unsigned char)*start))
+		++start;
+	if (*start && std::isdigit((unsigned char)*start)) {
+		char *end = nullptr;
+		errno = 0;
+		long v = std::strtol(start, &end, 10);
+		while (end && *end && std::isspace((unsigned char)*end))
+			++end;
+		if (errno == 0 && end && *end == '\0' && v > 0 && v <= 999) {
+			if (v == 30 || v == 999)
+				return TauntId::max;
+			if ((unsigned long)(v - 1) < (unsigned long)TauntId::max)
+				return (TauntId)(v - 1);
+		}
 	}
 
 	return std::nullopt;
@@ -1227,14 +1373,18 @@ void Audio::add_sfx_variation(SfxId id, const std::vector<uint8_t> &data) {
 void Audio::configure_sfx_bank(SfxId id, float gain, float pitch_jitter, Uint64 cooldown_ms, std::optional<SfxId> fallback) {
 	std::lock_guard<std::mutex> lk(m_mix);
 	SfxBank &b = sfx[id];
-	b.gain = gain;
-	b.pitch_jitter = pitch_jitter;
-	b.cooldown_ms = cooldown_ms;
+	if (gain >= 0.0f)
+		b.gain = gain;
+	if (pitch_jitter >= 0.0f)
+		b.pitch_jitter = pitch_jitter;
+	if (cooldown_ms != UINT64_MAX)
+		b.cooldown_ms = cooldown_ms;
 	if (fallback.has_value())
 		b.fallback = fallback;
 }
 
 bool Audio::has_sfx(SfxId id) const {
+	std::lock_guard<std::mutex> lk(const_cast<std::mutex&>(m_mix));
 	auto it = sfx.find(id);
 	return it != sfx.end() && !it->second.clips.empty();
 }
@@ -1245,25 +1395,39 @@ static SfxId expand_random_group(SfxId id, const std::map<SfxId, SfxBank> &sfx) 
 	if (direct != sfx.end() && !direct->second.clips.empty())
 		return id;
 
+	auto pick_loaded = [&](SfxId first, unsigned count) -> SfxId {
+		std::vector<SfxId> loaded;
+		loaded.reserve(count);
+		for (unsigned i = 0; i < count; ++i) {
+			SfxId cand = (SfxId)((unsigned)first + i);
+			auto it = sfx.find(cand);
+			if (it != sfx.end() && !it->second.clips.empty())
+				loaded.push_back(cand);
+		}
+		if (loaded.empty())
+			return first;
+		return loaded[(size_t)rand() % loaded.size()];
+	};
+
 	switch (id) {
 	case SfxId::bld_die_random:
-		return (SfxId)((unsigned)SfxId::bld_die1 + rand() % 3);
+		return pick_loaded(SfxId::bld_die1, 3);
 	case SfxId::villager_random:
-		return (SfxId)((unsigned)SfxId::villager1 + rand() % 7);
+		return pick_loaded(SfxId::villager1, 7);
 	case SfxId::villager_die_random:
-		return (SfxId)((unsigned)SfxId::villager_die1 + rand() % 10);
+		return pick_loaded(SfxId::villager_die1, 10);
 	case SfxId::villager_attack_random:
-		return (SfxId)((unsigned)SfxId::villager_attack1 + rand() % 4);
+		return pick_loaded(SfxId::villager_attack1, 4);
 	case SfxId::melee_attack_random:
-		return (SfxId)((unsigned)SfxId::melee_attack1 + rand() % 4);
+		return pick_loaded(SfxId::melee_attack1, 4);
 	case SfxId::archer_attack_random:
-		return (SfxId)((unsigned)SfxId::archer_attack1 + rand() % 4);
+		return pick_loaded(SfxId::archer_attack1, 4);
 	case SfxId::cavalry_attack_random:
-		return (SfxId)((unsigned)SfxId::cavalry_attack1 + rand() % 2);
+		return pick_loaded(SfxId::cavalry_attack1, 2);
 	case SfxId::siege_attack_random:
-		return (SfxId)((unsigned)SfxId::siege_attack1 + rand() % 3);
+		return pick_loaded(SfxId::siege_attack1, 3);
 	case SfxId::priest_attack_random:
-		return (SfxId)((unsigned)SfxId::priest_attack1 + rand() % 2);
+		return pick_loaded(SfxId::priest_attack1, 2);
 	case SfxId::invalid_select:
 		return SfxId::queue_error;
 	default:
