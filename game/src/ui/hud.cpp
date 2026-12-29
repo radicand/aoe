@@ -641,8 +641,10 @@ bool UICache::find_idle_villager(unsigned playerid, bool focus_immediately) {
 	}
 
 	const double now = ImGui::GetTime();
-	const bool already_selected_last = (selected.size() == 1 && selected[0] == last_idle_ref);
 	const bool within_double_tap = (now - last_idle_time <= 2.0);
+	const bool all_selected = selected.size() == idles.size() && std::all_of(idles.begin(), idles.end(), [&](const Entity *v) {
+		return std::find(selected.begin(), selected.end(), v->ref) != selected.end();
+	});
 
 	size_t target_idx = 0;
 	bool should_focus = false;
@@ -650,23 +652,25 @@ bool UICache::find_idle_villager(unsigned playerid, bool focus_immediately) {
 	if (focus_immediately) {
 		target_idx = (last_idx < idles.size()) ? ((last_idx + 1) % idles.size()) : (idle_cycle_idx % idles.size());
 		should_focus = true;
-	} else if (last_idx < idles.size() && !last_idle_focused && (already_selected_last || within_double_tap)) {
-		// Second hit: jump camera to the already-selected idle villager.
+	} else if (last_idx < idles.size() && !last_idle_focused && (all_selected || within_double_tap)) {
+		// Second hit: jump camera to the selected idle villagers.
 		target_idx = last_idx;
 		should_focus = true;
-	} else if (last_idx < idles.size() && last_idle_focused && already_selected_last && within_double_tap) {
-		// Subsequent quick hit: cycle cleanly to next idle villager and focus.
+	} else if (last_idx < idles.size() && last_idle_focused && all_selected && within_double_tap) {
+		// Subsequent quick hit: cycle camera to the next idle villager while keeping all selected.
 		target_idx = (last_idx + 1) % idles.size();
 		should_focus = true;
 	} else {
-		// First hit: select in the background WITHOUT moving the camera.
+		// First hit: select all idle villagers in the background WITHOUT moving the camera.
 		target_idx = (last_idx < idles.size()) ? ((last_idx + 1) % idles.size()) : (idle_cycle_idx % idles.size());
 		should_focus = false;
 	}
 
 	const Entity *target = idles[target_idx];
 	selected.clear();
-	selected.emplace_back(target->ref);
+	selected.reserve(idles.size());
+	for (const Entity *v : idles)
+		selected.emplace_back(v->ref);
 	if (should_focus)
 		focus_camera(*target);
 
@@ -929,7 +933,7 @@ void UICache::show_idle_villager_badge() {
 		bkg->AddText(ImVec2(bx + pad_x, by + pad_y), IM_COL32(255, 228, 130, 255), lbl);
 
 		if (hov) {
-			help_line = "Click (or press '.') to select next idle villager";
+			help_line = "Click (or press '.') to select all idle villagers";
 			if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
 				select_started = false;
 				multi_select = false;
