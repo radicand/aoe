@@ -101,6 +101,11 @@ public:
 	float build_progress;
 	float attack_cd = 0.0f;
 	float proj_tx = 0.0f, proj_ty = 0.0f;
+	uint8_t armor = 0;
+	uint8_t pierce_armor = 0;
+	float range_bonus = 0.0f;
+	float reload_mult = 1.0f;
+	uint8_t heal_rate = 4;
 	unsigned train_left = 0;
 	unsigned train_count = 0;
 	EntityType train_type = EntityType::villager;
@@ -116,6 +121,12 @@ public:
 	std::vector<std::pair<int, int>> path;
 	size_t path_i = 0;
 	float path_gx = 0, path_gy = 0;
+	std::vector<Entity> cargo;
+	bool unload_pending = false;
+	float unload_x = 0.0f, unload_y = 0.0f;
+	IdPoolRef embark_target = invalid_ref;
+	uint8_t build_path_backoff = 0;
+	uint8_t build_path_fails = 0;
 
 	Entity(IdPoolRef ref);
 	Entity(IdPoolRef ref, EntityType type, unsigned playerid, float x, float y, float angle=0.0f, EntityState state=EntityState::alive);
@@ -150,6 +161,12 @@ public:
 
 	bool is_building() const {
 		return aoe::is_building(type);
+	}
+
+	unsigned transport_capacity(bool heavy_transport = false) const noexcept {
+		if (type != EntityType::transport_ship)
+			return 0u;
+		return heavy_transport ? 10u : 5u;
 	}
 
 	bool die() noexcept;
@@ -187,6 +204,7 @@ public:
 
 	bool imgtick(unsigned n) noexcept;
 	bool in_range(const Entity&) const noexcept;
+	bool in_strike_range(const Entity&) const noexcept;
 private:
 	void reset_anim() noexcept;
 	bool set_state(EntityState) noexcept;

@@ -23,7 +23,7 @@ static const std::vector<TechInfo> techs {
 	{8, "Heavy Transport", EntityType::dock, 75, Resources(125, 150, 0, 0), 4, 0xb553, {0,103,-1,-1}, 2, false, 25},
 	{9, "Trireme with Catapult", EntityType::dock, 100, Resources(100, 300, 0, 0), 4, 0x9553, {7,103,-1,-1}, 2, false, 27},
 	{10, "Granary", none, 0, Resources(), 1, civ_all, {-1,-1,-1,-1}, 0, false, 69},
-	{11, "Stone Wall", EntityType::granary, 10, Resources(0, 50, 0, 0), 2, civ_all, {10,101,-1,-1}, 2, true, 29},
+	{11, "Small Wall", EntityType::granary, 10, Resources(0, 50, 0, 0), 2, civ_all, {10,101,-1,-1}, 2, true, 29},
 	{12, "Sentry Tower", EntityType::granary, 30, Resources(0, 120, 0, 50), 3, civ_all, {102,16,-1,-1}, 2, true, 49},
 	{13, "Medium Wall", EntityType::granary, 60, Resources(0, 180, 0, 100), 3, civ_all, {11,102,-1,-1}, 2, true, 31},
 	{14, "Fortifications", EntityType::granary, 75, Resources(0, 300, 0, 175), 4, 0x5bef, {13,103,-1,-1}, 2, true, 35},
@@ -65,7 +65,7 @@ static const std::vector<TechInfo> techs {
 	{51, "Metalworking", EntityType::storage_pit, 75, Resources(0, 200, 120, 0), 3, civ_all, {46,102,-1,-1}, 2, true, 33},
 	{52, "Metallurgy", EntityType::storage_pit, 100, Resources(0, 300, 180, 0), 4, 0x9f39, {51,103,-1,-1}, 2, true, 36},
 	{53, "Siege Workshop", none, 0, Resources(), 3, civ_all, {-1,-1,-1,-1}, 0, false, 69},
-	{54, "Heavy Catapult", EntityType::siege_workshop, 100, Resources(250, 300, 0, 0), 4, 0x53be, {53,103,-1,-1}, 2, true, 59},
+	{54, "Catapult", EntityType::siege_workshop, 100, Resources(250, 300, 0, 0), 4, 0x53be, {53,103,-1,-1}, 2, true, 59},
 	{55, "Archery Range", none, 0, Resources(), 2, civ_all, {-1,-1,-1,-1}, 0, false, 69},
 	{56, "Improved Bow", EntityType::archery_range, 60, Resources(80, 140, 0, 0), 3, 0xff55, {55,102,-1,-1}, 2, true, 51},
 	{57, "Composite Bow", EntityType::archery_range, 100, Resources(100, 180, 0, 0), 3, 0xc755, {56,102,-1,-1}, 2, true, 52},
@@ -167,8 +167,8 @@ static const std::vector<TrainRule> trains {
 	{EntityType::ballista, EntityType::siege_workshop, 58, 4, 0xfa1a},
 	{EntityType::helepolis, EntityType::siege_workshop, 27, 4, 0x3a1a},
 	{EntityType::priest, EntityType::temple, -1, 3, 0x7fff},
-	{EntityType::fishing_ship, EntityType::dock, 4, 3, 0xffdf},
-	{EntityType::trade_ship, EntityType::dock, 6, 3, civ_all},
+	{EntityType::fishing_ship, EntityType::dock, -1, 1, civ_all},
+	{EntityType::trade_ship, EntityType::dock, -1, 1, civ_all},
 	{EntityType::transport_ship, EntityType::dock, 1, 2, civ_all},
 	{EntityType::scout_ship, EntityType::dock, 3, 2, civ_all},
 	{EntityType::war_galley, EntityType::dock, 5, 3, civ_all},
@@ -177,7 +177,7 @@ static const std::vector<TrainRule> trains {
 };
 
 static const std::vector<BuildRule> builds {
-	{EntityType::town_center, 115, 3, civ_all, EntityType::max},
+	{EntityType::town_center, 115, 3, civ_all, EntityType::government_center},
 	{EntityType::house, -1, 1, civ_all, EntityType::max},
 	{EntityType::barracks, 91, 1, civ_all, EntityType::town_center},
 	{EntityType::granary, 88, 1, civ_all, EntityType::town_center},
@@ -185,7 +185,7 @@ static const std::vector<BuildRule> builds {
 	{EntityType::dock, 90, 1, civ_all, EntityType::town_center},
 	{EntityType::archery_range, 95, 2, civ_all, EntityType::barracks},
 	{EntityType::stable, 97, 2, civ_all, EntityType::barracks},
-	{EntityType::farm, 26, 2, civ_all, EntityType::max},
+	{EntityType::farm, 26, 2, civ_all, EntityType::market},
 	{EntityType::market, 94, 2, civ_all, EntityType::granary},
 	{EntityType::academy, 92, 3, 0xfeff, EntityType::stable},
 	{EntityType::siege_workshop, 96, 3, civ_all, EntityType::archery_range},
@@ -195,9 +195,9 @@ static const std::vector<BuildRule> builds {
 	{EntityType::sentry_tower, 12, 3, civ_all, EntityType::granary},
 	{EntityType::guard_tower, 15, 4, 0xebef, EntityType::granary},
 	{EntityType::ballista_tower, 2, 4, 0xe8ef, EntityType::granary},
-	{EntityType::wall, -1, 2, civ_all, EntityType::granary},
-	{EntityType::stone_wall, 11, 2, civ_all, EntityType::granary},
-	{EntityType::fortified_wall, 13, 3, civ_all, EntityType::granary},
+	{EntityType::wall, 11, 2, civ_all, EntityType::granary},
+	{EntityType::stone_wall, 13, 3, civ_all, EntityType::granary},
+	{EntityType::fortified_wall, 14, 4, 0x5bef, EntityType::granary},
 	{EntityType::wonder, 116, 4, civ_all, EntityType::max},
 };
 
@@ -217,15 +217,15 @@ const char *tech_description(unsigned id) {
 	case 7: return "Upgrades War Galley to Trireme";
 	case 8: return "Upgrades Light Transport to Heavy Transport";
 	case 9: return "Enables Catapult Trireme";
-	case 11: return "Upgrades Small Wall to Medium Wall";
+	case 11: return "Enables Small Wall construction";
 	case 12: return "Upgrades Watch Tower to Sentry Tower";
-	case 13: return "Upgrades Medium Wall to Fortified Wall";
-	case 14: return "Upgrades Wall and Tower defenses";
+	case 13: return "Upgrades Small Wall to Medium Wall";
+	case 14: return "Upgrades Medium Wall to Fortified Wall";
 	case 15: return "Upgrades Sentry Tower to Guard Tower";
 	case 16: return "Enables Watch Tower construction";
 	case 18: return "Priests +3 range";
 	case 19: return "Priests can convert enemy priests and buildings";
-	case 20: return "Legion +50% HP and attack bonus";
+	case 20: return "Priests convert +50% faster";
 	case 21: return "Doubles Priest HP";
 	case 22: return "Improves Priest conversion chance";
 	case 23: return "Villagers faster and stronger, hold less resources";
@@ -490,6 +490,9 @@ float civ_gather_mult(unsigned civ, EntityType resource) {
 	case 6: // Phoenician: wood +30%
 		if (is_tree(resource)) return 1.30f;
 		break;
+	case 8: // Persian: hunters +30%
+		if (is_huntable(resource)) return 1.30f;
+		break;
 	case 14: // Palmyran: all villagers work +20% faster
 		return 1.20f;
 	default:
@@ -725,9 +728,8 @@ EntityType upgrade_building(EntityType from, unsigned tech) {
 	case 12: return from == EntityType::watch_tower ? EntityType::sentry_tower : from;
 	case 15: return from == EntityType::sentry_tower ? EntityType::guard_tower : from;
 	case 2: return from == EntityType::guard_tower ? EntityType::ballista_tower : from;
-	case 11: return from == EntityType::wall ? EntityType::stone_wall : from;
-	case 13: return from == EntityType::stone_wall ? EntityType::fortified_wall : from;
-	case 14: return from == EntityType::stone_wall || from == EntityType::fortified_wall ? EntityType::fortified_wall : from;
+	case 13: return from == EntityType::wall ? EntityType::stone_wall : from;
+	case 14: return from == EntityType::stone_wall ? EntityType::fortified_wall : from;
 	default: return from;
 	}
 }

@@ -83,6 +83,7 @@ struct AiState {
 	unsigned scout_wp_idx = 0;
 	unsigned gather_search_idx = 0;
 	bool has_known_enemy = false;
+	bool has_enemy_wonder = false;
 	float enemy_x = 0.f, enemy_y = 0.f;
 	unsigned enemy_pid = 0;
 	uint64_t enemy_seen_tick = 0;
@@ -105,8 +106,8 @@ class Player final {
 public:
 	PlayerSetting init;
 	Resources res;
-private:
 	PlayerAchievements achievements;
+private:
 	std::set<IdPoolRef> entities;
 public:
 	uint64_t explored_max;
@@ -161,20 +162,68 @@ class PlayerView final {
 public:
 	PlayerSetting init;
 	Resources res;
-	uint32_t military;
-	int64_t score;
+	uint32_t military = 0;
+	int32_t economy = 0;
+	uint32_t religion = 0;
+	uint32_t technology = 0;
+	int64_t score = 0;
+	uint32_t kills = 0;
+	uint32_t losses = 0;
+	uint32_t razings = 0;
+	uint32_t food_total = 0;
+	uint32_t wood_total = 0;
+	uint32_t stone_total = 0;
+	uint32_t gold_total = 0;
+	uint16_t military_size = 0;
+	uint16_t villagers = 0;
+	uint16_t units = 0;
+	uint16_t conversions = 0;
+	uint16_t temples = 0;
+	uint16_t wonders = 0;
+	uint16_t technologies = 0;
 	unsigned index = 0;
-	unsigned age;
+	unsigned age = 1;
 	unsigned pop = 0;
 	unsigned pop_cap = 0;
 	uint32_t techs[4] = {};
 	bool steroids = false;
 	bool explored = false;
 	bool no_fog = false;
-	bool alive;
-	bool resigned;
+	bool alive = true;
+	bool resigned = false;
+	bool most_technologies = false;
+	bool bronze_first = false;
+	bool iron_first = false;
 
-	PlayerView(const PlayerSetting &ps) : init(ps), res(ps.res), military(0), score(0), age(1), alive(true), resigned(false) {}
+	PlayerView(const PlayerSetting &ps) : init(ps), res(ps.res) {}
+};
+
+struct TimelinePlayerPoint {
+	uint16_t pop = 0;
+	uint16_t military = 0;
+	uint16_t workers = 0;
+	int32_t score = 0;
+	uint8_t age = 1;
+	bool alive = true;
+};
+
+struct TimelineSample {
+	uint32_t tick = 0;
+	std::vector<TimelinePlayerPoint> players; // indexed by playerid (0=gaia unused)
+};
+
+enum class TimelineEventKind : uint8_t {
+	age_tool,
+	age_bronze,
+	age_iron,
+	wonder_done,
+	defeated,
+};
+
+struct TimelineEvent {
+	uint32_t tick = 0;
+	uint8_t playerid = 0;
+	TimelineEventKind kind = TimelineEventKind::age_tool;
 };
 
 class GameView;
@@ -217,6 +266,11 @@ class Game final {
 	unsigned modflags, ticks;
 	unsigned team_won;
 	std::atomic<unsigned> local_player;
+	std::vector<TimelineSample> timeline;
+	std::vector<TimelineEvent> timeline_events;
+	uint32_t last_timeline_tick = 0;
+	std::vector<uint8_t> last_timeline_age;
+	std::vector<bool> last_timeline_alive;
 	friend GameView;
 	friend LocalClient;
 public:
@@ -255,6 +309,7 @@ public:
 	PlayerView pv(unsigned);
 private:
 	void entity_update_locked(const EntityView &ev);
+	void record_timeline_locked(bool force);
 	void imgtick(unsigned n);
 };
 
@@ -270,7 +325,10 @@ public:
 	std::set<IdPoolRef> particles_spawned;
 	std::vector<PlayerView> players;
 	std::vector<unsigned> players_died;
+	std::vector<TimelineSample> timeline;
+	std::vector<TimelineEvent> timeline_events;
 	unsigned ticks; // animation clock
+	unsigned team_won = 0;
 
 	GameView();
 

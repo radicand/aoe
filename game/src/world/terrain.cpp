@@ -26,9 +26,9 @@ void Terrain::resize(unsigned width, unsigned height, unsigned seed, unsigned pl
 
 	tiles.resize(count, 0);
 	hmap.resize(count, 0);
-	obstructed.resize(count, false);
-	farms.resize(count, false);
-	resources.resize(count, false);
+	obstructed.assign(count, false);
+	farms.assign(count, false);
+	resources.assign(count, false);
 }
 
 tile_t Terrain::tile_at(unsigned x, unsigned y) {
@@ -143,7 +143,10 @@ bool Terrain::terrain_allows_building(EntityType t, int x, int y) const {
 
 	if (t == EntityType::dock) {
 		// original: only water and beach, the center is water and at least one tile next to it is beach
-		auto beach = [&](int xx, int yy) { return tile_type(tiles.at((size_t)yy * w + (unsigned)xx)) == TileType::water_desert; };
+		auto beach = [&](int xx, int yy) {
+			return xx >= 0 && yy >= 0 && (unsigned)xx < w && (unsigned)yy < h
+				&& tile_type(tiles.at((size_t)yy * w + (unsigned)xx)) == TileType::water_desert;
+		};
 		return !land && is_water(tile_type(tiles.at((size_t)y * w + (unsigned)x)))
 			&& (beach(x - 1, y) || beach(x + 1, y) || beach(x, y - 1) || beach(x, y + 1));
 	}

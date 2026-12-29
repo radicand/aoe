@@ -246,35 +246,38 @@ bool stand_tile(const Terrain &t, int x, int y) {
 bool reachable_stand(Terrain &t, EntityType mover, float vx, float vy, int bx, int by, int span, float &ox, float &oy) {
 	int x0 = bx - span / 2, y0 = by - span / 2;
 	struct Cand { float d; float x; float y; };
-	std::vector<Cand> cands;
+	std::vector<std::pair<int, int>> path;
 
 	for (int radius = 1; radius <= 3; ++radius) {
+		std::vector<Cand> cands;
 		for (int iy = y0 - radius; iy < y0 + span + radius; ++iy) {
 			for (int ix = x0 - radius; ix < x0 + span + radius; ++ix) {
-				if (ix >= x0 && ix < x0 + span && iy >= y0 && iy < y0 + span)
+				if (ix >= x0 - (radius - 1) && ix < x0 + span + (radius - 1)
+					&& iy >= y0 - (radius - 1) && iy < y0 + span + (radius - 1))
 					continue;
 				if (!stand_tile(t, ix, iy))
 					continue;
 				float cx = ix + 0.5f, cy = iy + 0.5f;
-				float ex = std::clamp(cx, (float)x0, (float)(x0 + span));
-				float ey = std::clamp(cy, (float)y0, (float)(y0 + span));
-				float edx = cx - ex, edy = cy - ey;
-				if (edx * edx + edy * edy > 0.85f * 0.85f)
-					continue;
+				if (radius == 1) {
+					float ex = std::clamp(cx, (float)x0, (float)(x0 + span));
+					float ey = std::clamp(cy, (float)y0, (float)(y0 + span));
+					float edx = cx - ex, edy = cy - ey;
+					if (edx * edx + edy * edy > 0.85f * 0.85f)
+						continue;
+				}
 				float dx = cx - vx, dy = cy - vy;
 				cands.push_back({dx * dx + dy * dy, cx, cy});
 			}
 		}
-	}
 
-	std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.d < b.d; });
-	std::vector<std::pair<int, int>> path;
-	for (const Cand &c : cands) {
-		if (!find_tile_path(t, mover, vx, vy, c.x, c.y, path))
-			continue;
-		ox = c.x;
-		oy = c.y;
-		return true;
+		std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.d < b.d; });
+		for (const Cand &c : cands) {
+			if (!find_tile_path(t, mover, vx, vy, c.x, c.y, path))
+				continue;
+			ox = c.x;
+			oy = c.y;
+			return true;
+		}
 	}
 	return false;
 }

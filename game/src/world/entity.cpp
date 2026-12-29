@@ -54,6 +54,8 @@ bool Entity::set_state(EntityState s) noexcept {
 	EntityState old = state;
 
 	state = s;
+	if (s == EntityState::decaying)
+		build_progress = 0.0f;
 	reset_anim();
 
 	return old != s;
@@ -64,6 +66,8 @@ bool Entity::try_state(EntityState s) noexcept {
 		return false;
 
 	state = s;
+	if (s == EntityState::decaying)
+		build_progress = 0.0f;
 	reset_anim();
 
 	return true;
@@ -134,13 +138,39 @@ static bool step_aside(Entity &e, WorldView &wv) noexcept {
 
 bool Entity::move(WorldView &wv) noexcept {
 	if (path.empty() || path_i >= path.size() || path_gx != target_x || path_gy != target_y) {
+		if (state == EntityState::build_follow && build_path_backoff > 0) {
+			--build_path_backoff;
+			return false;
+		}
 		if (!plan_path(wv)) {
-			if (step_aside(*this, wv))
+			// Only use step_aside when physically trapped on an impassable tile.
+			// find_tile_path ignores other units, so stepping between passable tiles
+			// when no terrain path exists only causes units/animals to flip back and forth.
+			bool trapped = !tile_passable(wv, type, (int)x, (int)y);
+			if (trapped && step_aside(*this, wv)) {
+				build_path_backoff = 0;
+				build_path_fails = 0;
 				return true;
-			if (state == EntityState::build_follow)
-				return true;
+			}
+			if (state == EntityState::build_follow) {
+				if (++build_path_fails >= 3) {
+					IdPoolRef bad = target_ref;
+					float sx = 0.f, sy = 0.f;
+					if (Entity *next = wv.nearest_unfinished_building(playerid, x, y, 24.0f, type, ref, sx, sy, bad))
+						return task_build(*next, sx, sy);
+					target_ref = invalid_ref;
+					build_path_backoff = 0;
+					build_path_fails = 0;
+					return set_state(EntityState::alive);
+				}
+				build_path_backoff = 30;
+				return false;
+			}
+			path.clear();
 			return set_state(EntityState::alive);
 		}
+		build_path_backoff = 0;
+		build_path_fails = 0;
 	}
 
 	float speed = wv.move_speed(*this);
@@ -232,6 +262,21 @@ bool Entity::move(WorldView &wv) noexcept {
 	// A unit left inside a footprint cannot step off if every short step stays blocked.
 	bool escaping = !tile_passable(wv, type, (int)x, (int)y);
 	if (!tile_passable(wv, type, (int)nx, (int)ny) && !escaping) {
+		// If a diagonal step clips an impassable corner, recenter on the current
+		// passable tile before replanning so we don't spin on the same blocked corner.
+		float cx = (float)(int)x + 0.5f, cy = (float)(int)y + 0.5f;
+		float cdx = cx - x, cdy = cy - y;
+		if (cdx * cdx + cdy * cdy > 0.01f) {
+			float cd = std::sqrt(cdx * cdx + cdy * cdy);
+			if (cd <= speed) {
+				x = cx;
+				y = cy;
+			} else {
+				x += (cdx / cd) * speed;
+				y += (cdy / cd) * speed;
+			}
+			return true;
+		}
 		path.clear();
 		return plan_path(wv);
 	}
@@ -250,11 +295,12 @@ bool Entity::attack(WorldView &wv) noexcept {
 		return set_state(EntityState::moving);
 	}
 
-	// stop attacking if dead or same player (except working a completed friendly farm or priest healing friendly unit)
+	// stop attacking if dead or allied (except working a completed friendly farm or priest healing allied unit)
 	const bool farming_own = t->type == EntityType::farm && t->playerid == playerid && t->built && t->food_left > 0 && is_worker(type);
-	const bool healing_own = type == EntityType::priest && t->playerid == playerid && !aoe::is_building(t->type) && !is_resource(t->type) && t->stats.hp < t->stats.maxhp;
+	const bool is_ally = t->playerid == playerid || (t->playerid != Player::gaia && !wv.is_enemy(playerid, t->playerid));
+	const bool healing_own = type == EntityType::priest && is_ally && !aoe::is_building(t->type) && !is_resource(t->type) && t->stats.hp < t->stats.maxhp;
 	const bool hunting_carcass = is_worker(type) && is_huntable(t->type) && t->state == EntityState::decaying && t->food_left > 0;
-	if ((!t->is_alive() && !hunting_carcass) || (t->playerid == playerid && !farming_own && !healing_own)) {
+	if ((!t->is_alive() && !hunting_carcass) || (is_ally && !farming_own && !healing_own)) {
 		target_ref = invalid_ref;
 		return set_state(EntityState::alive);
 	}
@@ -283,14 +329,7 @@ bool Entity::attack(WorldView &wv) noexcept {
 	}
 	if (!within && state == EntityState::attack && !is_building() && !is_resource(t->type) && weapon_range(type) == 0.0f) {
 		// Allow a melee swing already in progress to finish if the fleeing target is still within follow-through reach.
-		float arx, ary, trx, tryy;
-		combat_radius(*this, arx, ary);
-		combat_radius(*t, trx, tryy);
-		float rdx = std::max(0.0f, std::fabs(t->x - x) - arx - trx);
-		float rdy = std::max(0.0f, std::fabs(t->y - y) - ary - tryy);
-		float gap = std::sqrt(rdx * rdx + rdy * rdy);
-		float reach = std::sqrt(arx * arx + ary * ary) + 0.95f;
-		if (gap <= reach)
+		if (in_strike_range(*t))
 			within = true;
 	}
 	if (within) {
@@ -443,6 +482,9 @@ bool Entity::tick(WorldView &wv) noexcept {
 	case EntityState::build_follow: {
 		Entity *t = wv.try_get(target_ref);
 		if (!t || !t->is_alive() || !t->is_building() || t->playerid != playerid || t->stats.hp >= t->stats.maxhp) {
+			float sx = 0.f, sy = 0.f;
+			if (Entity *next = wv.nearest_unfinished_building(playerid, x, y, 24.0f, type, ref, sx, sy))
+				return task_build(*next, sx, sy);
 			target_ref = invalid_ref;
 			return set_state(EntityState::alive);
 		}
@@ -460,6 +502,9 @@ bool Entity::tick(WorldView &wv) noexcept {
 	case EntityState::build: {
 		Entity *t = wv.try_get(target_ref);
 		if (!t || !t->is_alive() || !t->is_building() || t->playerid != playerid || t->stats.hp >= t->stats.maxhp) {
+			float sx = 0.f, sy = 0.f;
+			if (Entity *next = wv.nearest_unfinished_building(playerid, x, y, 24.0f, type, ref, sx, sy))
+				return task_build(*next, sx, sy);
 			target_ref = invalid_ref;
 			return set_state(EntityState::alive);
 		}
@@ -487,16 +532,52 @@ void Entity::set_type(EntityType type, bool resethp) {
 		return;
 
 	unsigned hp = stats.hp;
+	unsigned maxhp = stats.maxhp;
+	const EntityInfo &old_info = entity_info.at((unsigned)this->type);
+	const unsigned atk_bonus = stats.attack > old_info.atk ? (stats.attack - old_info.atk) : 0u;
+	const unsigned atk_bld_bonus = stats.attack_bld > old_info.atk_bld ? (stats.attack_bld - old_info.atk_bld) : 0u;
 	stats = entity_info.at((unsigned)type);
 
-	if (!resethp)
+	if (!resethp) {
+		if (is_worker(this->type) && is_worker(type)) {
+			if (maxhp > stats.maxhp)
+				stats.maxhp = maxhp;
+			stats.attack += atk_bonus;
+			stats.attack_bld += atk_bld_bonus;
+		}
 		stats.hp = std::clamp(hp, 0u, stats.maxhp);
+	}
 
 	this->type = type;
 }
 
-unsigned Entity::get_atk(const EntityStats &stats) noexcept {
-	return std::min(stats.hp, is_building() ? stats.attack_bld : stats.attack);
+unsigned Entity::get_atk(const EntityStats &aggr) noexcept {
+	return std::min(this->stats.hp, is_building() ? aggr.attack_bld : aggr.attack);
+}
+
+static bool is_pierce_attacker(EntityType t) noexcept {
+	switch (t) {
+	case EntityType::slinger:
+	case EntityType::bowman:
+	case EntityType::improved_bowman:
+	case EntityType::composite_bowman:
+	case EntityType::chariot_archer:
+	case EntityType::horse_archer:
+	case EntityType::heavy_horse_archer:
+	case EntityType::elephant_archer:
+	case EntityType::ballista:
+	case EntityType::helepolis:
+	case EntityType::scout_ship:
+	case EntityType::war_galley:
+	case EntityType::trireme:
+	case EntityType::watch_tower:
+	case EntityType::sentry_tower:
+	case EntityType::guard_tower:
+	case EntityType::ballista_tower:
+		return true;
+	default:
+		return false;
+	}
 }
 
 bool Entity::hit(WorldView &wv, Entity &aggressor) noexcept {
@@ -505,9 +586,9 @@ bool Entity::hit(WorldView &wv, Entity &aggressor) noexcept {
 
 	switch (aggressor.type) {
 	case EntityType::priest:
-		if (playerid == aggressor.playerid) {
+		if (playerid == aggressor.playerid || (playerid != Player::gaia && !wv.is_enemy(aggressor.playerid, playerid))) {
 			if (!is_building() && !is_resource(type) && stats.hp < stats.maxhp) {
-				stats.hp = std::min(stats.maxhp, stats.hp + 4u);
+				stats.hp = std::min(stats.maxhp, stats.hp + (unsigned)std::max<uint8_t>(1u, aggressor.heal_rate));
 				if (stats.hp >= stats.maxhp) {
 					aggressor.target_ref = invalid_ref;
 					aggressor.set_state(EntityState::alive);
@@ -573,6 +654,11 @@ bool Entity::hit(WorldView &wv, Entity &aggressor) noexcept {
 			break;
 		}
 
+		if (atk > 0u) {
+			unsigned arm = is_pierce_attacker(aggressor.type) ? (unsigned)pierce_armor : (unsigned)armor;
+			atk = atk > arm ? (atk - arm) : 1u;
+		}
+
 		if (stats.hp <= atk) {
 			if (is_huntable(type)) {
 				// Decomp t_c_obj.cpp:674: a predator kill leaves 0 food on the carcass.
@@ -601,9 +687,10 @@ bool Entity::hit(WorldView &wv, Entity &aggressor) noexcept {
 	// TODO do we need to recompute target_ref?
 
 	// if we don't have a target ourselves, make this our target or if we are collecting resources and get attack by something else
-	if (target_ref == invalid_ref
+	const bool hostile = wv.is_enemy(playerid, aggressor.playerid) || (aggressor.playerid == Player::gaia && is_predator(aggressor.type));
+	if (hostile && this->stats.attack > 0 && (target_ref == invalid_ref
 		|| (is_worker(type) && !is_resource(aggressor.type))
-		|| (state == EntityState::attack_follow && (in_range(aggressor) || (is_boat(type) && is_boat(aggressor.type)))))
+		|| (state == EntityState::attack_follow && (in_range(aggressor) || (is_boat(type) && is_boat(aggressor.type))))))
 		task_attack(aggressor);
 
 	return true;
@@ -619,8 +706,13 @@ bool Entity::task_cancel(bool user) noexcept {
 		this->target_ref = invalid_ref;
 
 	// disable autotask if user initiated
-	if (user)
+	if (user) {
 		autotask = false;
+		embark_target = invalid_ref;
+		unload_pending = false;
+	}
+	build_path_backoff = 0;
+	build_path_fails = 0;
 
 	return b;
 }
@@ -637,6 +729,10 @@ bool Entity::task_move(float x, float y) noexcept {
 	this->path_i = 0;
 	this->state = EntityState::moving;
 	autotask = false;
+	embark_target = invalid_ref;
+	unload_pending = false;
+	build_path_backoff = 0;
+	build_path_fails = 0;
 
 	return true;
 }
@@ -677,6 +773,10 @@ bool Entity::task_attack(Entity &e) noexcept {
 	this->target_y = e.y;
 	this->path.clear();
 	this->path_i = 0;
+	embark_target = invalid_ref;
+	unload_pending = false;
+	build_path_backoff = 0;
+	build_path_fails = 0;
 
 	lookat(e.x, e.y);
 
@@ -732,6 +832,10 @@ bool Entity::task_farm(Entity &farm) noexcept {
 	target_y = farm.y;
 	path.clear();
 	path_i = 0;
+	embark_target = invalid_ref;
+	unload_pending = false;
+	build_path_backoff = 0;
+	build_path_fails = 0;
 	lookat(farm.x, farm.y);
 	set_type(EntityType::worker_berries);
 	autotask = false;
@@ -750,6 +854,10 @@ bool Entity::task_build(Entity &building, float x, float y) noexcept {
 	target_y = y;
 	path.clear();
 	path_i = 0;
+	embark_target = invalid_ref;
+	unload_pending = false;
+	build_path_backoff = 0;
+	build_path_fails = 0;
 	state = EntityState::build_follow;
 	autotask = false;
 	return true;
@@ -930,9 +1038,33 @@ bool Entity::in_range(const Entity &e) const noexcept {
 		dy = 0.f;
 	float gap = std::sqrt(dx * dx + dy * dy);
 	float wr = weapon_range(type);
+	if (wr > 0.0f && range_bonus != 0.0f)
+		wr = std::max(0.0f, wr + range_bonus);
 	float mwr = min_weapon_range(type);
 	float reach = std::sqrt(arx * arx + ary * ary) + wr + 0.3f;
 	return gap <= reach && (mwr <= 0.0f || gap >= mwr);
+}
+
+bool Entity::in_strike_range(const Entity &e) const noexcept {
+	if (is_resource(e.type) || (is_worker(type) && is_huntable(e.type) && e.state == EntityState::decaying))
+		return in_range(e);
+	if (e.type == EntityType::farm && e.playerid == playerid && is_worker(type))
+		return in_range(e);
+
+	// Allow an attack already in progress to land if a moving target stepped just past
+	// normal acquisition reach during the swing/windup animation.
+	float arx, ary, trx, tryy;
+	combat_radius(*this, arx, ary);
+	combat_radius(e, trx, tryy);
+	float dx = std::max(0.0f, std::fabs(e.x - x) - arx - trx);
+	float dy = std::max(0.0f, std::fabs(e.y - y) - ary - tryy);
+	float gap = std::sqrt(dx * dx + dy * dy);
+	float wr = weapon_range(type);
+	if (wr > 0.0f && range_bonus != 0.0f)
+		wr = std::max(0.0f, wr + range_bonus);
+	float bonus = (wr == 0.0f && !is_building()) ? 0.95f : 0.65f;
+	float reach = std::sqrt(arx * arx + ary * ary) + wr + bonus;
+	return gap <= reach;
 }
 
 static float attack_reload_ticks(EntityType t) noexcept {
@@ -942,6 +1074,7 @@ static float attack_reload_ticks(EntityType t) noexcept {
 	case EntityType::heavy_catapult: return 100.0f; // 5.0s at 20 TPS (EMPIRES.DAT)
 	case EntityType::ballista:
 	case EntityType::helepolis:      return 60.0f;  // 3.0s at 20 TPS
+	case EntityType::slinger:        return 30.0f;  // 1.5s at 20 TPS
 	case EntityType::bowman:
 	case EntityType::improved_bowman:
 	case EntityType::composite_bowman:
@@ -958,6 +1091,10 @@ static float attack_reload_ticks(EntityType t) noexcept {
 	case EntityType::ballista_tower: return 30.0f;  // 1.5s at 20 TPS
 	case EntityType::fire_galley:    return 24.0f;  // 1.2s at 20 TPS
 	case EntityType::priest:         return 30.0f;
+	case EntityType::worker_wood1:
+	case EntityType::worker_wood2:
+	case EntityType::worker_gold:
+	case EntityType::worker_stone:   return 15.0f;  // matches 11-frame gather swing (~17 ticks)
 	default:                         return 24.0f;  // 1.2s melee swing
 	}
 }
@@ -993,12 +1130,19 @@ bool Entity::imgtick(unsigned n) noexcept {
 			break;
 		case EntityState::decaying:
 			mult = img.decaying;
-			more = fmodf(subimage, mult) < mult - 0.5;
-			subimage = std::min<float>(fmodf(subimage, mult) + n * 0.002, mult - 1) + face * mult;
+			if (mult <= 1) {
+				build_progress += n * 0.002f;
+				more = build_progress < 1.0f;
+				subimage = (float)(face * mult);
+			} else {
+				float cur = fmodf(subimage, (float)mult);
+				more = cur < (float)mult - 0.5f;
+				subimage = std::min<float>(cur + n * 0.002f, (float)(mult - 1)) + face * mult;
+			}
 			break;
 		case EntityState::attack: {
 			mult = img.attack ? img.attack : 1;
-			const float reload = attack_reload_ticks(type);
+			const float reload = std::max(1.0f, attack_reload_ticks(type) * (reload_mult > 0.0f ? reload_mult : 1.0f));
 			if (mult == 1) {
 				if (n > 0 && attack_cd <= 0.0f) {
 					attack_cd = reload;
@@ -1054,10 +1198,17 @@ bool Entity::imgtick(unsigned n) noexcept {
 			break;
 		}
 		}
-	} else if (is_building() && is_alive()) {
-		if (is_tower(type) && state == EntityState::attack) {
-			// Fire once per 30 ticks (~1.5s at 20 TPS).
-			constexpr float reload = 30.0f;
+	} else if (is_building()) {
+		if (!is_alive()) {
+			if (state == EntityState::decaying) {
+				build_progress += n * 0.01f;
+				more = build_progress < 1.0f;
+			} else {
+				more = false;
+			}
+		} else if (is_tower(type) && state == EntityState::attack) {
+			// Fire once per 30 ticks (~1.5s at 20 TPS), scaled by reload_mult.
+			const float reload = std::max(1.0f, 30.0f * (reload_mult > 0.0f ? reload_mult : 1.0f));
 			float next = fmodf(subimage, reload) + (float)n;
 			bool fired = n > 0 && next >= reload;
 			subimage = fired ? fmodf(next, reload) : next;

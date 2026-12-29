@@ -18,7 +18,7 @@ PlayerSetting::PlayerSetting(const std::string &name, int civ, unsigned team, Re
 void sp_game_settings_randomize() {
 	unsigned civs = old_lang.civ_names.size();
 
-	if (civs < 1)
+	if (civs < 1 || sp_player_count <= first_player_idx)
 		return;
 
 	std::random_device rd;
@@ -33,9 +33,12 @@ void sp_game_settings_randomize() {
 		ps.civ = rngCiv(gen);
 
 		auto &names = old_lang.civs.at(old_lang.civ_names[ps.civ]);
-
-		std::uniform_int_distribution<> rngName(0, names.size() - 1);
-		ps.name = names[rngName(gen)];
+		if (!names.empty()) {
+			std::uniform_int_distribution<> rngName(0, names.size() - 1);
+			ps.name = names[rngName(gen)];
+		} else {
+			ps.name = "Computer";
+		}
 
 		ps.team = sp_randomize_teams ? rngTeam(gen) : j;
 	}
@@ -149,6 +152,7 @@ void sp_prepare_start() {
 
 	sp_player_count = sp_player_ui_count + 1;
 	sp_scn.age = sp_age_choice < 0 ? 1 : sp_age_choice;
+	sp_scn.difficulty = sp_difficulty < 5 ? sp_difficulty : 1;
 	sp_apply_resource_level();
 
 	std::random_device rd;

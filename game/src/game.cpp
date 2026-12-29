@@ -8,6 +8,42 @@
 
 namespace aoe {
 
+namespace {
+
+struct PendingSfx {
+	std::optional<SfxId> sfx;
+	float x = 0.0f;
+	float y = 0.0f;
+	unsigned playerid = 0;
+	bool warn_convert = false;
+};
+
+thread_local std::vector<PendingSfx> *tl_sfx_sink = nullptr;
+
+struct SfxSinkGuard {
+	std::vector<PendingSfx> *prev;
+	explicit SfxSinkGuard(std::vector<PendingSfx> &sink) : prev(tl_sfx_sink) {
+		tl_sfx_sink = &sink;
+	}
+	~SfxSinkGuard() {
+		tl_sfx_sink = prev;
+	}
+};
+
+void play_pending_sfx(const std::vector<PendingSfx> &pending) {
+	if (pending.empty())
+		return;
+	EngineView ev;
+	for (const PendingSfx &p : pending) {
+		if (p.sfx.has_value())
+			ev.play_world_sfx(p.sfx.value(), p.x, p.y, p.playerid);
+		if (p.warn_convert)
+			ev.play_sfx(SfxId::conversion_warn);
+	}
+}
+
+} // namespace
+
 std::map<EntityType, SfxId> spawn_sfx{
 	{EntityType::villager, SfxId::villager_spawn},
 	{EntityType::melee1, SfxId::melee_spawn},
@@ -73,16 +109,98 @@ void Game::resize(const ScenarioSettings &scn) {
 	particles.clear();
 	particles_spawned.clear();
 
+	timeline.clear();
+	timeline_events.clear();
+	last_timeline_tick = 0;
+	last_timeline_age.clear();
+	last_timeline_alive.clear();
+	ticks = 0;
+	team_won = 0;
+
 	t.resize(scn.width, scn.height, scn.seed, scn.players.size(), scn.wrap, scn.type);
 	modflags |= (unsigned)-1;
 }
 
+void Game::record_timeline_locked(bool force) {
+	if (players.size() <= 1)
+		return;
+	if (!force && !timeline.empty() && ticks < last_timeline_tick + 100u)
+		return;
+
+	const size_t n = players.size();
+	if (last_timeline_age.size() < n)
+		last_timeline_age.resize(n, 1);
+	if (last_timeline_alive.size() < n)
+		last_timeline_alive.resize(n, true);
+
+	TimelineSample sample;
+	sample.tick = ticks;
+	sample.players.resize(n);
+
+	for (const Entity &e : entities) {
+		if (!e.is_alive() || e.playerid == 0 || e.playerid >= n)
+			continue;
+		if (is_building(e.type) || is_resource(e.type) || e.type == EntityType::bird1 || is_fauna(e.type))
+			continue;
+		auto &pt = sample.players[e.playerid];
+		++pt.pop;
+		if (is_worker(e.type) || e.type == EntityType::fishing_ship || e.type == EntityType::trade_ship)
+			++pt.workers;
+		else
+			++pt.military;
+	}
+
+	for (size_t i = 1; i < n; ++i) {
+		const PlayerView &pv = players[i];
+		auto &pt = sample.players[i];
+		pt.score = (int32_t)std::clamp<int64_t>(pv.score, INT32_MIN, INT32_MAX);
+		pt.age = (uint8_t)std::clamp(pv.age, 1u, 4u);
+		pt.alive = pv.alive;
+
+		if (pt.age > last_timeline_age[i]) {
+			for (uint8_t a = (uint8_t)(last_timeline_age[i] + 1); a <= pt.age; ++a) {
+				TimelineEventKind kind = a == 2 ? TimelineEventKind::age_tool
+					: (a == 3 ? TimelineEventKind::age_bronze : TimelineEventKind::age_iron);
+				timeline_events.push_back({ticks, (uint8_t)i, kind});
+			}
+			last_timeline_age[i] = pt.age;
+		}
+		if (last_timeline_alive[i] && !pv.alive) {
+			timeline_events.push_back({ticks, (uint8_t)i, TimelineEventKind::defeated});
+			last_timeline_alive[i] = false;
+		}
+	}
+
+	// Avoid duplicate sample at identical tick on force-record
+	if (!timeline.empty() && timeline.back().tick == sample.tick)
+		timeline.back() = std::move(sample);
+	else
+		timeline.push_back(std::move(sample));
+	// Cap timeline history to 600 samples (~50 minutes at 5s intervals; thin older pairs if exceeded)
+	if (timeline.size() > 600) {
+		std::vector<TimelineSample> thinned;
+		thinned.reserve(301);
+		for (size_t i = 0; i < timeline.size(); i += 2)
+			thinned.push_back(std::move(timeline[i]));
+		if (timeline.size() % 2 == 0)
+			thinned.push_back(std::move(timeline.back()));
+		timeline = std::move(thinned);
+	}
+	last_timeline_tick = ticks;
+}
+
 void Game::tick(unsigned n) {
 	ZoneScoped;
-	std::lock_guard<std::mutex> lk(m);
-	running = true;
-	ticks += n;
-	imgtick(n);
+	std::vector<PendingSfx> pending_sfx;
+	{
+		std::lock_guard<std::mutex> lk(m);
+		SfxSinkGuard guard(pending_sfx);
+		running = true;
+		ticks += n;
+		imgtick(n);
+		record_timeline_locked(false);
+	}
+	play_pending_sfx(pending_sfx);
 }
 
 void Game::gameover(unsigned team) noexcept {
@@ -90,6 +208,7 @@ void Game::gameover(unsigned team) noexcept {
 	std::lock_guard<std::mutex> lk(m);
 	running = false;
 	team_won = team;
+	record_timeline_locked(true);
 }
 
 unsigned Game::winning_team() noexcept {
@@ -147,13 +266,8 @@ void Game::imgtick(unsigned n) {
 					}
 				}
 			}
-			if (sfx.has_value() || warn_convert) {
-				EngineView ev;
-				if (sfx.has_value())
-					ev.play_world_sfx(sfx.value(), ent.x, ent.y, ent.playerid);
-				if (warn_convert)
-					ev.play_sfx(SfxId::conversion_warn);
-			}
+			if ((sfx.has_value() || warn_convert) && tl_sfx_sink)
+				tl_sfx_sink->push_back({sfx, ent.x, ent.y, ent.playerid, warn_convert});
 		}
 		++it;
 	}
@@ -203,8 +317,10 @@ void Game::set_players(const std::vector<PlayerSetting> &lst) {
 
 	players.clear();
 
-	for (const PlayerSetting &ps : lst)
-		players.emplace_back(ps);
+	for (unsigned i = 0; i < lst.size(); ++i) {
+		PlayerView &p = players.emplace_back(lst[i]);
+		p.index = i;
+	}
 
 	modflags |= (unsigned)GameMod::players;
 }
@@ -215,8 +331,28 @@ void Game::set_player_score(unsigned idx, const NetPlayerScore &ps) {
 	if (idx < players.size()) {
 		PlayerView &p = players[idx];
 
-		p.score = ps.score;
-		p.military = ps.military;
+		p.score             = ps.score;
+		p.military          = ps.military;
+		p.economy           = ps.economy;
+		p.religion          = ps.religion;
+		p.technology        = ps.technology;
+		p.kills             = ps.kills;
+		p.losses            = ps.losses;
+		p.razings           = ps.razings;
+		p.food_total        = ps.food;
+		p.wood_total        = ps.wood;
+		p.stone_total       = ps.stone;
+		p.gold_total        = ps.gold;
+		p.military_size     = ps.military_size;
+		p.villagers         = ps.villagers;
+		p.units             = ps.units;
+		p.conversions       = ps.conversions;
+		p.temples           = ps.temples;
+		p.wonders           = ps.wonders;
+		p.technologies      = ps.technologies;
+		p.most_technologies = ps.most_technologies;
+		p.bronze_first      = ps.bronze_first;
+		p.iron_first        = ps.iron_first;
 		if (ps.age)
 			p.age = ps.age;
 		p.alive = ps.alive;
@@ -228,7 +364,10 @@ void Game::set_player_score(unsigned idx, const NetPlayerScore &ps) {
 void Game::set_player_resources(unsigned idx, const Resources &res) {
 	std::lock_guard<std::mutex> lk(m);
 
-	PlayerView &p = players.at(idx);
+	if (idx >= players.size())
+		return;
+
+	PlayerView &p = players[idx];
 	p.res = res;
 
 	modflags |= (unsigned)GameMod::players;
@@ -237,7 +376,10 @@ void Game::set_player_resources(unsigned idx, const Resources &res) {
 void Game::set_player_status(unsigned idx, const PlayerView &status) {
 	std::lock_guard<std::mutex> lk(m);
 
-	PlayerView &p = players.at(idx);
+	if (idx >= players.size())
+		return;
+
+	PlayerView &p = players[idx];
 	p.res = status.res;
 	p.age = status.age;
 	p.pop = status.pop;
@@ -254,13 +396,18 @@ void Game::set_player_status(unsigned idx, const PlayerView &status) {
 void Game::player_died(unsigned pos) {
 	std::lock_guard<std::mutex> lk(m);
 
-	players.at(pos).alive = false;
+	if (pos >= players.size())
+		return;
+
+	players[pos].alive = false;
 	modflags |= (unsigned)GameMod::players;
 }
 
 void Game::entity_add(const EntityView &ev) {
 	std::lock_guard<std::mutex> lk(m);
 
+	if (auto it = entities.find(ev.ref); it != entities.end())
+		entities.erase(it);
 	entities.emplace(ev);
 	if (!is_resource(ev.type))
 		active_refs.emplace(ev.ref);
@@ -272,6 +419,8 @@ void Game::entity_add(const EntityView &ev) {
 void Game::entity_spawn(const EntityView &ev) {
 	std::lock_guard<std::mutex> lk(m);
 
+	if (auto it = entities.find(ev.ref); it != entities.end())
+		entities.erase(it);
 	entities.emplace(ev);
 	if (!is_resource(ev.type))
 		active_refs.emplace(ev.ref);
@@ -311,8 +460,11 @@ void Game::entity_update_locked(const EntityView &ev) {
 			statechange = true;
 		}
 
-		if (is_building(ev.type) && !it->built && ev.built && ev.state == EntityState::alive)
+		if (is_building(ev.type) && !it->built && ev.built && ev.state == EntityState::alive) {
 			buildings_completed.emplace_back(v);
+			if (ev.type == EntityType::wonder && ev.playerid > 0 && ev.playerid < players.size())
+				timeline_events.push_back({ticks, (uint8_t)ev.playerid, TimelineEventKind::wonder_done});
+		}
 
 		if (!is_building(ev.type) && !is_resource(ev.type)
 			&& it->is_alive() && ev.state != EntityState::dying && ev.state != EntityState::decaying
@@ -347,6 +499,12 @@ void Game::entity_update_locked(const EntityView &ev) {
 	ent.attack_cd = v.attack_cd;
 	ent.proj_tx = v.proj_tx;
 	ent.proj_ty = v.proj_ty;
+	// If the server just fired a combat strike while the client animation had not yet crossed the strike frame,
+	// trigger the strike SFX here so server-client phase drift never swallows attack audio.
+	if (keep_anim && ev.state == EntityState::attack && prev_cd <= 0.0f && v.attack_cd > 8.0f) {
+		if (auto sfx = ent.sfxtick(); sfx.has_value() && tl_sfx_sink)
+			tl_sfx_sink->push_back({sfx, ent.x, ent.y, ent.playerid, false});
+	}
 
 	if (!is_resource(v.type))
 		active_refs.emplace(v.ref);
@@ -358,16 +516,26 @@ void Game::entity_update_locked(const EntityView &ev) {
 }
 
 void Game::entity_update(const EntityView &ev) {
-	std::lock_guard<std::mutex> lk(m);
-	entity_update_locked(ev);
+	std::vector<PendingSfx> pending_sfx;
+	{
+		std::lock_guard<std::mutex> lk(m);
+		SfxSinkGuard guard(pending_sfx);
+		entity_update_locked(ev);
+	}
+	play_pending_sfx(pending_sfx);
 }
 
 void Game::entities_update_batch(const std::vector<EntityView> &evs) {
 	if (evs.empty())
 		return;
-	std::lock_guard<std::mutex> lk(m);
-	for (const EntityView &ev : evs)
-		entity_update_locked(ev);
+	std::vector<PendingSfx> pending_sfx;
+	{
+		std::lock_guard<std::mutex> lk(m);
+		SfxSinkGuard guard(pending_sfx);
+		for (const EntityView &ev : evs)
+			entity_update_locked(ev);
+	}
+	play_pending_sfx(pending_sfx);
 }
 
 bool Game::entity_kill(IdPoolRef ref) {
@@ -414,15 +582,36 @@ bool GameView::try_read(Game &g, bool reset) {
 
 	players = g.players;
 	ticks = g.ticks;
+	bool team_won_changed = (team_won != g.team_won);
+	team_won = g.team_won;
+	auto timeline_back_changed = [&]() -> bool {
+		if (timeline.size() != g.timeline.size())
+			return true;
+		if (timeline.empty())
+			return false;
+		const auto &a = timeline.back();
+		const auto &b = g.timeline.back();
+		if (a.tick != b.tick || a.players.size() != b.players.size())
+			return true;
+		for (size_t i = 0; i < a.players.size(); ++i) {
+			if (a.players[i].pop != b.players[i].pop
+				|| a.players[i].military != b.players[i].military
+				|| a.players[i].workers != b.players[i].workers
+				|| a.players[i].score != b.players[i].score
+				|| a.players[i].age != b.players[i].age
+				|| a.players[i].alive != b.players[i].alive)
+				return true;
+		}
+		return false;
+	};
+	if (team_won_changed || timeline_back_changed())
+		timeline = g.timeline;
+	if (timeline_events.size() != g.timeline_events.size())
+		timeline_events = g.timeline_events;
 
 	for (unsigned i = 0; i < std::min(size, g.players.size()); ++i) {
 		if (players_alive[i] && !g.players[i].alive)
 			players_died.emplace_back(i);
-
-		players[i].alive = g.players[i].alive;
-		players[i].military = g.players[i].military;
-		players[i].score = g.players[i].score;
-		players[i].res = g.players[i].res;
 	}
 	// end todo
 
@@ -443,10 +632,10 @@ bool GameView::try_read(Game &g, bool reset) {
 					entities.emplace(*src);
 			}
 		}
-		entities_spawned = g.entities_spawned;
-		entities_killed = g.entities_killed;
-		buildings_completed = g.buildings_completed;
-		entities_converted = g.entities_converted;
+		entities_spawned.insert(g.entities_spawned.begin(), g.entities_spawned.end());
+		entities_killed.insert(entities_killed.end(), g.entities_killed.begin(), g.entities_killed.end());
+		buildings_completed.insert(buildings_completed.end(), g.buildings_completed.begin(), g.buildings_completed.end());
+		entities_converted.insert(entities_converted.end(), g.entities_converted.begin(), g.entities_converted.end());
 
 		if (reset) {
 			g.killed_refs.clear();
@@ -460,7 +649,7 @@ bool GameView::try_read(Game &g, bool reset) {
 
 	if (g.modflags & (unsigned)GameMod::particles) {
 		particles = g.particles;
-		particles_spawned = g.particles_spawned;
+		particles_spawned.insert(g.particles_spawned.begin(), g.particles_spawned.end());
 
 		if (reset)
 			g.particles_spawned.clear();

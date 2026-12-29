@@ -15,14 +15,18 @@ int64_t PlayerAchievements::recompute() noexcept {
 	// https://ageofempires.fandom.com/wiki/Score
 	score = 0;
 
-	military_score = (uint32_t)(std::max<int64_t>(0, ((int64_t)kills - losses) / 2 + razings));
+	military_score = (uint32_t)(std::max<int64_t>(0, ((int64_t)kills * 2 - (int64_t)losses) / 2 + (int64_t)razings * 2 + (int64_t)military_size));
 
 	// NOTE economy score might be negative when tribute is negative
-	economy_score = gold / 100 + tribute / 60 + villager_count;
+	economy_score = (int32_t)((gold / 100) + ((food + wood + stone) / 200) + (tribute / 60) + (int64_t)villager_count * 2);
 
-	religion_score = conversions * 2 + temples * 3 + ruins * 10 + artifacts * 10;
+	religion_score = conversions * 5 + temples * 3 + ruins * 10 + artifacts * 10;
 
-	technology_score = technologies * 2;
+	technology_score = technologies * 3
+		+ (age > 1 ? (uint32_t)(age - 1) * 15u : 0u)
+		+ (bronze_first ? 25u : 0u)
+		+ (iron_first ? 50u : 0u)
+		+ (most_technologies ? 25u : 0u);
 
 	// summarize each category
 	score += military_score;
@@ -191,7 +195,8 @@ bool is_ai_military(EntityType t) noexcept {
 bool is_ai_prod_building(EntityType t) noexcept {
 	return t == EntityType::barracks || t == EntityType::archery_range
 		|| t == EntityType::stable || t == EntityType::academy
-		|| t == EntityType::siege_workshop || t == EntityType::temple;
+		|| t == EntityType::siege_workshop || t == EntityType::temple
+		|| t == EntityType::dock;
 }
 
 float unit_tier_power(EntityType u) noexcept {
@@ -228,6 +233,9 @@ float unit_tier_power(EntityType u) noexcept {
 	case EntityType::ballista: return 38.f;
 	case EntityType::helepolis: return 52.f;
 	case EntityType::priest: return 22.f;
+	case EntityType::scout_ship: return 20.f;
+	case EntityType::war_galley: return 32.f;
+	case EntityType::trireme: return 46.f;
 	default: return 10.f;
 	}
 }
@@ -372,7 +380,7 @@ void Player::ai_gather(WorldView &wv, unsigned n, EntityType type, unsigned &bud
 			continue;
 		if (e.is_attacking()) {
 			Entity *target = wv.try_get(e.target_ref);
-			if (target && *target == type)
+			if (target && (*target == type || (type == EntityType::berries && target->type == EntityType::farm)))
 				--n;
 			continue;
 		}
@@ -471,9 +479,21 @@ void Player::ai_perceive(WorldView &wv, unsigned pid) {
 		}
 	}
 
+	// Wonders are globally revealed to all players once started (AoE1 tact_wnd.cpp):
+	// immediately treat any enemy Wonder as the top strategic target!
+	Entity *ew = wv.enemy_wonder(pid);
+	ai.has_enemy_wonder = (ew != nullptr);
+	if (ew) {
+		ai.has_known_enemy = true;
+		ai.enemy_x = ew->x;
+		ai.enemy_y = ew->y;
+		ai.enemy_pid = ew->playerid;
+		ai.enemy_seen_tick = wv.ticks();
+	}
+
 	// Fog-fair enemy discovery: only update intel from enemies within friendly LOS (~12 tiles).
 	if (Entity *spotted = wv.nearest_spotted_enemy(pid, entities, 12.f, ai.observed_enemy)) {
-		if (is_building(spotted->type) || !ai.has_known_enemy) {
+		if (!ew && (is_building(spotted->type) || !ai.has_known_enemy)) {
 			ai.has_known_enemy = true;
 			ai.enemy_x = spotted->x;
 			ai.enemy_y = spotted->y;
@@ -491,8 +511,9 @@ void Player::ai_perceive(WorldView &wv, unsigned pid) {
 void Player::ai_tactics(WorldView &wv, unsigned pid, unsigned &budget) {
 	if (!budget || !ai.has_home)
 		return;
-	const AiProfile &cfg = ai_profile(sp_difficulty);
+	const AiProfile &cfg = ai_profile(wv.difficulty());
 	const uint64_t now = wv.ticks();
+	Entity *enemy_wonder = wv.enemy_wonder(pid);
 
 	// Compute staging rally point ~7 tiles from home toward known enemy (or map center).
 	float aim_x = ai.has_known_enemy ? ai.enemy_x : (wv.map_w() * 0.5f);
@@ -542,13 +563,21 @@ void Player::ai_tactics(WorldView &wv, unsigned pid, unsigned &budget) {
 			ai.squad_state = SquadState::staging;
 			return;
 		}
+		const bool has_monotheism = tech_known(techs, 19);
 		// One group command dispatches defending military (or up to 3 nearby workers if military empty).
 		bool issued = false;
 		if (!ai.military.empty()) {
 			for (IdPoolRef ref : ai.military) {
 				if (Entity *u = wv.try_get(ref)) {
 					if (u->state == EntityState::alive || u->state == EntityState::moving) {
-						wv.order(EntityTask(EntityTaskType::infer, u->ref, target->ref));
+						Entity *ut = target;
+						if (u->type == EntityType::priest && is_building(target->type)
+							&& (!has_monotheism || target->type == EntityType::town_center || target->type == EntityType::wonder)) {
+							ut = wv.nearest_enemy(pid, u->x, u->y, 12.f, true, false);
+							if (!ut)
+								continue;
+						}
+						wv.order(EntityTask(EntityTaskType::infer, u->ref, ut->ref));
 						issued = true;
 					}
 				}
@@ -583,10 +612,12 @@ void Player::ai_tactics(WorldView &wv, unsigned pid, unsigned &budget) {
 	}
 
 	if (ai.squad_state == SquadState::staging) {
-		// Launch attack wave when we have spotted an enemy and built enough army.
-		if (ai.phase != AiPhase::opening && ai.has_known_enemy
-			&& ai.military.size() >= cfg.wave_min
-			&& (ai.military.size() >= cfg.wave_max || now - ai.last_wave_end_tick >= 900)) {
+		// Launch attack wave when we have spotted an enemy (or an enemy Wonder!) and built enough army.
+		const unsigned min_wave = enemy_wonder ? std::max(3u, cfg.wave_min / 2u) : cfg.wave_min;
+		const uint64_t wave_cd  = enemy_wonder ? 240u : 900u;
+		if ((enemy_wonder || ai.phase != AiPhase::opening) && ai.has_known_enemy
+			&& ai.military.size() >= min_wave
+			&& (ai.military.size() >= cfg.wave_max || now - ai.last_wave_end_tick >= wave_cd)) {
 			ai.squad_state = SquadState::attacking;
 			ai.wave_launch_size = (unsigned)ai.military.size();
 			ai.wave_launch_tick = now;
@@ -635,12 +666,19 @@ void Player::ai_tactics(WorldView &wv, unsigned pid, unsigned &budget) {
 			}
 		}
 
-		// Target selection: nearby enemy military > nearby towers/buildings > known enemy base.
-		Entity *target = wv.nearest_enemy(pid, cx, cy, 11.f, true, false);
-		if (!target)
-			target = wv.nearest_enemy(pid, cx, cy, 15.f, false, true);
-		if (!target && ai.has_known_enemy)
-			target = wv.nearest_enemy(pid, ai.enemy_x, ai.enemy_y, 18.f, false, false);
+		// Target selection: if an enemy Wonder exists, fight off immediate blockers (<= 8 tiles) else charge the Wonder!
+		Entity *target = nullptr;
+		if (enemy_wonder) {
+			target = wv.nearest_enemy(pid, cx, cy, 8.f, true, false);
+			if (!target)
+				target = enemy_wonder;
+		} else {
+			target = wv.nearest_enemy(pid, cx, cy, 11.f, true, false);
+			if (!target)
+				target = wv.nearest_enemy(pid, cx, cy, 15.f, false, true);
+			if (!target && ai.has_known_enemy)
+				target = wv.nearest_enemy(pid, ai.enemy_x, ai.enemy_y, 18.f, false, false);
+		}
 
 		if (!target) {
 			// Known enemy pocket cleared; resume scouting for remaining enemies.
@@ -650,10 +688,26 @@ void Player::ai_tactics(WorldView &wv, unsigned pid, unsigned &budget) {
 			return;
 		}
 
+		const bool has_monotheism = tech_known(techs, 19);
 		bool issued = false;
 		for (IdPoolRef ref : ai.military) {
 			if (Entity *u = wv.try_get(ref)) {
 				if (u->state == EntityState::alive || u->state == EntityState::moving) {
+					if (u->type == EntityType::priest && is_building(target->type)
+						&& (!has_monotheism || target->type == EntityType::town_center || target->type == EntityType::wonder)) {
+						Entity *ut = wv.nearest_enemy(pid, u->x, u->y, 12.f, true, false);
+						if (ut) {
+							wv.order(EntityTask(EntityTaskType::infer, u->ref, ut->ref));
+							issued = true;
+						} else {
+							float pdx = u->x - cx, pdy = u->y - cy;
+							if (pdx * pdx + pdy * pdy > 4.f * 4.f) {
+								wv.order(EntityTask(u->ref, (uint32_t)cx, (uint32_t)cy));
+								issued = true;
+							}
+						}
+						continue;
+					}
 					wv.order(EntityTask(EntityTaskType::infer, u->ref, target->ref));
 					issued = true;
 				}
@@ -665,7 +719,12 @@ void Player::ai_tactics(WorldView &wv, unsigned pid, unsigned &budget) {
 }
 
 void Player::ai_scout(WorldView &wv, unsigned /*pid*/, unsigned &budget) {
-	if (!budget || ai.has_known_enemy || ai.phase == AiPhase::opening)
+	if (ai.has_known_enemy) {
+		if (ai.scout_ref != invalid_ref)
+			ai.scout_ref = invalid_ref;
+		return;
+	}
+	if (!budget || ai.phase == AiPhase::opening)
 		return;
 
 	Entity *scout = ai.scout_ref != invalid_ref ? wv.try_get(ai.scout_ref) : nullptr;
@@ -725,7 +784,7 @@ void Player::ai_scout(WorldView &wv, unsigned /*pid*/, unsigned &budget) {
 void Player::ai_economy(WorldView &wv, unsigned pid, unsigned &budget) {
 	if (!budget || ai.workers.empty())
 		return;
-	const AiProfile &cfg = ai_profile(sp_difficulty);
+	const AiProfile &cfg = ai_profile(wv.difficulty());
 
 	// 1. Finish any unattended building foundation first.
 	Entity *free_w = nullptr;
@@ -814,10 +873,9 @@ void Player::ai_economy(WorldView &wv, unsigned pid, unsigned &budget) {
 void Player::ai_macro(WorldView &wv, unsigned pid, unsigned &budget) {
 	if (!budget)
 		return;
-	const AiProfile &cfg = ai_profile(sp_difficulty);
+	const AiProfile &cfg = ai_profile(wv.difficulty());
 
 	Entity *tc = nullptr;
-	Entity *worker = nullptr;
 	unsigned farm_count = 0, tower_count = 0, primary_count = 0;
 	const EntityType prim_bld = civ_primary_mil_building(init.civ);
 
@@ -833,18 +891,36 @@ void Player::ai_macro(WorldView &wv, unsigned pid, unsigned &budget) {
 			++tower_count;
 		if (e->type == prim_bld)
 			++primary_count;
-		if (!worker && is_worker(e->type) && e->ref != ai.scout_ref && e->state == EntityState::alive)
-			worker = e;
 	}
-	if (!worker) {
+
+	Resources avail = res;
+	auto spend = [&](const Resources &c) {
+		avail.wood = std::max(0, avail.wood - c.wood);
+		avail.food = std::max(0, avail.food - c.food);
+		avail.gold = std::max(0, avail.gold - c.gold);
+		avail.stone = std::max(0, avail.stone - c.stone);
+	};
+
+	struct PlannedSite { int x0, y0, x1, y1; };
+	std::vector<PlannedSite> planned_sites;
+	std::vector<IdPoolRef> used_builders;
+	auto builder_used = [&](IdPoolRef r) {
+		return std::find(used_builders.begin(), used_builders.end(), r) != used_builders.end();
+	};
+	auto pick_builder = [&]() -> Entity * {
 		for (IdPoolRef wr : ai.workers) {
 			Entity *w = wv.try_get(wr);
-			if (w && w->is_alive() && w->ref != ai.scout_ref && w->state != EntityState::build && w->state != EntityState::build_follow && w->state != EntityState::moving) {
-				worker = w;
-				break;
-			}
+			if (w && w->is_alive() && w->ref != ai.scout_ref && !builder_used(w->ref) && w->state == EntityState::alive)
+				return w;
 		}
-	}
+		for (IdPoolRef wr : ai.workers) {
+			Entity *w = wv.try_get(wr);
+			if (w && w->is_alive() && w->ref != ai.scout_ref && !builder_used(w->ref)
+				&& w->state != EntityState::build && w->state != EntityState::build_follow && w->state != EntityState::moving)
+				return w;
+		}
+		return nullptr;
+	};
 
 	const int tcx = tc ? (int)tc->x : (int)ai.home_x;
 	const int tcy = tc ? (int)tc->y : (int)ai.home_y;
@@ -859,6 +935,17 @@ void Player::ai_macro(WorldView &wv, unsigned pid, unsigned &budget) {
 					int nx = ax + dx, ny = ay + dy;
 					if (nx < 1 || ny < 1 || nx + span >= (int)wv.map_w() || ny + span >= (int)wv.map_h())
 						continue;
+					int x0 = nx - span / 2, y0 = ny - span / 2;
+					int x1 = x0 + span, y1 = y0 + span;
+					bool overlaps = false;
+					for (const PlannedSite &ps : planned_sites) {
+						if (x0 < ps.x1 && x1 > ps.x0 && y0 < ps.y1 && y1 > ps.y0) {
+							overlaps = true;
+							break;
+						}
+					}
+					if (overlaps)
+						continue;
 					if (wv.terrain().can_place_building(type, nx, ny)) {
 						ox = nx;
 						oy = ny;
@@ -871,7 +958,10 @@ void Player::ai_macro(WorldView &wv, unsigned pid, unsigned &budget) {
 	};
 
 	auto place = [&](EntityType type, bool many, int ax, int ay, int min_r = 3, int max_r = 14) -> bool {
-		if (!budget || !worker || wv.placing_building(pid, type))
+		if (!budget || wv.placing_building(pid, type))
+			return false;
+		Entity *builder = pick_builder();
+		if (!builder)
 			return false;
 		if (!many && wv.owns_building(pid, type))
 			return false;
@@ -882,25 +972,29 @@ void Player::ai_macro(WorldView &wv, unsigned pid, unsigned &budget) {
 		if (!can_build(init.civ, age, techs, type, has_req))
 			return false;
 		Resources cost = civ_building_cost(init.civ, type);
-		if (!res.can_afford(cost))
+		if (!avail.can_afford(cost))
 			return false;
 		int x = 0, y = 0;
-		if (!find_site(type, ax, ay, min_r, max_r, x, y))
+		if (!find_site(type, ax, ay, min_r, max_r, x, y) && !find_site(type, ax, ay, max_r + 1, max_r + 10, x, y))
 			return false;
-		wv.order(EntityTask(worker->ref, type, (uint32_t)x, (uint32_t)y));
+		wv.order(EntityTask(builder->ref, type, (uint32_t)x, (uint32_t)y));
+		spend(cost);
+		int span = std::max(1, (int)entity_info.at((unsigned)type).size);
+		int x0 = x - span / 2, y0 = y - span / 2;
+		planned_sites.push_back({x0, y0, x0 + span, y0 + span});
+		used_builders.push_back(builder->ref);
 		--budget;
 		return true;
 	};
 
-	// 1. Rebuild Town Center if lost in Bronze+.
+	// 1. Rebuild Town Center if lost (don't stall remaining macro if rebuild isn't yet possible).
 	if (!tc) {
-		if (age >= 3 && place(EntityType::town_center, false, tcx, tcy))
+		if (avail.wood >= 200 && place(EntityType::town_center, false, tcx, tcy))
 			return;
-		return;
 	}
 
-	// 2. Housing when near cap.
-	if (pop + 1 >= pop_cap && res.wood >= 30) {
+	// 2. Housing when near cap (stop once scenario pop limit is reached).
+	if (pop + 1 >= pop_cap && pop_cap < wv.pop_limit() && avail.wood >= 30) {
 		if (place(EntityType::house, true, tcx, tcy) && !budget)
 			return;
 	}
@@ -909,10 +1003,11 @@ void Player::ai_macro(WorldView &wv, unsigned pid, unsigned &budget) {
 	unsigned next = age == 1 ? 101 : age == 2 ? 102 : age == 3 ? 103 : 0;
 	const TechInfo *age_t = (next && age < cfg.max_age) ? tech_info(next) : nullptr;
 	unsigned age_blds = wv.age_buildings(pid, age);
-	bool age_ready = age_t && tc->train_count == 0 && !tc->research_id
-		&& age_blds >= 2 && res.can_afford(age_t->cost);
+	bool age_ready = tc && age_t && tc->train_count == 0 && !tc->research_id
+		&& age_blds >= 2 && avail.can_afford(age_t->cost);
 	if (age_ready && budget) {
 		wv.order(EntityTask::research_task(tc->ref, next));
+		spend(age_t->cost);
 		--budget;
 		if (!budget)
 			return;
@@ -921,47 +1016,58 @@ void Player::ai_macro(WorldView &wv, unsigned pid, unsigned &budget) {
 	// 4. Villager production (pause to save food when 2 age buildings are done).
 	const unsigned villagers = (unsigned)ai.workers.size();
 	unsigned vil_target = age <= 1 ? cfg.vil_age1 : age == 2 ? cfg.vil_age2 : cfg.vil_age3;
-	bool saving_for_age = age_t && villagers >= 8 && age_blds >= 2 && res.food < (unsigned)age_t->cost.food;
+	bool saving_for_age = age_t && villagers >= 8 && age_blds >= 2 && avail.food < (unsigned)age_t->cost.food;
 	Resources vcost = civ_unit_cost(init.civ, EntityType::villager);
-	if (budget && !age_ready && !saving_for_age && tc->train_count == 0 && !tc->research_id
-		&& villagers < vil_target && pop < pop_cap && res.can_afford(vcost)) {
+	if (tc && budget && !age_ready && !saving_for_age && tc->train_count == 0 && !tc->research_id
+		&& villagers < vil_target && pop < pop_cap && avail.can_afford(vcost)) {
 		wv.order(EntityTask(tc->ref, EntityType::villager));
+		spend(vcost);
 		--budget;
 		if (!budget)
 			return;
 	}
 
-	// 5. Required age progression buildings (preserves tests/ai.txt opening order).
-	if (age <= 1 && villagers >= 4 && budget) {
-		if (!wv.owns_building(pid, EntityType::granary))          place(EntityType::granary, false, tcx, tcy);
-		else if (!wv.owns_building(pid, EntityType::storage_pit)) place(EntityType::storage_pit, false, tcx, tcy);
-		else if (!wv.owns_building(pid, EntityType::barracks))    place(EntityType::barracks, false, tcx, tcy);
-	} else if (age == 2 && budget) {
-		if (!wv.owns_building(pid, EntityType::market))              place(EntityType::market, false, tcx, tcy);
-		else if (!wv.owns_building(pid, EntityType::archery_range))  place(EntityType::archery_range, false, tcx, tcy);
-		else if (!wv.owns_building(pid, EntityType::stable))         place(EntityType::stable, false, tcx, tcy);
-	} else if (age >= 3 && budget) {
-		if (!wv.owns_building(pid, EntityType::government_center))   place(EntityType::government_center, false, tcx, tcy);
-		else if (prim_bld != EntityType::barracks && !wv.owns_building(pid, prim_bld))
+	// 5. Prerequisite-complete age & military progression buildings.
+	// Never gate Stone/Tool prerequisite buildings behind age<=1 or age==2: in Death Match (high resources)
+	// or late-age starts, the AI advances past Stone Age before Barracks is built, which would otherwise
+	// deadlock Archery Range, Stable, Academy, and Siege Workshop permanently.
+	const bool death_match_rich = (avail.food >= 2000 && avail.wood >= 2000);
+	if ((villagers >= 4 || age >= 2 || death_match_rich) && budget) {
+		if (!wv.owns_building(pid, EntityType::granary))     place(EntityType::granary, false, tcx, tcy);
+		if (!wv.owns_building(pid, EntityType::storage_pit)) place(EntityType::storage_pit, false, tcx, tcy);
+		if (!wv.owns_building(pid, EntityType::barracks))    place(EntityType::barracks, false, tcx, tcy);
+	}
+	if (budget && !wv.owns_building(pid, EntityType::dock) && avail.wood >= 100
+		&& (age >= 2 || (wv.owns_building(pid, EntityType::granary) && wv.owns_building(pid, EntityType::storage_pit) && wv.owns_building(pid, EntityType::barracks)))) {
+		place(EntityType::dock, false, tcx, tcy, 2, 28);
+	}
+	if (age >= 2 && budget) {
+		if (!wv.owns_building(pid, EntityType::market))         place(EntityType::market, false, tcx, tcy);
+		if (!wv.owns_building(pid, EntityType::archery_range))  place(EntityType::archery_range, false, tcx, tcy);
+		if (!wv.owns_building(pid, EntityType::stable))         place(EntityType::stable, false, tcx, tcy);
+	}
+	if (age >= 3 && budget) {
+		if (!wv.owns_building(pid, EntityType::government_center)) place(EntityType::government_center, false, tcx, tcy);
+		if (prim_bld != EntityType::barracks && !wv.owns_building(pid, prim_bld))
 			place(prim_bld, false, tcx, tcy);
-		else if (civ_allows(0xfeff, init.civ) && !wv.owns_building(pid, EntityType::academy))
+		if (civ_allows(0xfeff, init.civ) && !wv.owns_building(pid, EntityType::academy))
 			place(EntityType::academy, false, tcx, tcy);
-		else if (!wv.owns_building(pid, EntityType::siege_workshop))
+		if (!wv.owns_building(pid, EntityType::siege_workshop))
 			place(EntityType::siege_workshop, false, tcx, tcy);
-		else if (civ_allows(0x7fff, init.civ) && !wv.owns_building(pid, EntityType::temple))
+		if (civ_allows(0x7fff, init.civ) && !wv.owns_building(pid, EntityType::temple))
 			place(EntityType::temple, false, tcx, tcy);
-		else if (primary_count < cfg.max_prod_blds && res.wood >= 300)
+		if (primary_count < cfg.max_prod_blds && avail.wood >= 300)
 			place(prim_bld, true, tcx, tcy);
 	}
 
 	// 6. Farms when berries near home run low.
-	if (budget && age >= 2 && wv.owns_building(pid, EntityType::market) && farm_count < cfg.max_farms && res.wood >= 75) {
+	if (budget && age >= 2 && wv.owns_building(pid, EntityType::market) && farm_count < cfg.max_farms && avail.wood >= 75) {
 		if (wv.count_resources_near(EntityType::berries, ai.home_x, ai.home_y, 12.f) < 3u)
 			place(EntityType::farm, true, tcx, tcy, 3, 10);
 	}
 
 	// 7. Defensive towers toward enemy / map center.
-	if (budget && age >= 2 && tower_count < cfg.max_towers && res.stone >= 150) {
+	if (budget && age >= 2 && tower_count < cfg.max_towers && avail.stone >= 150) {
 		EntityType twr = EntityType::watch_tower;
 		for (EntityType cand : {EntityType::ballista_tower, EntityType::guard_tower, EntityType::sentry_tower, EntityType::watch_tower}) {
 			if (can_build(init.civ, age, techs, cand, wv.owns_building(pid, EntityType::granary))) {
@@ -988,18 +1094,20 @@ void Player::ai_macro(WorldView &wv, unsigned pid, unsigned &budget) {
 				|| bld->type == EntityType::town_center || bld->train_count || bld->research_id)
 				continue;
 			unsigned best_id = 0, best_prio = 0;
+			Resources best_cost;
 			for (const TechInfo &t : all_techs()) {
 				if (!t.researchable || t.building != bld->type)
 					continue;
 				if (!can_research(init.civ, age, techs, bld->type, t.id))
 					continue;
-				if (!res.can_afford(t.cost))
+				if (!avail.can_afford(t.cost))
 					continue;
 				unsigned prio = tech_priority(t.id);
-				if (prio > best_prio) { best_prio = prio; best_id = t.id; }
+				if (prio > best_prio) { best_prio = prio; best_id = t.id; best_cost = t.cost; }
 			}
 			if (best_id) {
 				wv.order(EntityTask::research_task(bld->ref, best_id));
+				spend(best_cost);
 				--budget;
 			}
 		}
@@ -1009,10 +1117,10 @@ void Player::ai_macro(WorldView &wv, unsigned pid, unsigned &budget) {
 void Player::ai_train(WorldView &wv, unsigned pid, unsigned &budget) {
 	if (!budget)
 		return;
-	const AiProfile &cfg = ai_profile(sp_difficulty);
+	const AiProfile &cfg = ai_profile(wv.difficulty());
 
-	// Do not stall Stone Age age-up by training Clubmen unless actively defending a raid.
-	if (ai.phase == AiPhase::opening && ai.squad_state != SquadState::defending)
+	// Do not stall Stone Age age-up by training Clubmen unless actively defending a raid or rushing an enemy Wonder.
+	if (ai.phase == AiPhase::opening && ai.squad_state != SquadState::defending && !ai.has_enemy_wonder)
 		return;
 	if (ai.military.size() >= cfg.wave_max || pop >= pop_cap)
 		return;
@@ -1030,6 +1138,16 @@ void Player::ai_train(WorldView &wv, unsigned pid, unsigned &budget) {
 		if (Entity *u = wv.try_get(ref))
 			++our_count[(size_t)u->type];
 	}
+	unsigned fishing_ships = 0, warships = 0;
+	for (IdPoolRef ref : entities) {
+		Entity *e = wv.try_get(ref);
+		if (!e || !e->is_alive())
+			continue;
+		if (e->type == EntityType::fishing_ship)
+			++fishing_ships;
+		else if (e->type == EntityType::scout_ship || e->type == EntityType::war_galley || e->type == EntityType::trireme)
+			++warships;
+	}
 
 	for (IdPoolRef bref : ai.prod_buildings) {
 		if (!budget || pop >= pop_cap || ai.military.size() >= cfg.wave_max)
@@ -1037,6 +1155,29 @@ void Player::ai_train(WorldView &wv, unsigned pid, unsigned &budget) {
 		Entity *bld = wv.try_get(bref);
 		if (!bld || !bld->is_alive() || !bld->built || bld->train_count || bld->research_id)
 			continue;
+
+		if (bld->type == EntityType::dock) {
+			EntityType ship = EntityType::max;
+			if (fishing_ships < 3 && can_train(init.civ, age, techs, EntityType::dock, EntityType::fishing_ship)
+				&& res.can_afford(civ_unit_cost(init.civ, EntityType::fishing_ship))) {
+				ship = EntityType::fishing_ship;
+			} else if (warships < std::max(2u, cfg.wave_max / 2u)) {
+				for (EntityType cand : {EntityType::trireme, EntityType::war_galley, EntityType::scout_ship}) {
+					if (can_train(init.civ, age, techs, EntityType::dock, cand)
+						&& res.can_afford(civ_unit_cost(init.civ, cand))) {
+						ship = cand;
+						break;
+					}
+				}
+			}
+			if (ship != EntityType::max) {
+				wv.order(EntityTask(bld->ref, ship));
+				if (ship == EntityType::fishing_ship) ++fishing_ships;
+				else ++warships;
+				--budget;
+			}
+			continue;
+		}
 
 		EntityType best_unit = EntityType::max;
 		float best_score = -1e9f;
@@ -1056,9 +1197,10 @@ void Player::ai_train(WorldView &wv, unsigned pid, unsigned &budget) {
 				+ civ_affinity_score(init.civ, r.unit)
 				+ cfg.counter_weight * counter_unit_score(r.unit, ai.observed_enemy)
 				- 3.5f * (float)our_count[(size_t)r.unit];
-			if (cfg.use_siege && ai.military.size() >= 5 && ai.observed_enemy.towers > 0
-				&& (r.unit == EntityType::stone_thrower || r.unit == EntityType::catapult || r.unit == EntityType::heavy_catapult))
-				score += 35.f;
+			if (cfg.use_siege && (ai.has_enemy_wonder || (ai.military.size() >= 5 && ai.observed_enemy.towers > 0))
+				&& (r.unit == EntityType::stone_thrower || r.unit == EntityType::catapult || r.unit == EntityType::heavy_catapult
+					|| r.unit == EntityType::ballista || r.unit == EntityType::helepolis))
+				score += ai.has_enemy_wonder ? 55.f : 35.f;
 			if (score > best_score) {
 				best_score = score;
 				best_unit = r.unit;
@@ -1082,7 +1224,7 @@ void Player::tick(WorldView &wv, unsigned playerid) {
 	if (type == PlayerType::human)
 		return;
 
-	const AiProfile &cfg = ai_profile(sp_difficulty);
+	const AiProfile &cfg = ai_profile(wv.difficulty());
 
 	if (ai.tick_wait) {
 		--ai.tick_wait;
