@@ -37,7 +37,7 @@ This repository began as a fork of [FolkertVanVerseveld/aoe](https://github.com/
 1. **Fully Standalone FOSS Playability** — Clone, compile, and play immediately with zero dependence on original executables, installers, or copyrighted artwork.
 2. **Royalty-Free Open Assets** — Ship a cohesive, completely original pre-rendered isometric asset pack (`assets/`) covering every age, architectural set, unit class, animation, icon, terrain tile, and soundtrack.
 3. **Classic Ancient-RTS Mechanics** — Faithfully recreate the feel, pacing, economy, combat, civilization bonuses, and technology progression of classic ancient-world RTS games using publicly available game design rules and unit statistics.
-4. **Modern Cross-Platform Native Engine** — Clean C++17 codebase built on SDL3, OpenGL 3, Dear ImGui, and FluidSynth, running natively on macOS, Linux, and Windows.
+4. **Modern Cross-Platform Native Engine** — Clean C++17 codebase built on SDL3, OpenGL 3, Dear ImGui, and embedded TinySoundFont/Vorbis audio, running natively on macOS, Linux, and Windows.
 
 ---
 
@@ -49,12 +49,12 @@ This repository began as a fork of [FolkertVanVerseveld/aoe](https://github.com/
 * **Articulated Unit Animations** — Hand-illustrated 4-frame × 5-direction sprite sheets for Villager tasks (walking, chopping wood, mining, foraging, farming, hunting, fishing, building) and combat archetypes (Clubman, Axeman, Short/Broad Swordsman, Legion, Archer, Hoplite, Cavalry, Priest), plus smooth wheel-rolling and recoil animations for siege weapons and chariots.
 * **74 Unique Technology Icons & Custom HUD** — Bespoke painted icons for every researchable technology, unit, building, and civilization UI theme.
 * **Living World & Destruction** — Seamless grass, desert, shoreline, and deep water terrain; varied stone quarries, gold outcrops, berry bushes, and forests; huntable wildlife (gazelles, lions, wild elephants, alligators) with butchered carcass states; animated fire, smoke, waving pennants, arcing siege boulders with impact bursts, and size-matched destroyed building rubble (`1×1` through `5×5`).
-* **Bundled Audio** — Royalty-free MIDI soundtrack (menu, gameplay, victory, defeat) synthesized via FluidSynth.
+* **Bundled Audio** — Original ancient-world MIDI soundtrack (`music1.mid`–`music9.mid`, `open.mid`, `won.mid`, `lost.mid`) synthesized via an embedded General MIDI SF3 SoundFont (`antiquity_gm.sf3`) with stereo hall reverb, paired with spatial CC0 foley sound effects, terrain ambience, unit voice lines, and chat taunts.
 
 ### Gameplay & Engine
 * **16 Civilizations** with unique civilization bonuses displayed on setup screens and applied to both players and AI.
 * **Complete Unit Roster** — Villagers, infantry lines, archers & slingers, cavalry, camel riders, chariots & scythe chariots, war & armored elephants, priests, wheeled siege (stone throwers, catapults, ballistas, helepolis), and naval units (fishing boats, transports, galleys, fire galleys, juggernauts).
-* **Skirmish, AI & Multiplayer** — Procedurally generated random maps, fog of war, isometric minimap, computer AI opponents, local/LAN multiplayer, walkable farms, idle villager alerts, target flashes, click-to-cancel training queues, building/training hotkeys, and classic singleplayer chat cheats (press `Enter` in-game).
+* **Skirmish, AI & Multiplayer** — Procedurally generated random maps, fog of war, isometric minimap, computer AI opponents, local/LAN & WebRTC P2P multiplayer, Wonder countdown victory, Trade Ship dock-to-dock trading, delayed siege boulders with splash damage, walkable farms, idle villager alerts, target flashes, click-to-cancel training queues, building/training hotkeys, and classic singleplayer chat cheats (press `Enter` in-game).
 * **Optional Legacy Asset Loader** — Although completely unnecessary to play, the legacy DRS/SLP loader remains intact for users who own original retail files and want to load them optionally.
 
 ---
@@ -65,21 +65,21 @@ This repository began as a fork of [FolkertVanVerseveld/aoe](https://github.com/
 
 **macOS (Homebrew)**
 ```bash
-brew install cmake sdl3 fluid-synth epoll-shim pkg-config
+brew install cmake sdl3 epoll-shim pkg-config
 ```
 
 **Ubuntu / Debian**
 ```bash
-sudo apt install build-essential cmake pkg-config libsdl3-dev libfluidsynth-dev libgl-dev
+sudo apt install build-essential cmake pkg-config libsdl3-dev libgl-dev
 ```
 
 **Fedora**
 ```bash
-sudo dnf install gcc-c++ cmake pkgconf-pkg-config SDL3-devel fluidsynth-devel mesa-libGL-devel
+sudo dnf install gcc-c++ cmake pkgconf-pkg-config SDL3-devel mesa-libGL-devel
 ```
 
 **Windows**
-Install Visual Studio (C++17), CMake, and dependencies (`sdl3`, `fluidsynth`) via `vcpkg`. See [INSTALL](INSTALL) for detailed notes.
+Install Visual Studio (C++17), CMake, and `sdl3` via `vcpkg`. See [INSTALL](INSTALL) for detailed notes.
 
 ### 2. Build & Run
 
@@ -112,11 +112,11 @@ AOE_GAME_DIR=/path/to/custom/assets ./build/empires
 
 | Path | Description |
 | :--- | :--- |
-| `assets/` | Standalone open-source asset pack (`manifest.ini`, buildings, units, nature, terrain, UI, backgrounds, MIDI music) |
+| `assets/` | Standalone open-source asset pack (`manifest.ini`, `audio.ini`, buildings, units, nature, terrain, UI, backgrounds, SF3 SoundFont, MIDI music, SFX, and voice taunts) |
 | `game/` | C++17 game engine, world simulation, AI, networking, ImGui HUD, OpenGL renderer, and `NativeAssetAdapter` |
 | `doc/` | User guide ([doc/user_guide.md](doc/user_guide.md)), tech tree reference ([doc/tech_tree.md](doc/tech_tree.md)), cheats ([doc/cheats.md](doc/cheats.md)), and screenshots |
 | `tests/` | Automated headless/windowed playtest scripts |
-| `tools/` | Inspection, validation, and tech-tree utilities |
+| `tools/` | Asset generation scripts (SoundFont, MIDI music, SFX, voices), inspection, validation, and tech-tree utilities |
 
 ---
 
@@ -139,5 +139,5 @@ To run the full automated regression suite:
 ## License & Acknowledgments
 
 * Engine source code is licensed under the **Apache License 2.0** (see [LICENSE](LICENSE)).
-* Originally forked from [Folkert Van Verseveld's open-source AoE engine](https://github.com/FolkertVanVerseveld/aoe) and built with [SDL3](https://libsdl.org/), [Dear ImGui](https://github.com/ocornut/imgui), [FluidSynth](https://www.fluidsynth.org/), [miniz](https://github.com/richgel999/miniz), and [Tracy](https://github.com/wolfpld/tracy).
+* Originally forked from [Folkert Van Verseveld's open-source AoE engine](https://github.com/FolkertVanVerseveld/aoe) and built with [SDL3](https://libsdl.org/), [Dear ImGui](https://github.com/ocornut/imgui), [TinySoundFont](https://github.com/schellingb/TinySoundFont), [TinyMidiLoader](https://github.com/schellingb/TinySoundFont), [stb_vorbis](https://github.com/nothings/stb), [miniz](https://github.com/richgel999/miniz), and [Tracy](https://github.com/wolfpld/tracy). Audio asset credits and licenses are listed in [`assets/music/CREDITS.md`](assets/music/CREDITS.md) and [`assets/sfx/CREDITS.md`](assets/sfx/CREDITS.md).
 * *Disclaimer: This is an independent, non-commercial, free and open-source project inspired by classic ancient-era real-time strategy games. It contains no copyrighted code or assets from Microsoft or Ensemble Studios, and is not affiliated with or endorsed by Microsoft. All trademarks belong to their respective owners.*
