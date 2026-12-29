@@ -204,8 +204,13 @@ bool Server::external_recv(SOCKET synth_sock, const uint8_t *data, size_t len) {
 	std::deque<uint8_t> out;
 	bool keep = true;
 	while (proper_packet(s, in) > 0) {
-		NetPkg pkg(in);
-		keep = process(*peer_copy, pkg, out);
+		try {
+			NetPkg pkg(in);
+			keep = process(*peer_copy, pkg, out);
+		} catch (const std::exception &e) {
+			fprintf(stderr, "%s: failed to process packet: %s\n", __func__, e.what());
+			keep = true;
+		}
 		if (!keep)
 			break;
 	}
@@ -480,6 +485,10 @@ bool Server::chk_username(const Peer &p, std::deque<uint8_t> &out, const std::st
 bool Server::set_scn_vars(const Peer &p, ScenarioSettings &scn) {
 	if (!p.is_host) {
 		fprintf(stderr, "non-host client %s:%s attempted set_scn_vars: ignoring\n", p.host.c_str(), p.server.c_str());
+		return true;
+	}
+	if (m_running) {
+		fprintf(stderr, "ignoring set_scn_vars while game is running\n");
 		return true;
 	}
 

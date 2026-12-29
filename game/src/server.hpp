@@ -97,7 +97,11 @@ public:
 	bool unit_space_free(float x, float y, EntityType mover, IdPoolRef ignore, bool include_targets = false) const;
 	bool find_free_spot(float x, float y, EntityType mover, IdPoolRef ignore, float &ox, float &oy) const;
 	uint64_t ticks() const;
+	unsigned pop_limit() const;
+	unsigned difficulty() const;
 	bool is_enemy(unsigned pid, unsigned other_pid) const;
+	Entity *enemy_wonder(unsigned pid) const;
+	Entity *nearest_unfinished_building(unsigned pid, float x, float y, float max_dist, EntityType mover, IdPoolRef ignore, float &out_sx, float &out_sy, IdPoolRef exclude = invalid_ref);
 	Entity *nearest_enemy(unsigned pid, float x, float y, float max_dist, bool units_only = false, bool buildings_only = false) const;
 	unsigned count_enemies_near(unsigned pid, float x, float y, float radius, float &out_cx, float &out_cy, bool military_only = false) const;
 	Entity *nearest_spotted_enemy(unsigned pid, const std::set<IdPoolRef> &own_entities, float los_radius, struct AiEnemyComp &out_comp) const;
@@ -133,6 +137,10 @@ class World final {
 	std::deque<WorldEvent> events_in, events_out;
 	std::map<IdPoolRef, NetCamSet> views; // display area for each peer
 	std::set<unsigned> resources_out;
+	std::vector<std::vector<uint8_t>> player_fog;
+	bool fog_dirty = false;
+	std::map<IdPoolRef, std::set<IdPoolRef>> peer_visible_enemies;
+	std::map<IdPoolRef, unsigned> particle_owner;
 	IServer *s;
 	bool gameover;
 	uint64_t ticks = 0;
@@ -191,7 +199,16 @@ private:
 
 	void spawn_unit(EntityType t, unsigned player, float x, float y);
 	void spawn_unit(EntityType t, unsigned player, float x, float y, float angle);
-	void spawn_particle(ParticleType t, float x, float y);
+	void spawn_particle(ParticleType t, float x, float y, unsigned owner = Player::gaia);
+
+	bool is_ally(unsigned pid, unsigned other_pid) const noexcept;
+	void refresh_player_fog();
+	uint8_t fog_at(unsigned pid, float x, float y) const noexcept;
+	bool is_enemy_non_building(unsigned pid, const Entity &ent) const noexcept;
+	bool can_peer_see_entity(unsigned pid, const Entity &ent) const noexcept;
+	EntityView filter_entity_view(unsigned pid, const Entity &ent) const noexcept;
+	void for_each_mp_peer(const std::function<void(Server&, IdPoolRef, const Peer&, unsigned)> &fn);
+	void send_entity_updates_to_peer(Server &ss, const Peer &peer, const std::vector<EntityView> &evs);
 
 	void tick();
 	void tick_entities();
@@ -202,6 +219,7 @@ private:
 
 	void push_entities();
 	void push_particles();
+	void refresh_achievements();
 	void push_scores();
 	void push_resources();
 
@@ -338,6 +356,7 @@ private:
 
 	void start_game(const Peer &p);
 
+	std::optional<Peer> try_peer_copy(IdPoolRef);
 	const Peer *try_peer(IdPoolRef);
 	ClientInfo &get_ci(IdPoolRef);
 

@@ -177,22 +177,88 @@ void Client::send(NetPkg &pkg) {
 		send(sendbuf.data(), (int)n);
 }
 
+namespace {
+std::mutex g_ch_buf_m;
+std::vector<std::pair<std::weak_ptr<IClientChannel>, std::deque<uint8_t>>> g_ch_bufs;
+
+std::deque<uint8_t> &get_ch_buf_locked(const std::shared_ptr<IClientChannel> &ch) {
+	for (auto it = g_ch_bufs.begin(); it != g_ch_bufs.end();) {
+		auto sp = it->first.lock();
+		if (!sp) {
+			it = g_ch_bufs.erase(it);
+			continue;
+		}
+		if (sp == ch)
+			return it->second;
+		++it;
+	}
+	g_ch_bufs.emplace_back(ch, std::deque<uint8_t>{});
+	return g_ch_bufs.back().second;
+}
+
+void erase_ch_buf_locked(const std::shared_ptr<IClientChannel> &ch) {
+	for (auto it = g_ch_bufs.begin(); it != g_ch_bufs.end();) {
+		auto sp = it->first.lock();
+		if (!sp || sp == ch)
+			it = g_ch_bufs.erase(it);
+		else
+			++it;
+	}
+}
+}
+
 NetPkg Client::recv() {
 	ZoneScoped;
 	NetPkg pkg;
 
 	if (channel) {
-		std::vector<uint8_t> frame;
-		if (!channel->recv_frame(frame) || frame.size() < NetPkgHdr::size)
-			throw SocketClosedError("p2p: channel closed");
+		auto ch = channel;
+		auto ensure_bytes = [&](size_t needed) {
+			while (true) {
+				{
+					std::lock_guard<std::mutex> lk(g_ch_buf_m);
+					if (get_ch_buf_locked(ch).size() >= needed)
+						return;
+				}
+				std::vector<uint8_t> frame;
+				if (!ch->recv_frame(frame)) {
+					std::lock_guard<std::mutex> lk(g_ch_buf_m);
+					erase_ch_buf_locked(ch);
+					throw SocketClosedError("p2p: channel closed");
+				}
+				std::lock_guard<std::mutex> lk(g_ch_buf_m);
+				auto &buf = get_ch_buf_locked(ch);
+				buf.insert(buf.end(), frame.begin(), frame.end());
+			}
+		};
+
+		ensure_bytes(NetPkgHdr::size);
 		uint16_t dw[2];
-		memcpy(dw, frame.data(), NetPkgHdr::size);
+		{
+			std::lock_guard<std::mutex> lk(g_ch_buf_m);
+			auto &buf = get_ch_buf_locked(ch);
+			uint8_t hdr_bytes[NetPkgHdr::size];
+			for (size_t i = 0; i < NetPkgHdr::size; ++i)
+				hdr_bytes[i] = buf[i];
+			memcpy(dw, hdr_bytes, NetPkgHdr::size);
+		}
 		pkg.hdr.type = dw[0];
 		pkg.hdr.payload = dw[1];
 		unsigned payload = ntohs(pkg.hdr.payload);
-		if (frame.size() < NetPkgHdr::size + payload)
-			throw std::runtime_error("p2p: truncated frame");
-		pkg.data.assign(frame.begin() + NetPkgHdr::size, frame.begin() + NetPkgHdr::size + payload);
+
+		size_t total = (size_t)NetPkgHdr::size + payload;
+		ensure_bytes(total);
+		pkg.data.resize(payload);
+		{
+			std::lock_guard<std::mutex> lk(g_ch_buf_m);
+			auto &buf = get_ch_buf_locked(ch);
+			for (size_t i = 0; i < NetPkgHdr::size; ++i)
+				buf.pop_front();
+			for (size_t i = 0; i < payload; ++i) {
+				pkg.data[i] = buf.front();
+				buf.pop_front();
+			}
+		}
 		pkg.ntoh();
 		return pkg;
 	}

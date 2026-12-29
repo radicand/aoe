@@ -94,21 +94,33 @@ enum class NetPeerControlType {
 };
 
 struct NetPlayerScore final {
-	uint32_t military;
-	int32_t economy;
-	uint32_t religion;
-	uint32_t technology;
-	int64_t score;
-	uint16_t wonders;
-	uint16_t technologies;
-	uint16_t playerid;
-	uint8_t age;
-	bool alive;
-	bool most_technologies;
-	bool bronze_first;
-	bool iron_first;
+	uint32_t military = 0;
+	int32_t economy = 0;
+	uint32_t religion = 0;
+	uint32_t technology = 0;
+	int64_t score = 0;
+	uint32_t kills = 0;
+	uint32_t losses = 0;
+	uint32_t razings = 0;
+	uint32_t food = 0;
+	uint32_t wood = 0;
+	uint32_t stone = 0;
+	uint32_t gold = 0;
+	uint16_t military_size = 0;
+	uint16_t villagers = 0;
+	uint16_t units = 0;
+	uint16_t conversions = 0;
+	uint16_t temples = 0;
+	uint16_t wonders = 0;
+	uint16_t technologies = 0;
+	uint16_t playerid = 0;
+	uint8_t age = 1;
+	bool alive = true;
+	bool most_technologies = false;
+	bool bronze_first = false;
+	bool iron_first = false;
 
-	static constexpr unsigned size = 4 * 4 + 8 + 3 * 2 + 1 + 1;
+	static constexpr unsigned size = 11 * 4 + 8 + 8 * 2 + 1;
 };
 
 class NetPlayerControl final {

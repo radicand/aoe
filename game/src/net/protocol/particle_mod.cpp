@@ -13,7 +13,7 @@ void NetPkg::particle_spawn(const Particle &p) {
 	PkgWriter out(*this, NetPkgType::particle_mod);
 
 	clear();
-	writef("2IHF", p.ref.first, p.ref.second, p.type, p.subimage);
+	writef("2I2H", p.ref.first, p.ref.second, (uint16_t)p.type, (uint16_t)p.subimage);
 	writef("2F2b", p.x, p.y,
 		(int8_t)(INT8_MAX * fmodf(p.x, 1)), (int8_t)(INT8_MAX * fmodf(p.y, 1)));
 }

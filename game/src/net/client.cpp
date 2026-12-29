@@ -26,11 +26,13 @@ void LocalClient::set_scn_vars(const ScenarioSettings &scn) {
 	this->scn.cheating = scn.cheating;
 	this->scn.square = scn.square;
 	this->scn.wrap = scn.wrap;
+	this->scn.restricted = scn.restricted;
 
 	this->scn.width = scn.width;
 	this->scn.height = scn.height;
 	this->scn.popcap = scn.popcap;
 	this->scn.age = scn.age;
+	this->scn.seed = scn.seed;
 	this->scn.villagers = scn.villagers;
 	this->scn.type = scn.type;
 	this->scn.difficulty = scn.difficulty;
@@ -329,21 +331,25 @@ void Client::mainloop() {
 					break;
 				}
 				case NetPkgType::gameover: {
-					std::lock_guard<std::mutex> lk(m);
-					g.gameover(pkg.get_gameover());
+					bool won = false;
+					{
+						std::lock_guard<std::mutex> lk(m);
+						g.gameover(pkg.get_gameover());
 
-					auto maybe_pv = g.try_pv(playerindex);
-					if (maybe_pv.has_value()) {
-						unsigned me_team = maybe_pv.value().init.team;
-						victory = me_team == g.winning_team();
-					} else {
-						LOGF("%s: unable to determine winning team: playerindex=%u\n", __func__, playerindex);
-						victory = false;
+						auto maybe_pv = g.try_pv(playerindex);
+						if (maybe_pv.has_value()) {
+							unsigned me_team = maybe_pv.value().init.team;
+							victory = me_team == g.winning_team();
+						} else {
+							LOGF("%s: unable to determine winning team: playerindex=%u\n", __func__, playerindex);
+							victory = false;
+						}
+						won = victory;
+						gameover = true;
 					}
-					gameover = true;
 
 					EngineView ev;
-					if (victory)
+					if (won)
 						ev.play_sfx(SfxId::gameover_victory);
 					else
 						ev.play_sfx(SfxId::gameover_defeat);
@@ -387,7 +393,7 @@ void Client::mainloop() {
 					break;
 			}
 		}
-	} catch (std::runtime_error &e) {
+	} catch (const std::exception &e) {
 		if (m_connected) {
 			LOGF(stderr, "%s: client stopped: %s\n", __func__, e.what());
 			disconnect_reason = "Disconnected from host";
@@ -502,68 +508,77 @@ void Client::sandbox_cheats(bool) {}
 void Client::sandbox_hurt(unsigned) {}
 
 void Client::playermod(const NetPlayerControl &ctl) {
-	std::lock_guard<std::mutex> lk(m);
+	bool play_defeat_sfx = false;
+	{
+		std::lock_guard<std::mutex> lk(m);
 
-	switch (ctl.type) {
-		case NetPlayerControlType::resize:
-			scn.players.resize(std::get<uint16_t>(ctl.data));
-			break;
-		case NetPlayerControlType::erase: {
-			unsigned pos = std::get<uint16_t>(ctl.data);
-			if (pos < scn.players.size())
-				scn.players.erase(scn.players.begin() + pos);
-			break;
-		}
-		case NetPlayerControlType::died: {
-			unsigned pos = std::get<uint16_t>(ctl.data);
-			g.player_died(pos);
-			if (pos == playerindex && !gameover) {
-				EngineView ev;
-				ev.play_sfx(SfxId::gameover_defeat);
+		switch (ctl.type) {
+			case NetPlayerControlType::resize:
+				scn.players.resize(std::get<uint16_t>(ctl.data));
+				break;
+			case NetPlayerControlType::erase: {
+				unsigned pos = std::get<uint16_t>(ctl.data);
+				if (pos < scn.players.size())
+					scn.players.erase(scn.players.begin() + pos);
+				break;
 			}
-			break;
-		}
-		case NetPlayerControlType::set_player_name: {
-			auto p = std::get<std::pair<uint16_t, std::string>>(ctl.data);
-			unsigned pos = p.first;
-			if (pos < scn.players.size())
-				scn.players[pos].name = p.second;
-			break;
-		}
-		case NetPlayerControlType::set_civ: {
-			auto p = std::get<std::pair<uint16_t, uint16_t>>(ctl.data);
-			unsigned pos = p.first;
-			if (pos < scn.players.size())
-				scn.players[pos].civ = p.second;
-			break;
-		}
-		case NetPlayerControlType::set_team: {
-			auto p = std::get<std::pair<uint16_t, uint16_t>>(ctl.data);
-			unsigned pos = p.first;
-			if (pos < scn.players.size())
-				scn.players[pos].team = p.second;
-			break;
-		}
-		case NetPlayerControlType::set_slot_kind: {
-			auto p = std::get<std::pair<uint16_t, uint16_t>>(ctl.data);
-			unsigned pos = p.first;
-			if (pos < scn.players.size()) {
-				scn.players[pos].slot_kind = (SlotKind)p.second;
-				scn.players[pos].type = (scn.players[pos].slot_kind == SlotKind::cpu) ? PlayerType::cpu : PlayerType::human;
+			case NetPlayerControlType::died: {
+				unsigned pos = std::get<uint16_t>(ctl.data);
+				g.player_died(pos);
+				if (pos == playerindex && !gameover) {
+					victory = false;
+					gameover = true;
+					play_defeat_sfx = true;
+				}
+				break;
 			}
-			break;
+			case NetPlayerControlType::set_player_name: {
+				auto p = std::get<std::pair<uint16_t, std::string>>(ctl.data);
+				unsigned pos = p.first;
+				if (pos < scn.players.size())
+					scn.players[pos].name = p.second;
+				break;
+			}
+			case NetPlayerControlType::set_civ: {
+				auto p = std::get<std::pair<uint16_t, uint16_t>>(ctl.data);
+				unsigned pos = p.first;
+				if (pos < scn.players.size())
+					scn.players[pos].civ = p.second;
+				break;
+			}
+			case NetPlayerControlType::set_team: {
+				auto p = std::get<std::pair<uint16_t, uint16_t>>(ctl.data);
+				unsigned pos = p.first;
+				if (pos < scn.players.size())
+					scn.players[pos].team = p.second;
+				break;
+			}
+			case NetPlayerControlType::set_slot_kind: {
+				auto p = std::get<std::pair<uint16_t, uint16_t>>(ctl.data);
+				unsigned pos = p.first;
+				if (pos < scn.players.size()) {
+					scn.players[pos].slot_kind = (SlotKind)p.second;
+					scn.players[pos].type = (scn.players[pos].slot_kind == SlotKind::cpu) ? PlayerType::cpu : PlayerType::human;
+				}
+				break;
+			}
+			case NetPlayerControlType::set_score: {
+				auto p = std::get<NetPlayerScore>(ctl.data);
+				g.set_player_score(p.playerid, p);
+				break;
+			}
+			default:
+				fprintf(stderr, "%s: unknown type: %u\n", __func__, (unsigned)ctl.type);
+				break;
 		}
-		case NetPlayerControlType::set_score: {
-			auto p = std::get<NetPlayerScore>(ctl.data);
-			g.set_player_score(p.playerid, p);
-			break;
-		}
-		default:
-			fprintf(stderr, "%s: unknown type: %u\n", __func__, (unsigned)ctl.type);
-			break;
+
+		modflags |= (unsigned)ClientModFlags::scn;
 	}
 
-	modflags |= (unsigned)ClientModFlags::scn;
+	if (play_defeat_sfx) {
+		EngineView ev;
+		ev.play_sfx(SfxId::gameover_defeat);
+	}
 }
 
 void Client::start_game() {
@@ -598,7 +613,10 @@ uint16_t Client::recv_protocol() {
 
 void Client::send_chat_text(const std::string &s, ChatChannel ch) {
 	NetPkg pkg;
-	pkg.set_chat_text(me, s, ch, (uint8_t)playerindex);
+	{
+		lock lk(m);
+		pkg.set_chat_text(me, s, ch, (uint8_t)playerindex);
+	}
 	send(pkg);
 }
 
@@ -636,15 +654,18 @@ void Client::send_gamespeed_control(NetGamespeedType type) {
 	NetPkg pkg;
 	uint8_t speed = 0;
 
-	switch (type) {
-	case NetGamespeedType::increase:
-		speed = this->gamespeed + 1;
-		break;
-	case NetGamespeedType::decrease:
-		speed = this->gamespeed > 0 ? this->gamespeed - 1 : 0;
-		break;
-	default:
-		break;
+	{
+		lock lk(m);
+		switch (type) {
+		case NetGamespeedType::increase:
+			speed = this->gamespeed + 1;
+			break;
+		case NetGamespeedType::decrease:
+			speed = this->gamespeed > 0 ? this->gamespeed - 1 : 0;
+			break;
+		default:
+			break;
+		}
 	}
 
 	pkg.set_gamespeed(type, speed);
@@ -675,12 +696,16 @@ void Client::stop() {
 		lock lk(m);
 		if (channel)
 			channel->shutdown();
-		s.close();
+		s.shutdown();
 	}
 	if (ping_thread.joinable() && ping_thread.get_id() != std::this_thread::get_id())
 		ping_thread.join();
 	if (recv_thread.joinable() && recv_thread.get_id() != std::this_thread::get_id())
 		recv_thread.join();
+	{
+		lock lk(m);
+		s.close();
+	}
 }
 
 void Client::start(const char *host, uint16_t port, bool run) {
@@ -689,6 +714,13 @@ void Client::start(const char *host, uint16_t port, bool run) {
 		lock lk(m);
 		channel.reset();
 		transport_lbl = "TCP/IP";
+		peers.clear();
+		me = invalid_ref;
+		gameover = false;
+		victory = false;
+		playerindex = 0;
+		starting = false;
+		my_ping_ms.store(0, std::memory_order_relaxed);
 		s.open();
 		m_connected = false;
 		s.connect(host, port);
@@ -707,6 +739,13 @@ void Client::start_channel(std::shared_ptr<IClientChannel> ch, bool run) {
 		lock lk(m);
 		channel = std::move(ch);
 		transport_lbl = channel ? channel->label() : "Online P2P";
+		peers.clear();
+		me = invalid_ref;
+		gameover = false;
+		victory = false;
+		playerindex = 0;
+		starting = false;
+		my_ping_ms.store(0, std::memory_order_relaxed);
 		m_connected = (channel != nullptr);
 	}
 
@@ -748,6 +787,7 @@ void Client::set_scn_vars(const ScenarioSettings &scn) {
 	this->scn.cheating = scn.cheating;
 	this->scn.square = scn.square;
 	this->scn.wrap = scn.wrap;
+	this->scn.restricted = scn.restricted;
 
 	this->scn.width = scn.width;
 	this->scn.height = scn.height;
@@ -789,76 +829,82 @@ void Client::set_me(IdPoolRef ref) {
 
 void Client::peermod(const NetPeerControl &ctl) {
 	IdPoolRef ref(ctl.ref);
-	std::lock_guard<std::mutex> lk(m);
+	bool notify_unready = false;
+	{
+		std::lock_guard<std::mutex> lk(m);
 
-	switch (ctl.type) {
-		case NetPeerControlType::incoming: {
-			std::string name("(" + std::to_string(ref.first) + "::" + std::to_string(ref.second) + ")");
-			peers.try_emplace(ref, ref, name);
-			break;
-		}
-		case NetPeerControlType::dropped: {
-			peers.erase(ref);
-			// Clean up co-op/slot claim on client side so dropped peers don't linger!
-			scn.remove(ref);
-			modflags |= (unsigned)ClientModFlags::scn;
-
-			if (me == ref)
-				LOGF(stderr, "%s: dropping myself. ref (%u,%u)\n", __func__, ref.first, ref.second);
-			break;
-		}
-		case NetPeerControlType::set_username: {
-			auto it = peers.find(ref);
-			std::string name(std::get<std::string>(ctl.data));
-			if (it == peers.end())
-				peers.emplace(std::piecewise_construct, std::forward_as_tuple(ref), std::forward_as_tuple(ref, name));
-			else
-				it->second.username = name;
-			break;
-		}
-		case NetPeerControlType::set_player_idx: {
-			unsigned pos = std::get<uint16_t>(ctl.data);
-			if (pos == 0)
+		switch (ctl.type) {
+			case NetPeerControlType::incoming: {
+				std::string name("(" + std::to_string(ref.first) + "::" + std::to_string(ref.second) + ")");
+				peers.try_emplace(ref, ref, name);
+				break;
+			}
+			case NetPeerControlType::dropped: {
+				peers.erase(ref);
+				// Clean up co-op/slot claim on client side so dropped peers don't linger!
 				scn.remove(ref);
-			else
-				scn.owners[ref] = pos;
+				modflags |= (unsigned)ClientModFlags::scn;
 
-			if (ref == me)
-				playerindex = pos;
-
-			modflags |= (unsigned)ClientModFlags::scn;
-			break;
-		}
-		case NetPeerControlType::set_ready: {
-			bool ready = std::get<uint16_t>(ctl.data) != 0;
-			auto it = peers.find(ref);
-			if (it != peers.end()) {
-				if (ready)
-					it->second.flags |= (unsigned)ClientInfoFlags::ready;
+				if (me == ref)
+					LOGF(stderr, "%s: dropping myself. ref (%u,%u)\n", __func__, ref.first, ref.second);
+				break;
+			}
+			case NetPeerControlType::set_username: {
+				auto it = peers.find(ref);
+				std::string name(std::get<std::string>(ctl.data));
+				if (it == peers.end())
+					peers.emplace(std::piecewise_construct, std::forward_as_tuple(ref), std::forward_as_tuple(ref, name));
 				else
-					it->second.flags &= ~(unsigned)ClientInfoFlags::ready;
+					it->second.username = name;
+				break;
 			}
-			// Sync local UI checkbox if host reset our ready state!
-			if (ref == me) {
-				lock lk2(m_eng);
-				if (eng && !ready)
-					eng->trigger_async_flags(EngineAsyncTask::player_mod);
+			case NetPeerControlType::set_player_idx: {
+				unsigned pos = std::get<uint16_t>(ctl.data);
+				if (pos == 0)
+					scn.remove(ref);
+				else
+					scn.owners[ref] = pos;
+
+				if (ref == me)
+					playerindex = pos;
+
+				modflags |= (unsigned)ClientModFlags::scn;
+				break;
 			}
-			break;
+			case NetPeerControlType::set_ready: {
+				bool ready = std::get<uint16_t>(ctl.data) != 0;
+				auto it = peers.find(ref);
+				if (it != peers.end()) {
+					if (ready)
+						it->second.flags |= (unsigned)ClientInfoFlags::ready;
+					else
+						it->second.flags &= ~(unsigned)ClientInfoFlags::ready;
+				}
+				// Sync local UI checkbox if host reset our ready state!
+				if (ref == me && !ready)
+					notify_unready = true;
+				break;
+			}
+			case NetPeerControlType::set_ping: {
+				uint16_t ping = std::get<uint16_t>(ctl.data);
+				auto it = peers.find(ref);
+				if (it != peers.end())
+					it->second.ping_ms = ping;
+				break;
+			}
+			case NetPeerControlType::set_peer_ref:
+				set_me(ref);
+				break;
+			default:
+				fprintf(stderr, "%s: unknown type: %u\n", __func__, (unsigned)ctl.type);
+				break;
 		}
-		case NetPeerControlType::set_ping: {
-			uint16_t ping = std::get<uint16_t>(ctl.data);
-			auto it = peers.find(ref);
-			if (it != peers.end())
-				it->second.ping_ms = ping;
-			break;
-		}
-		case NetPeerControlType::set_peer_ref:
-			set_me(ref);
-			break;
-		default:
-			fprintf(stderr, "%s: unknown type: %u\n", __func__, (unsigned)ctl.type);
-			break;
+	}
+
+	if (notify_unready) {
+		lock lk2(m_eng);
+		if (eng)
+			eng->trigger_async_flags(EngineAsyncTask::player_mod);
 	}
 }
 

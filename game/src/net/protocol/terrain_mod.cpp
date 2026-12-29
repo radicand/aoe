@@ -10,7 +10,7 @@ namespace aoe {
 void NetPkg::set_terrain_mod(const NetTerrainMod &tm) {
 	ZoneScoped;
 	assert(tm.tiles.size() == tm.hmap.size());
-	size_t tsize = tm.w * tm.h * 2;
+	size_t tsize = (size_t)tm.w * tm.h * 3;
 
 	if (tsize > max_payload - NetTerrainMod::possize)
 		throw std::runtime_error("terrain mod too big");

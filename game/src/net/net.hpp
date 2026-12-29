@@ -88,6 +88,7 @@ public:
 
 	void open(); // manually create socket, closes old one
 	void close();
+	void shutdown();
 
 	// server mode functions
 
@@ -148,12 +149,7 @@ public:
 
 	// operator overloading
 
-	TcpSocket &operator=(TcpSocket &&other) noexcept
-	{
-		s.store(other.s.load());
-		other.s.store((int)INVALID_SOCKET);
-		return *this;
-	}
+	TcpSocket &operator=(TcpSocket &&other) noexcept;
 };
 
 class Peer final {
@@ -211,7 +207,7 @@ class ServerSocket final {
 	std::vector<epoll_event> events;
 	std::map<SOCKET, Peer> peers;
 	SOCKET peer_host;
-	std::mutex peer_ev_lock, data_lock, m_pending;
+	std::mutex peer_ev_lock, data_lock, m_pending, m_closing;
 	std::map<SOCKET, std::deque<uint8_t>> data_in, data_out;
 	std::vector<char> recvbuf, sendbuf;
 	std::atomic<bool> running;
@@ -220,7 +216,11 @@ class ServerSocket final {
 	std::vector<SOCKET> closing;
 	std::map<SOCKET, std::deque<uint8_t>> send_pending;
 	std::atomic<std::thread::id> id;
+	std::mutex m_state;
+	std::condition_variable cv_done;
+	bool in_mainloop;
 #if !_WIN32
+	std::mutex m_wake;
 	int wake_pipe[2];
 #endif
 
@@ -272,6 +272,7 @@ public:
 	void broadcast(const void *ptr, int len, bool include_host=true);
 private:
 	void reset(ServerSocketController &ctl, unsigned recvbuf, unsigned sendbuf);
+	void cleanup();
 
 	int add_fd(SOCKET s);
 	int del_fd(SOCKET s);

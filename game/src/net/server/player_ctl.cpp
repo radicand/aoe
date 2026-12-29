@@ -14,6 +14,7 @@ bool Server::process_playermod(const Peer &p, NetPlayerControl &ctl, std::deque<
 		switch (ctl.type) {
 		case NetPlayerControlType::resize:
 		case NetPlayerControlType::erase:
+		case NetPlayerControlType::set_ref:
 		case NetPlayerControlType::set_player_name:
 		case NetPlayerControlType::set_civ:
 		case NetPlayerControlType::set_team:

@@ -4,18 +4,28 @@
 
 namespace aoe {
 
-const Peer *Server::try_peer(IdPoolRef ref) {
+std::optional<Peer> Server::try_peer_copy(IdPoolRef ref) {
 	std::lock_guard<std::mutex> lk(m_peers);
 	SocketRef *sr = refs.try_get(ref);
 	if (!sr)
-		return nullptr;
-	Peer p(sr->sock, "", "", false);
+		return std::nullopt;
+	Peer key(sr->sock, "", "", false);
 
-	auto it = peers.find(p);
+	auto it = peers.find(key);
 	if (it == peers.end())
-		return nullptr;
+		return std::nullopt;
 
-	return &it->first;
+	std::optional<Peer> out;
+	out.emplace(it->first);
+	return out;
+}
+
+const Peer *Server::try_peer(IdPoolRef ref) {
+	thread_local std::optional<Peer> tl_peer;
+	tl_peer.reset();
+	if (auto copy = try_peer_copy(ref))
+		tl_peer.emplace(*copy);
+	return tl_peer ? &*tl_peer : nullptr;
 }
 
 ClientInfo &Server::get_ci(IdPoolRef ref) {
@@ -88,9 +98,8 @@ bool Server::process(const Peer &p, NetPkg &pkg, std::deque<uint8_t> &out) {
 					send(tp, outgoing);
 			}
 
-			if (m_running) {
-				unsigned player = sender_slot >= first_player_idx ? sender_slot : first_player_idx;
-				w.add_event(sender, WorldEventType::chat, EventChat(player, text));
+			if (m_running && sender_slot >= first_player_idx) {
+				w.add_event(sender, WorldEventType::chat, EventChat(sender_slot, text));
 			}
 			return true;
 		}
@@ -167,6 +176,7 @@ bool Server::process(const Peer &p, NetPkg &pkg, std::deque<uint8_t> &out) {
 }
 
 IdPoolRef Server::peer2ref(const Peer &p) {
+	std::lock_guard<std::mutex> lk(m_peers);
 	return peers.at(p).ref;
 }
 
@@ -227,6 +237,7 @@ void Server::start_game(const Peer &p) {
 	m_running = true;
 	world_thread = std::thread([this]() {
 		w.eventloop(*this, nullptr);
+		m_running = false;
 	});
 }
 

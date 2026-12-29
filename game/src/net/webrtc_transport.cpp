@@ -287,8 +287,13 @@ static bool mqtt_parse_packets(std::vector<uint8_t> &buf, bool &out_connack, std
 			}
 			mult *= 128;
 		}
-		if (!got_len)
+		if (!got_len) {
+			if (idx == pos + 5) {
+				buf.clear();
+				return false;
+			}
 			break;
+		}
 		if (idx + rem > buf.size())
 			break;
 
@@ -341,40 +346,48 @@ static std::string classify_connection(const std::shared_ptr<rtc::PeerConnection
 	return "Online P2P";
 }
 
-// Framed IClientChannel backed by an open rtc::DataChannel
-class WebRtcClientChannel final : public IClientChannel {
-	std::shared_ptr<rtc::PeerConnection> pc;
-	std::shared_ptr<rtc::DataChannel> dc;
+struct WebRtcChannelState {
 	std::mutex m;
 	std::condition_variable cv;
 	std::deque<std::vector<uint8_t>> inbox;
 	bool closed = false;
+};
+
+// Framed IClientChannel backed by an open rtc::DataChannel
+class WebRtcClientChannel final : public IClientChannel {
+	std::shared_ptr<rtc::PeerConnection> pc;
+	std::shared_ptr<rtc::DataChannel> dc;
+	std::shared_ptr<WebRtcChannelState> st;
 	std::string lbl;
 
 public:
-	WebRtcClientChannel(std::shared_ptr<rtc::PeerConnection> pc_in, std::shared_ptr<rtc::DataChannel> dc_in)
-		: pc(std::move(pc_in)), dc(std::move(dc_in))
+	WebRtcClientChannel(std::shared_ptr<rtc::PeerConnection> pc_in, std::shared_ptr<rtc::DataChannel> dc_in,
+		std::shared_ptr<WebRtcChannelState> state_in = nullptr)
+		: pc(std::move(pc_in)), dc(std::move(dc_in)), st(state_in ? std::move(state_in) : std::make_shared<WebRtcChannelState>())
 	{
 		lbl = classify_connection(pc);
-		dc->onMessage([this](rtc::message_variant data) {
-			if (auto *bin = std::get_if<rtc::binary>(&data)) {
-				std::vector<uint8_t> v(bin->size());
-				if (!bin->empty())
-					std::memcpy(v.data(), bin->data(), bin->size());
-				{
-					std::lock_guard<std::mutex> lk(m);
-					inbox.push_back(std::move(v));
+		if (!state_in) {
+			auto ch_st = st;
+			dc->onMessage([ch_st](rtc::message_variant data) {
+				if (auto *bin = std::get_if<rtc::binary>(&data)) {
+					std::vector<uint8_t> v(bin->size());
+					if (!bin->empty())
+						std::memcpy(v.data(), bin->data(), bin->size());
+					{
+						std::lock_guard<std::mutex> lk(ch_st->m);
+						ch_st->inbox.push_back(std::move(v));
+					}
+					ch_st->cv.notify_one();
 				}
-				cv.notify_one();
-			}
-		});
-		dc->onClosed([this]() {
-			{
-				std::lock_guard<std::mutex> lk(m);
-				closed = true;
-			}
-			cv.notify_all();
-		});
+			});
+			dc->onClosed([ch_st]() {
+				{
+					std::lock_guard<std::mutex> lk(ch_st->m);
+					ch_st->closed = true;
+				}
+				ch_st->cv.notify_all();
+			});
+		}
 	}
 
 	~WebRtcClientChannel() override {
@@ -391,21 +404,21 @@ public:
 	}
 
 	bool recv_frame(std::vector<uint8_t> &out) override {
-		std::unique_lock<std::mutex> lk(m);
-		cv.wait(lk, [&]() { return closed || !inbox.empty(); });
-		if (inbox.empty())
+		std::unique_lock<std::mutex> lk(st->m);
+		st->cv.wait(lk, [&]() { return st->closed || !st->inbox.empty(); });
+		if (st->inbox.empty())
 			return false;
-		out = std::move(inbox.front());
-		inbox.pop_front();
+		out = std::move(st->inbox.front());
+		st->inbox.pop_front();
 		return true;
 	}
 
 	void shutdown() override {
 		{
-			std::lock_guard<std::mutex> lk(m);
-			closed = true;
+			std::lock_guard<std::mutex> lk(st->m);
+			st->closed = true;
 		}
-		cv.notify_all();
+		st->cv.notify_all();
 		if (dc) {
 			try { dc->resetCallbacks(); dc->close(); } catch (...) {}
 		}
@@ -548,6 +561,12 @@ struct WebRtcHost::Impl {
 			pc->setRemoteDescription(rtc::Description(sdp, rtc::Description::Type::Offer));
 		} catch (const std::exception &e) {
 			fprintf(stderr, "webrtc host: bad offer from %s: %s\n", client_id.c_str(), e.what());
+			{
+				std::lock_guard<std::mutex> lk(m_peers);
+				peers_by_sock.erase(sock_id);
+				peers_by_cid.erase(client_id);
+			}
+			try { pc->close(); } catch (...) {}
 		}
 	}
 
@@ -558,8 +577,11 @@ struct WebRtcHost::Impl {
 		connack = false;
 		mqtt_buf.clear();
 
-		std::string err_str;
-		bool failed = false;
+		struct ConnectState {
+			std::string err_str;
+			bool failed = false;
+		};
+		auto cst = std::make_shared<ConnectState>();
 
 		ws->onOpen([this]() {
 			auto pkt = mqtt_build_connect("doa-h-" + random_hex(6));
@@ -567,18 +589,18 @@ struct WebRtcHost::Impl {
 			if (ws && ws->isOpen())
 				ws->send(to_rtc_binary(pkt));
 		});
-		ws->onError([this, &err_str, &failed](std::string e) {
+		ws->onError([this, cst](std::string e) {
 			{
 				std::lock_guard<std::mutex> lk(m_ws);
-				err_str = e;
-				failed = true;
+				cst->err_str = std::move(e);
+				cst->failed = true;
 			}
 			cv_ws.notify_all();
 		});
-		ws->onClosed([this, &failed]() {
+		ws->onClosed([this, cst]() {
 			{
 				std::lock_guard<std::mutex> lk(m_ws);
-				failed = true;
+				cst->failed = true;
 			}
 			cv_ws.notify_all();
 		});
@@ -617,9 +639,14 @@ struct WebRtcHost::Impl {
 		ws->open(url);
 
 		std::unique_lock<std::mutex> lk(m_ws);
-		cv_ws.wait_for(lk, std::chrono::milliseconds(5000), [&]() { return connack || failed || stopping.load(); });
+		cv_ws.wait_for(lk, std::chrono::milliseconds(5000), [&]() { return connack || cst->failed || stopping.load(); });
 		if (!connack) {
-			out_err = err_str.empty() ? ("Could not connect to signaling broker " + url) : err_str;
+			out_err = cst->err_str.empty() ? ("Could not connect to signaling broker " + url) : cst->err_str;
+			auto old_ws = std::move(ws);
+			lk.unlock();
+			if (old_ws) {
+				try { old_ws->resetCallbacks(); old_ws->close(); } catch (...) {}
+			}
 			return false;
 		}
 		return true;
@@ -793,28 +820,32 @@ std::shared_ptr<IClientChannel> webrtc_dial_room(
 	rtc::Configuration rcfg = make_rtc_config(cfg);
 	auto pc = std::make_shared<rtc::PeerConnection>(rcfg);
 
-	std::mutex m_ice;
-	std::condition_variable cv_ice;
-	bool ice_done = false;
-	bool dc_open = false;
-	bool dc_failed = false;
+	struct DialState {
+		std::mutex m;
+		std::condition_variable cv;
+		bool ice_done = false;
+		bool dc_open = false;
+		bool dc_failed = false;
+	};
+	auto dst = std::make_shared<DialState>();
+	auto ch_state = std::make_shared<WebRtcChannelState>();
 
-	pc->onGatheringStateChange([&](rtc::PeerConnection::GatheringState gs) {
+	pc->onGatheringStateChange([dst](rtc::PeerConnection::GatheringState gs) {
 		if (gs == rtc::PeerConnection::GatheringState::Complete) {
 			{
-				std::lock_guard<std::mutex> lk(m_ice);
-				ice_done = true;
+				std::lock_guard<std::mutex> lk(dst->m);
+				dst->ice_done = true;
 			}
-			cv_ice.notify_all();
+			dst->cv.notify_all();
 		}
 	});
-	pc->onStateChange([&](rtc::PeerConnection::State st) {
+	pc->onStateChange([dst](rtc::PeerConnection::State st) {
 		if (st == rtc::PeerConnection::State::Failed || st == rtc::PeerConnection::State::Closed) {
 			{
-				std::lock_guard<std::mutex> lk(m_ice);
-				dc_failed = true;
+				std::lock_guard<std::mutex> lk(dst->m);
+				dst->dc_failed = true;
 			}
-			cv_ice.notify_all();
+			dst->cv.notify_all();
 		}
 	});
 
@@ -822,22 +853,53 @@ std::shared_ptr<IClientChannel> webrtc_dial_room(
 	dci.reliability.unordered = false; // Reliable ordered channel matching TCP framing
 	auto dc = pc->createDataChannel("aoe", dci);
 
-	dc->onOpen([&]() {
-		{
-			std::lock_guard<std::mutex> lk(m_ice);
-			dc_open = true;
+	// Install message/close handlers BEFORE waiting for dc_open so initial lobby snapshots are never dropped.
+	dc->onMessage([ch_state](rtc::message_variant data) {
+		if (auto *bin = std::get_if<rtc::binary>(&data)) {
+			std::vector<uint8_t> v(bin->size());
+			if (!bin->empty())
+				std::memcpy(v.data(), bin->data(), bin->size());
+			{
+				std::lock_guard<std::mutex> lk(ch_state->m);
+				ch_state->inbox.push_back(std::move(v));
+			}
+			ch_state->cv.notify_one();
 		}
-		cv_ice.notify_all();
 	});
+	dc->onClosed([ch_state, dst]() {
+		{
+			std::lock_guard<std::mutex> lk(ch_state->m);
+			ch_state->closed = true;
+		}
+		ch_state->cv.notify_all();
+		{
+			std::lock_guard<std::mutex> lk(dst->m);
+			dst->dc_failed = true;
+		}
+		dst->cv.notify_all();
+	});
+	dc->onOpen([dst]() {
+		{
+			std::lock_guard<std::mutex> lk(dst->m);
+			dst->dc_open = true;
+		}
+		dst->cv.notify_all();
+	});
+
+	auto cleanup_pc = [&]() {
+		try { dc->resetCallbacks(); dc->close(); } catch (...) {}
+		try { pc->onStateChange(nullptr); pc->onGatheringStateChange(nullptr); pc->close(); } catch (...) {}
+	};
 
 	// Wait for full ICE candidate gathering (up to 4s)
 	{
-		std::unique_lock<std::mutex> lk(m_ice);
-		cv_ice.wait_for(lk, std::chrono::milliseconds(4000), [&]() { return ice_done; });
+		std::unique_lock<std::mutex> lk(dst->m);
+		dst->cv.wait_for(lk, std::chrono::milliseconds(4000), [&]() { return dst->ice_done; });
 	}
 	auto local_desc = pc->localDescription();
 	if (!local_desc.has_value()) {
 		out_err = "Failed to generate WebRTC offer";
+		cleanup_pc();
 		return nullptr;
 	}
 	std::string offer_sdp = std::string(*local_desc);
@@ -861,53 +923,58 @@ std::shared_ptr<IClientChannel> webrtc_dial_room(
 		wcfg.protocols = { "mqtt" };
 		auto ws = std::make_shared<rtc::WebSocket>(wcfg);
 
-		std::mutex m_ws;
-		std::condition_variable cv_ws;
-		std::vector<uint8_t> mqtt_buf;
-		bool connack = false;
-		bool ws_err = false;
-		bool got_answer = false;
+		struct WsState {
+			std::mutex m;
+			std::condition_variable cv;
+			std::vector<uint8_t> mqtt_buf;
+			std::string err;
+			std::string answer_sdp;
+			bool connack = false;
+			bool ws_err = false;
+			bool got_answer = false;
+		};
+		auto wst = std::make_shared<WsState>();
 
-		ws->onOpen([&]() {
+		ws->onOpen([ws, wst]() {
 			auto pkt = mqtt_build_connect("doa-c-" + random_hex(6));
-			std::lock_guard<std::mutex> lk(m_ws);
+			std::lock_guard<std::mutex> lk(wst->m);
 			if (ws->isOpen())
 				ws->send(to_rtc_binary(pkt));
 		});
-		ws->onError([&](std::string e) {
+		ws->onError([wst](std::string e) {
 			{
-				std::lock_guard<std::mutex> lk(m_ws);
-				out_err = e;
-				ws_err = true;
+				std::lock_guard<std::mutex> lk(wst->m);
+				wst->err = std::move(e);
+				wst->ws_err = true;
 			}
-			cv_ws.notify_all();
+			wst->cv.notify_all();
 		});
-		ws->onClosed([&]() {
+		ws->onClosed([wst]() {
 			{
-				std::lock_guard<std::mutex> lk(m_ws);
-				ws_err = true;
+				std::lock_guard<std::mutex> lk(wst->m);
+				wst->ws_err = true;
 			}
-			cv_ws.notify_all();
+			wst->cv.notify_all();
 		});
-		ws->onMessage([&](rtc::message_variant data) {
+		ws->onMessage([ws, wst, ans_topic, off_topic, enc_offer, key](rtc::message_variant data) {
 			auto *bin = std::get_if<rtc::binary>(&data);
 			if (!bin) return;
 			std::vector<MqttPublish> pubs;
 			bool ack = false;
 			{
-				std::lock_guard<std::mutex> lk(m_ws);
+				std::lock_guard<std::mutex> lk(wst->m);
 				const uint8_t *p = reinterpret_cast<const uint8_t*>(bin->data());
-				mqtt_buf.insert(mqtt_buf.end(), p, p + bin->size());
-				mqtt_parse_packets(mqtt_buf, ack, pubs);
-				if (ack && !connack) {
-					connack = true;
+				wst->mqtt_buf.insert(wst->mqtt_buf.end(), p, p + bin->size());
+				mqtt_parse_packets(wst->mqtt_buf, ack, pubs);
+				if (ack && !wst->connack) {
+					wst->connack = true;
 					auto sub = mqtt_build_subscribe(1, ans_topic);
 					auto pub = mqtt_build_publish(off_topic, enc_offer);
 					if (ws->isOpen()) {
 						ws->send(to_rtc_binary(sub));
 						ws->send(to_rtc_binary(pub));
 					}
-					cv_ws.notify_all();
+					wst->cv.notify_all();
 				}
 			}
 			for (const auto &pub : pubs) {
@@ -915,11 +982,11 @@ std::shared_ptr<IClientChannel> webrtc_dial_room(
 				std::string dec;
 				if (aes_gcm_decrypt(key, pub.payload.data(), pub.payload.size(), dec)) {
 					{
-						std::lock_guard<std::mutex> lk(m_ws);
-						answer_sdp = std::move(dec);
-						got_answer = true;
+						std::lock_guard<std::mutex> lk(wst->m);
+						wst->answer_sdp = std::move(dec);
+						wst->got_answer = true;
 					}
-					cv_ws.notify_all();
+					wst->cv.notify_all();
 					break;
 				}
 			}
@@ -928,20 +995,25 @@ std::shared_ptr<IClientChannel> webrtc_dial_room(
 		ws->open(broker);
 
 		{
-			std::unique_lock<std::mutex> lk(m_ws);
-			cv_ws.wait_for(lk, std::chrono::milliseconds(std::min(timeout_ms, 8000u)), [&]() {
-				return got_answer || ws_err;
+			std::unique_lock<std::mutex> lk(wst->m);
+			wst->cv.wait_for(lk, std::chrono::milliseconds(std::min(timeout_ms, 8000u)), [&]() {
+				return wst->got_answer || wst->ws_err;
 			});
 		}
-		try { ws->close(); } catch (...) {}
+		try { ws->resetCallbacks(); ws->close(); } catch (...) {}
 
-		if (got_answer)
+		std::lock_guard<std::mutex> lk(wst->m);
+		if (wst->got_answer) {
+			answer_sdp = std::move(wst->answer_sdp);
 			break;
+		}
+		if (!wst->err.empty())
+			out_err = wst->err;
 	}
 
 	if (answer_sdp.empty()) {
 		out_err = "No host responded for room " + code + " (check Room Code or try Direct TCP/IP)";
-		try { pc->close(); } catch (...) {}
+		cleanup_pc();
 		return nullptr;
 	}
 
@@ -950,24 +1022,27 @@ std::shared_ptr<IClientChannel> webrtc_dial_room(
 		pc->setRemoteDescription(rtc::Description(answer_sdp, rtc::Description::Type::Answer));
 	} catch (const std::exception &e) {
 		out_err = std::string("Invalid host answer: ") + e.what();
-		try { pc->close(); } catch (...) {}
+		cleanup_pc();
 		return nullptr;
 	}
 
+	bool opened = false;
 	{
-		std::unique_lock<std::mutex> lk(m_ice);
-		cv_ice.wait_for(lk, std::chrono::milliseconds(std::min(timeout_ms, 8000u)), [&]() {
-			return dc_open || dc_failed;
+		std::unique_lock<std::mutex> lk(dst->m);
+		dst->cv.wait_for(lk, std::chrono::milliseconds(std::min(timeout_ms, 8000u)), [&]() {
+			return dst->dc_open || dst->dc_failed;
 		});
+		opened = dst->dc_open;
 	}
 
-	if (!dc_open) {
+	if (!opened) {
 		out_err = "NAT traversal timed out (strict symmetric NAT / CGNAT — configure a TURN server or use Direct TCP/IP)";
-		try { pc->close(); } catch (...) {}
+		cleanup_pc();
 		return nullptr;
 	}
 
-	return std::make_shared<WebRtcClientChannel>(pc, dc);
+	try { pc->onStateChange(nullptr); pc->onGatheringStateChange(nullptr); dc->onOpen(nullptr); } catch (...) {}
+	return std::make_shared<WebRtcClientChannel>(pc, dc, ch_state);
 }
 
 #endif // AOE_ENABLE_WEBRTC

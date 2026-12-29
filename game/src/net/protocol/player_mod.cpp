@@ -24,6 +24,7 @@ void NetPkg::claim_player_setting(uint16_t idx) {
 
 void NetPkg::set_player_died(uint16_t idx) {
 	PkgWriter out(*this, NetPkgType::playermod);
+	clear();
 	writef("2H", NetPlayerControlType::died, idx);
 }
 
@@ -33,13 +34,46 @@ void NetPkg::set_player_score(uint16_t idx, const PlayerAchievements &pa) {
 	unsigned flags = 0;
 
 	if (pa.alive)
-		flags |= 1 << 0;
+		flags |= 1u << 0;
 	flags |= (pa.age & 7u) << 1;
+	if (pa.most_technologies)
+		flags |= 1u << 4;
+	if (pa.bronze_first)
+		flags |= 1u << 5;
+	if (pa.iron_first)
+		flags |= 1u << 6;
+
+	auto clamp32 = [](uint64_t v) -> uint32_t {
+		return v > UINT32_MAX ? UINT32_MAX : (uint32_t)v;
+	};
+	auto clamp16 = [](size_t v) -> uint16_t {
+		return v > UINT16_MAX ? UINT16_MAX : (uint16_t)v;
+	};
 
 	clear();
-	writef("2HIlB",
+	writef("2H10Il7HB",
 		NetPlayerControlType::set_score,
-		idx, pa.military_score, pa.score, flags);
+		idx,
+		pa.military_score,
+		(uint32_t)pa.economy_score,
+		pa.religion_score,
+		pa.technology_score,
+		pa.kills,
+		pa.losses,
+		pa.razings,
+		clamp32(pa.food),
+		clamp32(pa.wood),
+		clamp32(pa.stone),
+		pa.score,
+		clamp16(pa.military_size),
+		clamp16(pa.villager_count),
+		clamp16(pa.unit_count),
+		clamp16(pa.conversions),
+		clamp16(pa.temples),
+		clamp16(pa.wonders),
+		clamp16(pa.technologies),
+		flags);
+	writef("I", clamp32(pa.gold));
 }
 
 NetPlayerControl NetPkg::get_player_control() {
@@ -73,18 +107,37 @@ NetPlayerControl NetPkg::get_player_control() {
 			pos += read("2H", args, pos);
 			return NetPlayerControl(type, u16(1), u16(2));
 		case NetPlayerControlType::set_score: {
-			NetPlayerScore ps{ 0 };
+			NetPlayerScore ps{};
 			unsigned flags;
 
-			pos += read("HILB", args, pos);
-			ps.playerid = u16(1);
-			ps.military = u32(2);
-			ps.score = u64(3);
+			pos += read("H10IL7HBI", args, pos);
+			ps.playerid      = u16(1);
+			ps.military      = u32(2);
+			ps.economy       = (int32_t)u32(3);
+			ps.religion      = u32(4);
+			ps.technology    = u32(5);
+			ps.kills         = u32(6);
+			ps.losses        = u32(7);
+			ps.razings       = u32(8);
+			ps.food          = u32(9);
+			ps.wood          = u32(10);
+			ps.stone         = u32(11);
+			ps.score         = (int64_t)u64(12);
+			ps.military_size = u16(13);
+			ps.villagers     = u16(14);
+			ps.units         = u16(15);
+			ps.conversions   = u16(16);
+			ps.temples       = u16(17);
+			ps.wonders       = u16(18);
+			ps.technologies  = u16(19);
+			flags            = u8(20);
+			ps.gold          = u32(21);
 
-			flags = u8(4);
-
-			ps.alive = !!(flags & (1 << 0));
-			ps.age = (flags >> 1) & 7u;
+			ps.alive             = !!(flags & (1u << 0));
+			ps.age               = (uint8_t)((flags >> 1) & 7u);
+			ps.most_technologies = !!(flags & (1u << 4));
+			ps.bronze_first      = !!(flags & (1u << 5));
+			ps.iron_first        = !!(flags & (1u << 6));
 
 			return NetPlayerControl(ps);
 		}

@@ -226,7 +226,7 @@ netArgsStatus NetPkg::writef(const char *fmt, ...) {
 			}
 
 			sz = va_arg(args, size_t);
-			if (sz > UINT16_MAX) {
+			if (sz > mult || sz > UINT16_MAX) {
 				r = netArgsStatus::str_too_big;
 				goto end;
 			}
@@ -277,7 +277,7 @@ uint32_t NetPkg::u32(unsigned pos) const {
 }
 
 float NetPkg::F32(unsigned pos) const {
-	return (float)std::get<uint64_t>(args.at(pos));
+	return (float)(int32_t)(uint32_t)std::get<uint64_t>(args.at(pos));
 }
 
 uint64_t NetPkg::u64(unsigned pos) const {

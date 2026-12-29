@@ -421,8 +421,29 @@ void TcpSocket::open() {
 }
 
 void TcpSocket::close() {
-	if (!::close(s.load()))
-		s = INVALID_SOCKET;
+	SOCKET fd = s.exchange((int)INVALID_SOCKET);
+	if (fd != INVALID_SOCKET)
+		::close(fd);
+}
+
+void TcpSocket::shutdown() {
+	SOCKET fd = s.load();
+	if (fd != INVALID_SOCKET) {
+#if _WIN32
+		::shutdown(fd, SD_BOTH);
+#else
+		::shutdown(fd, SHUT_RDWR);
+#endif
+	}
+}
+
+TcpSocket &TcpSocket::operator=(TcpSocket &&other) noexcept {
+	if (this != &other) {
+		SOCKET old = s.exchange(other.s.exchange((int)INVALID_SOCKET));
+		if (old != INVALID_SOCKET)
+			::close(old);
+	}
+	return *this;
 }
 
 int TcpSocket::accept() {
@@ -640,6 +661,10 @@ int TcpSocket::try_send(const void *ptr, int len, unsigned tries) noexcept {
 		int out = ::send(sock, (const char *)ptr + written, rem, flags);
 
 		if (out <= 0) {
+#if !_WIN32
+			if (out < 0 && errno == EINTR)
+				continue;
+#endif
 			if (!written)
 				return out; // probably an error
 			break;
@@ -678,6 +703,10 @@ int TcpSocket::try_recv(void *dst, int len, unsigned tries) noexcept {
 		int in = ::recv(sock, (char *)dst + read, rem, 0);
 
 		if (in <= 0) {
+#if !_WIN32
+			if (in < 0 && errno == EINTR)
+				continue;
+#endif
 			if (!read)
 				return in; // probably an error
 			break;
@@ -709,18 +738,19 @@ void TcpSocket::recv_fully(void *ptr, int len) {
 
 ServerSocket::ServerSocket()
 	: s(), h(INVALID_HANDLE_VALUE), port(0), events(), peers(), peer_host(INVALID_SOCKET)
-	, peer_ev_lock(), data_lock(), m_pending(), data_in(), data_out(), recvbuf(), sendbuf()
+	, peer_ev_lock(), data_lock(), m_pending(), m_closing(), data_in(), data_out(), recvbuf(), sendbuf()
 	, running(false), step(false), poll_us(50u * 1000ull), closing(), send_pending()
-	, id(std::this_thread::get_id())
+	, id(), m_state(), cv_done(), in_mainloop(false)
 #if !_WIN32
-	, wake_pipe{-1, -1}
+	, m_wake(), wake_pipe{-1, -1}
 #endif
 	, m_ctl(), ctl(nullptr) {}
 
-ServerSocket::~ServerSocket() { stop(); }
+ServerSocket::~ServerSocket() { close(); }
 
 void ServerSocket::wake() {
 #if !_WIN32
+	std::lock_guard<std::mutex> lk(m_wake);
 	int wfd = wake_pipe[1];
 	if (wfd >= 0) {
 		char b = 1;
@@ -730,11 +760,13 @@ void ServerSocket::wake() {
 }
 
 void ServerSocket::drop_peer(SOCKET sock) {
-	std::lock_guard<std::mutex> lk(peer_ev_lock);
-	if (peers.find(sock) != peers.end()) {
+	if (sock == INVALID_SOCKET)
+		return;
+	{
+		std::lock_guard<std::mutex> lk(m_closing);
 		closing.emplace_back(sock);
-		wake();
 	}
+	wake();
 }
 
 void ServerSocket::open(const char *addr, uint16_t port, unsigned backlog) {
@@ -754,59 +786,86 @@ void ServerSocket::stop() {
 	running = false;
 	wake();
 
-	// If called from another thread while mainloop is running, wait for mainloop to exit cleanly
-	if (std::this_thread::get_id() != id.load(std::memory_order_relaxed)) {
-		s.close();
+	// Never close the listening socket from another thread while mainloop() uses it;
+	// wait for mainloop() to exit and close its own resources instead.
+	std::unique_lock<std::mutex> lk(m_state);
+	if (!in_mainloop)
 		return;
-	}
+	if (std::this_thread::get_id() == id.load(std::memory_order_relaxed))
+		return;
+	cv_done.wait(lk, [this]() { return !in_mainloop; });
+}
+
+void ServerSocket::cleanup() {
+	ZoneScoped;
 
 	std::unique_lock<std::mutex> lk(peer_ev_lock);
 
-	for (const epoll_event &ev : events) {
-		SOCKET s = EPOLL_SOCK(ev);
-#if !_WIN32
-		if (s == wake_pipe[0])
-			continue;
-#endif
-		if (s != INVALID_SOCKET && s != 0) {
-			del_fd(s);
-			::close(s);
+	for (const auto &kv : peers) {
+		SOCKET ps = kv.first;
+		if (ps != INVALID_SOCKET) {
+			if (h != INVALID_HANDLE_VALUE)
+				del_fd(ps);
+			closesocket(ps);
 		}
 	}
 
-	events.clear();
 	peers.clear();
+	events.clear();
+	peer_host = INVALID_SOCKET;
+
+	SOCKET ls = s.s.load(std::memory_order_relaxed);
+	if (ls != INVALID_SOCKET && h != INVALID_HANDLE_VALUE)
+		del_fd(ls);
 
 #if !_WIN32
-	if (wake_pipe[0] >= 0) {
-		if (h != INVALID_HANDLE_VALUE)
-			del_fd(wake_pipe[0]);
-		::close(wake_pipe[0]);
+	int rfd = -1;
+	{
+		std::lock_guard<std::mutex> wlk(m_wake);
+		rfd = wake_pipe[0];
 		wake_pipe[0] = -1;
-	}
-	if (wake_pipe[1] >= 0) {
-		::close(wake_pipe[1]);
+		int wfd = wake_pipe[1];
 		wake_pipe[1] = -1;
+		if (wfd >= 0)
+			::close(wfd);
+	}
+	if (rfd >= 0) {
+		if (h != INVALID_HANDLE_VALUE)
+			del_fd(rfd);
+		::close(rfd);
 	}
 #endif
 
-	if (h != INVALID_HANDLE_VALUE)
-		if (!epoll_close(h))
-			h = INVALID_HANDLE_VALUE;
+	if (h != INVALID_HANDLE_VALUE) {
+		epoll_close(h);
+		h = INVALID_HANDLE_VALUE;
+	}
 
+	s.close();
 	lk.unlock();
 
-	std::lock_guard<std::mutex> lk2(m_ctl);
-	if (ctl)
-		ctl->stopped();
+	{
+		std::lock_guard<std::mutex> lk2(m_ctl);
+		if (ctl) {
+			ctl->stopped();
+			ctl = nullptr;
+		}
+	}
 
-	ctl = nullptr;
+	{
+		std::lock_guard<std::mutex> slk(m_state);
+		running = false;
+		in_mainloop = false;
+	}
+	cv_done.notify_all();
 }
 
 void ServerSocket::close() {
 	ZoneScoped;
 	stop();
-	s.close();
+	std::lock_guard<std::mutex> lk(m_state);
+	if (!in_mainloop)
+		s.close();
 }
 
 int ServerSocket::add_fd(SOCKET s) {
@@ -916,6 +975,7 @@ void ServerSocket::incoming() {
 		if (!keep) {
 			del_fd(infd);
 			peers.erase(infd);
+			::close(infd);
 
 			if (is_host)
 				peer_host = INVALID_SOCKET;
@@ -958,6 +1018,8 @@ bool ServerSocket::recv_step(const Peer &p, SOCKET s) {
 #else
 			int r = errno;
 
+			if (r == EINTR)
+				continue;
 			if (r != EWOULDBLOCK) {
 				fprintf(stderr, "%s: recv failed: %s\n", __func__, strerror(r));
 				return false;
@@ -1045,6 +1107,10 @@ bool ServerSocket::send_step(SOCKET s) {
 #else
 			int r = errno;
 
+			if (r == EINTR) {
+				lk.lock();
+				continue;
+			}
 			if (r != EWOULDBLOCK) {
 				fprintf(stderr, "%s: send failed: %s\n", __func__, strerror(r));
 				return false;
@@ -1089,43 +1155,55 @@ void ServerSocket::reset(ServerSocketController &ctl, unsigned recvbuf, unsigned
 	this->recvbuf.resize(recvbuf);
 	this->sendbuf.resize(sendbuf);
 
-	closing.clear();
-	id = std::this_thread::get_id();
+	{
+		std::lock_guard<std::mutex> clk(m_closing);
+		closing.clear();
+	}
+	{
+		std::lock_guard<std::mutex> slk(m_state);
+		id = std::this_thread::get_id();
+		in_mainloop = true;
+		running = true;
+	}
 
 	std::lock_guard<std::mutex> lks(m_pending);
 	send_pending.clear();
 
 	std::lock_guard<std::mutex> lkctl(m_ctl);
 	this->ctl = &ctl;
-
-	running = true;
 }
 
 void ServerSocket::reduce_peers() {
 	ZoneScoped;
 
-	if (closing.empty())
-		return;
+	std::vector<SOCKET> to_close;
+	{
+		std::lock_guard<std::mutex> clk(m_closing);
+		if (closing.empty())
+			return;
+		to_close.swap(closing);
+	}
 
 	std::unique_lock<std::mutex> plk(peer_ev_lock), dlk(data_lock), slk(m_pending);
 
-	for (SOCKET sock : closing) {
+	std::vector<Peer> dropped_peers;
+	dropped_peers.reserve(to_close.size());
+	for (SOCKET sock : to_close) {
+		auto it = peers.find(sock);
+		if (it == peers.end())
+			continue;
 		del_fd(sock);
 		::close(sock);
+		data_in.erase(sock);
 		data_out.erase(sock);
 		send_pending.erase(sock);
+		dropped_peers.push_back(it->second);
+		peers.erase(it);
 	}
 
-	std::vector<Peer> dropped_peers;
-	dropped_peers.reserve(closing.size());
-	for (SOCKET sock : closing) {
-		auto it = peers.find(sock);
-		if (it != peers.end()) {
-			dropped_peers.push_back(it->second);
-			peers.erase(it);
-		}
-	}
-	closing.clear();
+	const size_t want_events = peers.size() + 2;
+	if (events.size() > want_events)
+		events.resize(want_events);
 
 	slk.unlock();
 	dlk.unlock();
@@ -1164,7 +1242,10 @@ bool ServerSocket::event_step(int idx) {
 			return false;
 
 		// postpone closing socket to the end
-		closing.emplace_back(s);
+		{
+			std::lock_guard<std::mutex> clk(m_closing);
+			closing.emplace_back(s);
+		}
 	}
 
 	return true;
@@ -1217,55 +1298,63 @@ void ServerSocket::broadcast(const void *ptr, int len, bool include_host) {
 }
 
 void ServerSocket::flush_queue() {
-	std::lock_guard<std::mutex> lk(m_pending);
+	std::vector<SOCKET> to_send;
+	{
+		std::unique_lock<std::mutex> lk(m_pending);
 
-	if (send_pending.empty())
-		return;
+		if (send_pending.empty())
+			return;
 
-	for (auto it = send_pending.begin(); it != send_pending.end();) {
-		auto kv = *it;
-		SOCKET sock = kv.first;
-		auto q = kv.second;
+		std::unique_lock<std::mutex> dlk(data_lock);
+		for (auto it = send_pending.begin(); it != send_pending.end();) {
+			SOCKET sock = it->first;
+			auto &q = it->second;
 
-		// remove if nothing to send anymore
-		if (q.empty()) {
-			it = send_pending.erase(it);
-			continue;
-		}
-
-		// try to send any pending data
-		std::unique_lock<std::mutex> lk(data_lock);
-
-		auto it2 = data_out.find(sock);
-		std::deque<uint8_t> *q2 = nullptr;
-
-		if (it2 == data_out.end()) {
-			// no data_out item: use queue from send_pending
-			q2 = &data_out.try_emplace(sock).first->second;
-		} else {
-			// data_out item present
-			q2 = &it2->second;
-
-			// this step is really important: if the out queue from send_step is not empty, there is no way we can guarantee that the api layer has sent a full message. so we have to wait for that queue to become depleted first.
-			if (!q2->empty()) {
-				++it;
+			// remove if nothing to send anymore
+			if (q.empty()) {
+				it = send_pending.erase(it);
 				continue;
 			}
+
+			auto it2 = data_out.find(sock);
+			std::deque<uint8_t> *q2 = nullptr;
+
+			if (it2 == data_out.end()) {
+				// no data_out item: use queue from send_pending
+				q2 = &data_out.try_emplace(sock).first->second;
+			} else {
+				// data_out item present
+				q2 = &it2->second;
+
+				// this step is really important: if the out queue from send_step is not empty, there is no way we can guarantee that the api layer has sent a full message. so we have to wait for that queue to become depleted first.
+				if (!q2->empty()) {
+					++it;
+					continue;
+				}
+			}
+
+			// prepare to send
+			std::swap(*q2, q);
+			it = send_pending.erase(it);
+			to_send.push_back(sock);
 		}
+	}
 
-		// prepare to send
-		std::swap(*q2, q);
-		it = send_pending.erase(it);
-
-		lk.unlock();
-
-		send_step(sock);
+	for (SOCKET sock : to_send) {
+		if (!send_step(sock))
+			drop_peer(sock);
 	}
 }
 
 int ServerSocket::mainloop(uint16_t port, int backlog, ServerSocketController &ctl, unsigned recvbuf, unsigned sendbuf) {
 	ZoneScoped;
 	reset(ctl, recvbuf, sendbuf);
+
+	struct CleanupGuard {
+		ServerSocket &self;
+		explicit CleanupGuard(ServerSocket &self) : self(self) {}
+		~CleanupGuard() { self.cleanup(); }
+	} cleanup_guard(*this);
 
 	s.bind("0.0.0.0", port, true);
 	s.listen(backlog);
@@ -1278,15 +1367,24 @@ int ServerSocket::mainloop(uint16_t port, int backlog, ServerSocketController &c
 		return 1;
 
 #if !_WIN32
-	if (::pipe(wake_pipe) == 0) {
-		set_nonblocking(wake_pipe[0], true);
-		set_nonblocking(wake_pipe[1], true);
-		add_fd(wake_pipe[0]);
+	int fds[2];
+	if (::pipe(fds) == 0) {
+		set_nonblocking(fds[0], true);
+		set_nonblocking(fds[1], true);
+		{
+			std::lock_guard<std::mutex> wlk(m_wake);
+			wake_pipe[0] = fds[0];
+			wake_pipe[1] = fds[1];
+		}
+		add_fd(fds[0]);
 	}
 #endif
 
 	s.set_nonblocking();
 	step = false;
+
+	if (!running.load())
+		return 0;
 
 	ctl.started();
 
@@ -1303,10 +1401,8 @@ int ServerSocket::mainloop(uint16_t port, int backlog, ServerSocketController &c
 		}
 
 		for (int i = 0; i < nfds; ++i)
-			if (!event_step(i)) {
-				stop();
+			if (!event_step(i))
 				return 0;
-			}
 
 		reduce_peers();
 		flush_queue();
@@ -1322,7 +1418,6 @@ int ServerSocket::mainloop(uint16_t port, int backlog, ServerSocketController &c
 		step = false;
 	}
 
-	stop();
 	return 0;
 }
 
