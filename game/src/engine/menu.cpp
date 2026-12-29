@@ -99,6 +99,11 @@ void StartMenuButtonActivate(unsigned idx)
 
 void SingleplayerMenuButtonActivate(unsigned idx)
 {
+	if (idx == (unsigned)-1) {
+		next_menu_state = MenuState::start;
+		return;
+	}
+
 	SingleplayerMenuButtonIdx btn = (SingleplayerMenuButtonIdx)idx;
 
 	switch (btn) {
@@ -112,6 +117,13 @@ void SingleplayerMenuButtonActivate(unsigned idx)
 		sp_setup_ready = false;
 		next_menu_state = MenuState::singleplayer_host;
 		break;
+	case SingleplayerMenuButtonIdx::campaign:
+	case SingleplayerMenuButtonIdx::scenario:
+	case SingleplayerMenuButtonIdx::saved_game:
+		break;
+	case SingleplayerMenuButtonIdx::cancel:
+		next_menu_state = MenuState::start;
+		break;
 	default:
 		break;
 	}
@@ -119,11 +131,16 @@ void SingleplayerMenuButtonActivate(unsigned idx)
 
 void SingleplayerHostTeamButtonActivate(unsigned idx)
 {
-	unsigned player = idx + first_player_idx;
-	if (player >= sp_player_count) {
+	if (idx == (unsigned)-1) {
 		next_menu_state = MenuState::singleplayer_menu;
 		return;
 	}
+	if (idx >= max_legacy_players - first_player_idx)
+		return;
+
+	unsigned player = idx + first_player_idx;
+	if (player >= sp_player_count)
+		return;
 
 	PlayerSetting &ps = sp_players.at(player);
 	ui::MenuButton &btn = singleplayerHostTeamButtons[idx];
@@ -142,6 +159,13 @@ static void sync_civ_bonus_labels(int civ) {
 
 void SingleplayerHostCivButtonActivate(unsigned idx)
 {
+	if (idx == (unsigned)-1) {
+		next_menu_state = MenuState::singleplayer_menu;
+		return;
+	}
+	if (idx >= max_legacy_players - first_player_idx)
+		return;
+
 	unsigned player = idx + first_player_idx;
 	if (player >= sp_player_count)
 		return;
@@ -294,6 +318,7 @@ void SingleplayerSettingsButtonActivate(unsigned idx)
 		break;
 	case 3:
 		sp_difficulty = (sp_difficulty + 1) % 5;
+		sp_scn.difficulty = sp_difficulty;
 		break;
 	case 4:
 		sp_scn.explored = !sp_scn.explored;
@@ -307,14 +332,24 @@ void SingleplayerSettingsButtonActivate(unsigned idx)
 
 void EditorMenuButtonActivate(unsigned idx)
 {
+	if (idx == (unsigned)-1) {
+		next_menu_state = MenuState::start;
+		return;
+	}
+
 	EditorMenuButtonIdx btn = (EditorMenuButtonIdx)idx;
 
 	switch (btn) {
 	case EditorMenuButtonIdx::create_scenario:
 		next_menu_state = MenuState::editor_scenario;
 		break;
-	default:
+	case EditorMenuButtonIdx::load_scenario:
+	case EditorMenuButtonIdx::campaign_editor:
+		break;
+	case EditorMenuButtonIdx::cancel:
 		next_menu_state = MenuState::start;
+		break;
+	default:
 		break;
 	}
 }

@@ -20,10 +20,12 @@
 #include "engine/ini.hpp"
 #include "engine/menu.hpp"
 
+#include <atomic>
 #include <queue>
 #include <deque>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 #include <condition_variable>
 
@@ -111,7 +113,9 @@ class Engine final {
 	std::deque<std::string> chat;
 	std::deque<ChatEntry> chat_entries;
 	ChatChannel chat_channel = ChatChannel::all;
-	std::mutex m, m_async, m_ui;
+	std::mutex m, m_async, m_ui, m_bg_threads;
+	std::vector<std::thread> bg_threads;
+	std::atomic<bool> shutting_down{ false };
 	std::unique_ptr<IServer> server;
 	std::unique_ptr<IClient> client;
 	std::condition_variable cv_server_start;
@@ -157,6 +161,7 @@ private:
 	std::unique_ptr<gfx::GL> m_gl;
 
 	std::unique_ptr<Assets> assets;
+	std::unique_ptr<Assets> assets_async;
 	bool assets_good;
 	// TODO move this to a game class or smth
 	bool show_chat;
@@ -256,6 +261,8 @@ private:
 	void join_online_room(const std::string &room_code);
 
 	void reserve_threads(int n);
+	void track_bg_thread(std::thread &&t);
+	void join_bg_threads();
 
 public:
 	void trigger_async_flags(unsigned f);

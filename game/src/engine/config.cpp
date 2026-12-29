@@ -74,10 +74,19 @@ ipStatus Config::load(const std::string &path) {
 	const char *section = "audio";
 	Audio &sfx = e.sfx;
 
-	ini.try_get(section, "music_main_menu", sfx.jukebox[MusicId::menu]);
-	ini.try_get(section, "music_victory", sfx.jukebox[MusicId::success]);
-	ini.try_get(section, "music_defeat", sfx.jukebox[MusicId::fail]);
-	ini.try_get(section, "music_gameplay", sfx.jukebox[MusicId::game]);
+	ini.try_clamp(section, "music_volume", music_volume, 0.0, 1.0);
+	ini.try_clamp(section, "sounds_volume", sfx_volume, 0.0, 1.0);
+	sfx.play_taunts = ini.get_or_default(section, "play_taunts", sfx.play_taunts);
+
+	auto load_jukebox = [&](const char *key, MusicId id) {
+		std::string val;
+		if (ini.try_get(section, key, val) == ipStatus::ok && !val.empty())
+			sfx.jukebox[id] = val;
+	};
+	load_jukebox("music_main_menu", MusicId::menu);
+	load_jukebox("music_victory", MusicId::success);
+	load_jukebox("music_defeat", MusicId::fail);
+	load_jukebox("music_gameplay", MusicId::game);
 
 	sfx.load(ini);
 
@@ -89,6 +98,10 @@ ipStatus Config::load(const std::string &path) {
 	fnt_load("default_pt", arial);
 	fnt_load("title_pt", copper2);
 	fnt_load("heading_pt", copper);
+	ini.try_get(section, "default_path", fnt.arial.path);
+	ini.try_get(section, "title_path", fnt.copper2.path);
+	ini.try_get(section, "heading_path", fnt.copper.path);
+	e.font_scaling = ini.get_or_default(section, "font_scaling", e.font_scaling);
 
 	return ipStatus::ok;
 }
@@ -116,14 +129,20 @@ void Config::save(const std::string &path) {
 
 	ini.add_cache(section, "music_enabled", sfx.is_enabled_music());
 	ini.add_cache(section, "sounds_enabled", sfx.is_enabled_sound());
+	ini.add_cache(section, "play_taunts", sfx.play_taunts);
 
 	ini.add_cache(section, "music_volume", sfx.get_music_volume(), 2);
 	ini.add_cache(section, "sounds_volume", sfx.get_sound_volume(), 2);
 
-	ini.add_cache(section, "music_main_menu", sfx.jukebox[MusicId::menu]);
-	ini.add_cache(section, "music_victory", sfx.jukebox[MusicId::success]);
-	ini.add_cache(section, "music_defeat", sfx.jukebox[MusicId::fail]);
-	ini.add_cache(section, "music_gameplay", sfx.jukebox[MusicId::game]);
+	auto save_jukebox = [&](const char *key, MusicId id) {
+		auto it = sfx.jukebox.find(id);
+		if (it != sfx.jukebox.end() && !it->second.empty())
+			ini.add_cache(section, key, it->second);
+	};
+	save_jukebox("music_main_menu", MusicId::menu);
+	save_jukebox("music_victory", MusicId::success);
+	save_jukebox("music_defeat", MusicId::fail);
+	save_jukebox("music_gameplay", MusicId::game);
 
 	section = "font";
 
@@ -133,6 +152,7 @@ void Config::save(const std::string &path) {
 	ini.add_cache(section, "title_path", fnt.copper2.path);
 	ini.add_cache(section, "heading_pt", fnt.copper.pt, 1);
 	ini.add_cache(section, "heading_path", fnt.copper.path);
+	ini.add_cache(section, "font_scaling", e.font_scaling);
 
 	ini.write_file(path.c_str());
 }

@@ -18,10 +18,13 @@ ipStatus IniParser::try_get(const char *section, const char *name, std::string &
 	if (find_cache(section, name, dst))
 		return ipStatus::ok;
 
+	if (!f)
+		return ipStatus::not_found;
+
 	char rbuf[4096];
 	size_t in;
 
-	fseek(f, SEEK_SET, 0);
+	fseek(f, 0, SEEK_SET);
 
 	ipState state = ipState::find_data;
 	std::string sectionname, key, value;
@@ -86,7 +89,7 @@ ipStatus IniParser::try_get(const char *section, const char *name, std::string &
 					switch (ch) {
 						case '=':
 							value.clear();
-							if (i < in && rbuf[i + 1] == '"') {
+							if (i + 1 < in && rbuf[i + 1] == '"') {
 								state = ipState::parse_qval;
 								++i;
 							} else {
@@ -158,7 +161,7 @@ ipStatus IniParser::try_get(const char *section, const char *name, std::string &
 			}
 		}
 
-		if (state == ipState::parse_value) {
+		if (eof && state == ipState::parse_value) {
 			add_cache(sectionname, key, value);
 
 			// check kv pair
@@ -175,7 +178,7 @@ ipStatus IniParser::try_get(const char *section, const char *name, std::string &
 double IniParser::get_or_default(const char *section, const char *key, double def)
 {
 	double value;
-	return try_get(section, key, value) == ipStatus::invalid_value ? def : value;
+	return try_get(section, key, value) == ipStatus::ok ? value : def;
 }
 
 ipStatus IniParser::try_get(const char *section, const char *key, double &dst)

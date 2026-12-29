@@ -42,6 +42,7 @@ static std::string popen_readfst(const char *cmd) {
 	size_t n = 0;
 
 	if (getline(&line, &n, pipe) <= 0) {
+		free(line);
 		pclose(pipe);
 		return "";
 	}

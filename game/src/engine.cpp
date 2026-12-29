@@ -91,6 +91,32 @@ Engine::Engine()
 	}
 }
 
+void Engine::track_bg_thread(std::thread &&t) {
+	std::lock_guard<std::mutex> lk(m_bg_threads);
+	bg_threads.push_back(std::move(t));
+}
+
+void Engine::join_bg_threads() {
+	std::vector<std::thread> threads;
+	for (;;) {
+		{
+			std::lock_guard<std::mutex> lk(m_bg_threads);
+			if (bg_threads.empty())
+				break;
+			threads.swap(bg_threads);
+		}
+		for (std::thread &t : threads) {
+			if (t.joinable()) {
+				if (t.get_id() == std::this_thread::get_id())
+					t.detach();
+				else
+					t.join();
+			}
+		}
+		threads.clear();
+	}
+}
+
 Engine::~Engine() {
 	ZoneScoped;
 	{
@@ -99,15 +125,33 @@ Engine::~Engine() {
 		eng = nullptr;
 	}
 
+	shutting_down.store(true, std::memory_order_release);
 	running = false;
 	lan_browser.stop();
 	lan_beacon.stop();
 	nat_mapper.stop_and_unmap();
-	if (webrtc_host)
-		webrtc_host->stop();
-	if (client)
-		client->stop();
+	std::unique_ptr<WebRtcHost> old_webrtc;
+	{
+		std::lock_guard<std::mutex> lk(m);
+		old_webrtc = std::move(webrtc_host);
+		if (client)
+			client->stop();
+		if (server)
+			server->close();
+	}
+	if (old_webrtc)
+		old_webrtc->stop();
+	join_bg_threads();
 	stop_server_now();
+	{
+		std::lock_guard<std::mutex> lk(m);
+		client.reset();
+	}
+	{
+		std::lock_guard<std::mutex> lk(m_async);
+		assets_async.reset();
+	}
+	assets.reset();
 	sfx.shutdown();
 
 	// update config
@@ -231,13 +275,22 @@ void Engine::verify_game_data(const std::string &path) {
 		return;
 	}
 
+	if (shutting_down.load(std::memory_order_acquire))
+		return;
+
 	std::thread t([this](const char *func, std::string path) {
 		ZoneScoped;
 		using namespace io;
 
 		try {
-			assets.reset(new Assets(*this, path));
-			trigger_async_flags(EngineAsyncTask::new_game_data);
+			auto loaded = std::make_unique<Assets>(*this, path);
+			if (shutting_down.load(std::memory_order_acquire))
+				return;
+			{
+				std::lock_guard<std::mutex> lock(m_async);
+				assets_async = std::move(loaded);
+				async_tasks |= (unsigned)EngineAsyncTask::new_game_data;
+			}
 		} catch (std::ios_base::failure &e) {
 			const char *what = "missing or invalid data";
 			if (!path.empty() && path[0] == '/') {
@@ -254,10 +307,13 @@ void Engine::verify_game_data(const std::string &path) {
 		}
 	}, __func__, path);
 
-	t.detach();
+	track_bg_thread(std::move(t));
 }
 
 void Engine::start_singleplayer_game() {
+	if (shutting_down.load(std::memory_order_acquire))
+		return;
+
 	std::thread t([this](const char *func) {
 		ZoneScoped;
 		using namespace io;
@@ -268,20 +324,25 @@ void Engine::start_singleplayer_game() {
 
 			sp_prepare_start();
 
-			LocalClient *lc = new LocalClient();
+			std::unique_ptr<LocalClient> lc_guard = std::make_unique<LocalClient>();
+			LocalClient *lc = lc_guard.get();
 			{
 				lock lk(m);
+				if (shutting_down.load(std::memory_order_acquire))
+					return;
 				assert(!client || !client->connected());
-				client.reset(lc);
+				client.reset(lc_guard.release());
 			}
 
+			if (shutting_down.load(std::memory_order_acquire))
+				return;
 			lc->event_loop(sp_scn, info);
 		} catch (std::exception &e) {
 			push_error(func, std::string("Failed to start game: ") + e.what());
 		}
 	}, __func__);
 
-	t.detach();
+	track_bg_thread(std::move(t));
 }
 
 using namespace gfx;
@@ -315,7 +376,7 @@ void Engine::display(gfx::GLprogram &prog, GLuint vao) {
 
 	const MenuInfo *mi = HasMenuInfo(menu_state);
 
-	if (mi && mi->menu) {
+	if (mi && mi->menu && assets) {
 		FullscreenMenu &mm = *mi->menu;
 		if (mm.menuState == menu_state)
 			DrawFullscreenMenu(mm, sfx, *assets.get());
@@ -449,8 +510,14 @@ void Engine::push_error(const char *func, SocketError &err) {
 void Engine::start_client_now(const char *host, uint16_t port, UI_TaskInfo &info) {
 	ZoneScoped;
 
-	Client *c = new Client(username);
-	client.reset(c);
+	std::unique_ptr<Client> c_guard = std::make_unique<Client>(username);
+	Client *c = c_guard.get();
+	{
+		lock lk(m);
+		if (shutting_down.load(std::memory_order_acquire))
+			return;
+		client.reset(c_guard.release());
+	}
 
 	puts("Connecting to host");
 	info.next("Connecting to host");
@@ -459,6 +526,8 @@ void Engine::start_client_now(const char *host, uint16_t port, UI_TaskInfo &info
 
 void Engine::start_client(const char *host, uint16_t port) {
 	ZoneScoped;
+	if (shutting_down.load(std::memory_order_acquire))
+		return;
 	std::string host_copy(host ? host : "127.0.0.1");
 
 	std::thread t([this](const char *func, std::string host_str, uint16_t port) {
@@ -468,18 +537,21 @@ void Engine::start_client(const char *host, uint16_t port) {
 			UI_TaskInfo info(ui_async("Joining Multiplayer Game", "Resolving host " + host_str, 2));
 
 			start_client_now(host_str.c_str(), port, info);
-			trigger_client_connected();
+			if (!shutting_down.load(std::memory_order_acquire))
+				trigger_client_connected();
 		} catch (SocketError &e) {
 			push_error(func, e);
 		} catch (std::exception &e) {
 			push_error(func, std::string("Cannot connect to server: ") + e.what());
 		}
 	}, __func__, host_copy, port);
-	t.detach();
+	track_bg_thread(std::move(t));
 }
 
 void Engine::join_online_room(const std::string &room_code) {
 	ZoneScoped;
+	if (shutting_down.load(std::memory_order_acquire))
+		return;
 	std::string code = room_code;
 	WebRtcConfig wcfg{ cfg.signaling_broker, cfg.stun_server, cfg.turn_server };
 
@@ -491,24 +563,31 @@ void Engine::join_online_room(const std::string &room_code) {
 			auto ch = webrtc_dial_room(code, wcfg, [&](const std::string &step) {
 				ui_async_set_desc(info, step);
 			}, err);
+			if (shutting_down.load(std::memory_order_acquire))
+				return;
 			if (!ch) {
 				push_error(func, err.empty() ? "Could not join room " + code : err);
 				return;
 			}
 			info.next("Establishing game session...");
-			Client *c = new Client(username);
+			std::unique_ptr<Client> c_guard = std::make_unique<Client>(username);
+			Client *c = c_guard.get();
 			{
 				lock lk(m);
-				client.reset(c);
+				if (shutting_down.load(std::memory_order_acquire))
+					return;
+				client.reset(c_guard.release());
 			}
 			c->start_channel(ch, true);
+			if (shutting_down.load(std::memory_order_acquire))
+				return;
 			active_room_code = code;
 			trigger_client_connected();
 		} catch (std::exception &e) {
 			push_error(func, std::string("Online join failed: ") + e.what());
 		}
 	}, __func__);
-	t.detach();
+	track_bg_thread(std::move(t));
 }
 
 void Engine::stop_server_now(IdPoolRef ref) {
@@ -516,36 +595,43 @@ void Engine::stop_server_now(IdPoolRef ref) {
 
 	lan_beacon.stop();
 	nat_mapper.stop_and_unmap();
-	if (webrtc_host) {
-		webrtc_host->stop();
-		webrtc_host.reset();
-	}
-	active_room_code.clear();
-
+	std::unique_ptr<WebRtcHost> old_webrtc;
 	{
 		std::lock_guard<std::mutex> lk(m);
+		old_webrtc = std::move(webrtc_host);
+		active_room_code.clear();
 		if (server) {
 			server->close();
 			tsk_start_server = ref;
 		}
 	}
+	if (old_webrtc)
+		old_webrtc->stop();
 	if (server_thread.joinable() && server_thread.get_id() != std::this_thread::get_id())
 		server_thread.join();
+	{
+		std::lock_guard<std::mutex> lk(m);
+		server.reset();
+	}
 }
 
 void Engine::stop_server() {
 	ZoneScoped;
+	if (shutting_down.load(std::memory_order_acquire))
+		return;
 
 	std::thread t([this]() {
 		std::lock_guard<std::mutex> lk(m_eng);
 		if (eng)
 			stop_server_now();
 	});
-	t.detach();
+	track_bg_thread(std::move(t));
 }
 
 void Engine::start_server(uint16_t port, bool enable_online_p2p) {
 	ZoneScoped;
+	if (shutting_down.load(std::memory_order_acquire))
+		return;
 	connection_port = port;
 
 	WebRtcConfig wcfg{ cfg.signaling_broker, cfg.stun_server, cfg.turn_server };
@@ -582,11 +668,17 @@ void Engine::start_server(uint16_t port, bool enable_online_p2p) {
 				}
 			} guard(info);
 
-			Server *srv_raw = new Server();
+			if (shutting_down.load(std::memory_order_acquire))
+				return;
+
+			std::unique_ptr<Server> srv_guard = std::make_unique<Server>();
+			Server *srv_raw = srv_guard.get();
 			{
 				lock lk(m);
+				if (shutting_down.load(std::memory_order_acquire))
+					return;
 				assert(!server || !server->active());
-				server.reset(srv_raw);
+				server.reset(srv_guard.release());
 			}
 
 			auto bind_promise = std::make_shared<std::promise<std::string>>();
@@ -605,13 +697,21 @@ void Engine::start_server(uint16_t port, bool enable_online_p2p) {
 
 			// Wait until server becomes active OR mainloop throws a bind error
 			while (!srv_raw->active()) {
+				if (shutting_down.load(std::memory_order_acquire))
+					return;
 				if (bind_future.wait_for(std::chrono::milliseconds(20)) == std::future_status::ready) {
 					std::string err = bind_future.get();
 					throw std::runtime_error(err.empty() ? "Server failed to start" : err);
 				}
 			}
 
+			if (shutting_down.load(std::memory_order_acquire))
+				return;
+
 			start_client_now("127.0.0.1", port, info);
+
+			if (shutting_down.load(std::memory_order_acquire))
+				return;
 
 			local_ipv4_cached = get_local_ipv4();
 			lan_beacon.start(host_uname, port, 1, 4, 120);
@@ -625,6 +725,11 @@ void Engine::start_server(uint16_t port, bool enable_online_p2p) {
 				auto wh = std::make_unique<WebRtcHost>();
 				std::string werr;
 				if (wh->start(*srv_raw, code, wcfg, werr)) {
+					std::lock_guard<std::mutex> lk(m);
+					if (shutting_down.load(std::memory_order_acquire)) {
+						wh->stop();
+						return;
+					}
 					active_room_code = code;
 					webrtc_host = std::move(wh);
 				} else {
@@ -639,7 +744,7 @@ void Engine::start_server(uint16_t port, bool enable_online_p2p) {
 			push_error(func, std::string("Cannot host game on port ") + std::to_string(port) + ": " + e.what());
 		}
 	}, __func__, port);
-	t1.detach();
+	track_bg_thread(std::move(t1));
 }
 
 void Engine::trigger_async_flags(unsigned f) {
@@ -706,8 +811,7 @@ void Engine::set_game_data() {
 	Assets &a = *assets.get();
 	game_dir = a.path;
 
-	GLuint tex = 1;
-	a.ts_ui.write(tex);
+	a.ts_ui.write(this->texture1);
 
 	GLCHK;
 	set_background(io::DrsId::bkg_main_menu);
@@ -718,7 +822,7 @@ void Engine::set_game_data() {
 		ZoneScopedN("setup cursors");
 
 		if (sdl->cursors.size() > 1)
-			sdl->cursors.erase(sdl->cursors.begin() + 1);
+			sdl->cursors.erase(sdl->cursors.begin() + 1, sdl->cursors.end());
 
 		for (unsigned i = 0, n = a.gif_cursors.all_count; i < n; ++i) {
 			sdl->cursors.emplace_back(SDL_CreateColorCursor(a.gif_cursors.images[i].surface.get(), a.gif_cursors.images[i].hotspot_x, a.gif_cursors.images[i].hotspot_y), SDL_DestroyCursor);
@@ -788,9 +892,11 @@ void Engine::goto_menu(MenuState state) {
 		sfx.stop_music();
 		break;
 	case MenuState::defeat:
+		show_timeline = false;
 		sfx.play_music(MusicId::fail);
 		break;
 	case MenuState::victory:
+		show_timeline = false;
 		sfx.play_music(MusicId::success);
 		break;
 	}
@@ -838,9 +944,16 @@ void Engine::idle_game() {
 	if (dx) cam_x += dx * cam_speed * dt;
 	if (dy) cam_y += dy * cam_speed * dt;
 
-	// clamp cam pos
-	// TODO clamp right, top and bottom side as well
-	cam_x = std::max(0.0f, cam_x);
+	// clamp cam pos to map bounds
+	if (gv.t.w > 0 && gv.t.h > 0 && tw > 0 && th > 0) {
+		float max_x = (tw * 0.5f) * (float)(gv.t.w + gv.t.h);
+		float min_y = -(th * 0.5f) * (float)(gv.t.h + 8);
+		float max_y = (th * 0.5f) * (float)gv.t.w;
+		cam_x = std::clamp(cam_x, 0.0f, max_x);
+		cam_y = std::clamp(cam_y, min_y, max_y);
+	} else {
+		cam_x = std::max(0.0f, cam_x);
+	}
 
 	if (menu_state != MenuState::editor_scenario) {
 		std::lock_guard<std::mutex> lk(m);
@@ -862,63 +975,79 @@ void Engine::idle_game() {
 void Engine::idle_async() {
 	ZoneScoped;
 
-	std::lock_guard<std::mutex> lock(m_async);
+	bool should_quit_game = false;
+	bool has_new_game_data = false;
+	std::unique_ptr<Assets> pending_assets;
+	{
+		std::lock_guard<std::mutex> lock(m_async);
 
-	// copy popups
-	for (; !popups_async.empty(); popups_async.pop())
-		popups.emplace(popups_async.front());
+		// copy popups
+		for (; !popups_async.empty(); popups_async.pop())
+			popups.emplace(popups_async.front());
 
-	if (async_tasks) {
-		if (async_tasks & (unsigned)EngineAsyncTask::server_started)
-			goto_multiplayer_menu();
+		if (async_tasks) {
+			if (async_tasks & (unsigned)EngineAsyncTask::server_started)
+				goto_multiplayer_menu();
 
-		if (async_tasks & (unsigned)EngineAsyncTask::client_connected)
-			goto_multiplayer_menu();
+			if (async_tasks & (unsigned)EngineAsyncTask::client_connected)
+				goto_multiplayer_menu();
 
-		if (async_tasks & (unsigned)EngineAsyncTask::game_stopped)
-			quit_game(MenuState::start);
+			if (async_tasks & (unsigned)EngineAsyncTask::game_stopped) {
+				if (menu_state != MenuState::victory && menu_state != MenuState::defeat)
+					should_quit_game = true;
+			}
 
-		if (async_tasks & (unsigned)EngineAsyncTask::multiplayer_started)
-			start_multiplayer_game();
+			if (async_tasks & (unsigned)EngineAsyncTask::multiplayer_started)
+				start_multiplayer_game();
 
-		if (async_tasks & (unsigned)EngineAsyncTask::set_username)
-			username = username_async;
+			if (async_tasks & (unsigned)EngineAsyncTask::set_username)
+				username = username_async;
 
-		if (async_tasks & (unsigned)EngineAsyncTask::player_mod) {
-			auto it = cv.peers.find(cv.me);
-			if (it != cv.peers.end())
-				multiplayer_ready = it->second.is_ready();
-			else
-				multiplayer_ready = false;
+			if (async_tasks & (unsigned)EngineAsyncTask::player_mod) {
+				auto it = cv.peers.find(cv.me);
+				if (it != cv.peers.end())
+					multiplayer_ready = it->second.is_ready();
+				else
+					multiplayer_ready = false;
+			}
+
+			if (async_tasks & (unsigned)EngineAsyncTask::new_game_data) {
+				pending_assets = std::move(assets_async);
+				has_new_game_data = true;
+			}
 		}
 
-		if (async_tasks & (unsigned)EngineAsyncTask::new_game_data) {
-			set_game_data();
-			if (cfg.autostart)
-				next_menu_state = MenuState::start;
+		async_tasks = 0;
+
+		bool got_chat = false;
+		for (; !chat_async.empty(); chat_async.pop()) {
+			chat.emplace_back(chat_async.front());
+			while (chat.size() > 200)
+				chat.pop_front();
+			got_chat = true;
 		}
+		double now = ImGui::GetTime();
+		for (; !chat_entries_async.empty(); chat_entries_async.pop()) {
+			ChatEntry ce = std::move(chat_entries_async.front());
+			ce.received_at = now;
+			chat_entries.emplace_back(std::move(ce));
+			while (chat_entries.size() > 200)
+				chat_entries.pop_front();
+			got_chat = true;
+		}
+		if (got_chat)
+			scroll_to_bottom = true;
 	}
 
-	async_tasks = 0;
+	if (has_new_game_data && pending_assets) {
+		assets = std::move(pending_assets);
+		set_game_data();
+		if (cfg.autostart)
+			next_menu_state = MenuState::start;
+	}
 
-	bool got_chat = false;
-	for (; !chat_async.empty(); chat_async.pop()) {
-		chat.emplace_back(chat_async.front());
-		while (chat.size() > 200)
-			chat.pop_front();
-		got_chat = true;
-	}
-	double now = ImGui::GetTime();
-	for (; !chat_entries_async.empty(); chat_entries_async.pop()) {
-		ChatEntry ce = std::move(chat_entries_async.front());
-		ce.received_at = now;
-		chat_entries.emplace_back(std::move(ce));
-		while (chat_entries.size() > 200)
-			chat_entries.pop_front();
-		got_chat = true;
-	}
-	if (got_chat)
-		scroll_to_bottom = true;
+	if (should_quit_game)
+		quit_game(MenuState::start);
 }
 
 void Engine::goto_multiplayer_menu() {
@@ -971,25 +1100,38 @@ void Engine::add_chat_entry(const std::string &sender, const std::string &text, 
 void Engine::quit_game(MenuState next) {
 	try {
 		bool had_any = false;
+		bool had_server = false;
 
-		if (server) {
-			had_any = true;
+		{
+			std::lock_guard<std::mutex> lk(m);
+			if (server) {
+				had_any = true;
+				had_server = true;
+			}
+
+			if (client) {
+				had_any = true;
+				if (client->connected())
+					client->stop();
+			}
+		}
+
+		if (had_server)
 			stop_server();
-		}
-
-		if (client) {
-			had_any = true;
-			if (client->connected())
-				client->stop();
-		}
 
 		if (!had_any)
 			return;
 
 		chat.clear();
 		chat_entries.clear();
+		chat_line.clear();
+		chat_focus = false;
+		suppress_enter_up = false;
 		show_chat = false;
 		show_chat_history = false;
+		show_timeline = false;
+		show_diplomacy = false;
+		m_show_achievements = false;
 		multiplayer_ready = false;
 		if (menu_state == next_menu_state)
 			next_menu_state = next;
@@ -1148,7 +1290,7 @@ static bool shaders_init(GLuint &vs, GLuint &fs) {
 		;
 
 	if (GL::compileShader(fs, src) != GL_TRUE) {
-		std::string buf(GL::getShaderInfoLog(vs));
+		std::string buf(GL::getShaderInfoLog(fs));
 		fprintf(stderr, "%s: fragment shader compile error: %s\n", __func__, buf.c_str());
 		return false;
 	}
@@ -1271,13 +1413,16 @@ void Engine::kbp_game(GameKey k) {
 		chat_focus = true;
 		break;
 	case GameKey::toggle_pause:
-		client->send_gamespeed_control(NetGamespeedType::toggle_pause);
+		if (client)
+			client->send_gamespeed_control(NetGamespeedType::toggle_pause);
 		return;
 	case GameKey::gamespeed_increase:
-		client->send_gamespeed_control(NetGamespeedType::increase);
+		if (client)
+			client->send_gamespeed_control(NetGamespeedType::increase);
 		return;
 	case GameKey::gamespeed_decrease:
-		client->send_gamespeed_control(NetGamespeedType::decrease);
+		if (client)
+			client->send_gamespeed_control(NetGamespeedType::decrease);
 		return;
 	}
 
@@ -1286,6 +1431,10 @@ void Engine::kbp_game(GameKey k) {
 	case GameKey::kill_entity:
 		if (!io.WantCaptureMouse)
 			ui.try_kill_first_entity();
+		return;
+	case GameKey::focus_entity:
+		if (auto ent = ui.first_selected_entity(); ent.has_value())
+			ui.focus_camera(*ent);
 		return;
 	case GameKey::focus_towncenter:
 		// TODO focus towncenter if we have any
@@ -1304,22 +1453,6 @@ void Engine::kbp_game(GameKey k) {
 	case GameKey::open_buildmenu:
 		ui.try_open_build_menu();
 		return;
-	}
-
-	std::optional<Entity> ent{ ui.first_selected_entity() };
-
-	if (ent.has_value() && ent == cv.playerindex) {
-		// if first entity is ours, all selected entities belong to us
-		switch (k) {
-		case GameKey::train_villager:
-			if ((ent = ui.first_selected_building()) == EntityType::town_center)
-				client->entity_train(ent->ref, EntityType::villager);
-			break;
-		case GameKey::train_melee1:
-			if ((ent = ui.first_selected_building()) == EntityType::barracks)
-				client->entity_train(ent->ref, EntityType::melee1);
-			break;
-		}
 	}
 }
 
@@ -1386,7 +1519,16 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 			*bg = false;
 		return true;
 	};
-	SDL_AddEventWatch(bg_watch, &in_background);
+	struct EventWatchGuard {
+		SDL_EventFilter filter;
+		void *userdata;
+		EventWatchGuard(SDL_EventFilter f, void *u) : filter(f), userdata(u) {
+			SDL_AddEventWatch(filter, userdata);
+		}
+		~EventWatchGuard() {
+			SDL_RemoveEventWatch(filter, userdata);
+		}
+	} bg_watch_guard(bg_watch, &in_background);
 	bool audio_paused = false;
 
 	while (!done) {
@@ -1425,6 +1567,11 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 					sdl.gl_context.enable(sdl.window);
 				ImGui_ImplSDL3_ProcessEvent(&event);
 				break;
+			case SDL_EVENT_WINDOW_FOCUS_LOST:
+				if (capture_keys())
+					keyctl.clear(KeyboardMode::gameplay);
+				ImGui_ImplSDL3_ProcessEvent(&event);
+				break;
 			case SDL_EVENT_WILL_ENTER_BACKGROUND:
 				in_background = true;
 				break;
@@ -1448,12 +1595,33 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 					chat_line.clear();
 					break;
 				}
+				if (capture_keys() && event.key.key == SDLK_ESCAPE) {
+					if (show_diplomacy) {
+						show_diplomacy = false;
+						break;
+					}
+					if (m_show_achievements) {
+						m_show_achievements = false;
+						break;
+					}
+					if (ui.is_placing()) {
+						ui.cancel_placement();
+						break;
+					}
+				}
 				if (menu_state == MenuState::multiplayer_menu && !io.WantCaptureKeyboard && event.key.key == SDLK_ESCAPE) {
 					next_menu_state = MenuState::start;
 					break;
 				}
 				if (menu_state == MenuState::multiplayer_settings && !io.WantCaptureKeyboard && event.key.key == SDLK_ESCAPE) {
 					next_menu_state = MenuState::multiplayer_host;
+					break;
+				}
+				if ((menu_state == MenuState::defeat || menu_state == MenuState::victory) && !io.WantCaptureKeyboard && event.key.key == SDLK_ESCAPE) {
+					if (show_timeline)
+						show_timeline = false;
+					else
+						next_menu_state = MenuState::start;
 					break;
 				}
 				ImGui_ImplSDL3_ProcessEvent(&event);
@@ -1538,7 +1706,8 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 
 		// Rendering
 		ImGui::Render();
-		int w = (int)io.DisplaySize.x, h = (int)io.DisplaySize.y;
+		int w = std::max(1, (int)(io.DisplaySize.x * io.DisplayFramebufferScale.x));
+		int h = std::max(1, (int)(io.DisplaySize.y * io.DisplayFramebufferScale.y));
 
 		GL::viewport(0, 0, w, h);
 		ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
@@ -1548,7 +1717,6 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 		SDL_GL_SwapWindow(sdl.window);
 		FrameMark;
 	}
-	SDL_RemoveEventWatch(bg_watch, &in_background);
 }
 
 }

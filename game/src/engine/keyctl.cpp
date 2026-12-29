@@ -5,6 +5,7 @@
 namespace aoe {
 
 KeyboardController keyctl;
+static std::map<GameKey, std::set<SDL_Keycode>> g_held_keycodes;
 
 /*
 https://discourse.libsdl.org/t/scancode-vs-keycode/32860/5
@@ -30,9 +31,12 @@ KeyboardController::KeyboardController()
 	, scan_keys()
 	, keys(), mode(KeyboardMode::fullscreen_menu)
 {
-	// NOTE in theory, you can have multiple keys mapped to the same GameKey, but this can lead to unreliable results with key down state.
-	keys[SDLK_UP] = GameKey::ui_prev;
-	keys[SDLK_DOWN] = GameKey::ui_next;
+	// Arrow keys pan the camera in gameplay/editor modes (fullscreen menus use scan_keys for ui_prev/ui_next).
+	// Simultaneous arrow + WASD holds are ref-counted via g_held_keycodes so releasing one doesn't stop panning.
+	keys[SDLK_UP] = GameKey::key_up;
+	keys[SDLK_DOWN] = GameKey::key_down;
+	keys[SDLK_LEFT] = GameKey::key_left;
+	keys[SDLK_RIGHT] = GameKey::key_right;
 	keys[SDLK_A] = GameKey::key_left;
 	keys[SDLK_D] = GameKey::key_right;
 	keys[SDLK_W] = GameKey::key_up;
@@ -70,6 +74,8 @@ void KeyboardController::clear(KeyboardMode mode) {
 	this->mode = mode;
 	std::fill(state.begin(), state.end(), false);
 	std::fill(state_tapped.begin(), state_tapped.end(), false);
+	if (this == &keyctl)
+		g_held_keycodes.clear();
 }
 
 template<typename T> GameKey RegisterKey(const T t, std::map<T, GameKey> &kbmap, std::vector<bool> &state, std::vector<bool> &tapped)
@@ -97,6 +103,23 @@ GameKey KeyboardController::down_hp(const SDL_KeyboardEvent &e) {
 GameKey KeyboardController::down(const SDL_KeyboardEvent &e) {
 	if (mode == KeyboardMode::fullscreen_menu)
 		return RegisterKey(e.scancode, scan_keys, state, state_tapped);
+
+	if (this == &keyctl) {
+		auto it = keys.find(e.key);
+		if (it == keys.end())
+			return GameKey::max;
+		GameKey k = it->second;
+		auto &held = g_held_keycodes[k];
+		if (held.find(e.key) != held.end())
+			return GameKey::max; // no repeating keys
+		held.insert(e.key);
+		size_t idx = (size_t)k;
+		if (state[idx])
+			return GameKey::max;
+		state[idx] = true;
+		state_tapped[idx] = false;
+		return k;
+	}
 
 	return RegisterKey(e.key, keys, state, state_tapped);
 }
@@ -127,6 +150,14 @@ GameKey KeyboardController::up(const SDL_KeyboardEvent &e) {
 
 	GameKey k = it->second;
 	size_t idx = (size_t)k;
+
+	if (this == &keyctl) {
+		auto hit = g_held_keycodes.find(k);
+		if (hit != g_held_keycodes.end())
+			hit->second.erase(e.key);
+		if (hit != g_held_keycodes.end() && !hit->second.empty())
+			return GameKey::max;
+	}
 
 	if (!state[idx]) {
 		state[idx] = false;

@@ -109,8 +109,9 @@ Window::Window(const char *title, int x, int y, int w, int h)
 	, old_clip(), is_clipped(false)
 #endif
 	{
-	if (win)
-		SDL_SetWindowPosition(win.get(), x, y);
+	if (!win)
+		throw std::runtime_error(std::string("SDL_CreateWindow failed: ") + SDL_GetError());
+	SDL_SetWindowPosition(win.get(), x, y);
 }
 
 GLctx::GLctx(SDL_Window *win) : gl_context(SDL_GL_CreateContext(win)) {}
@@ -185,8 +186,12 @@ void Window::set_fullscreen(bool v) {
 		SDL_SetWindowFullscreen(w, true);
 	} else {
 		SDL_SetWindowFullscreen(w, false);
-		SDL_SetWindowSize(w, pos_def.w, pos_def.h);
-		SDL_SetWindowPosition(w, pos_def.x, pos_def.y);
+		if (pos_def.w > 0 && pos_def.h > 0) {
+			SDL_SetWindowSize(w, pos_def.w, pos_def.h);
+			SDL_SetWindowPosition(w, pos_def.x, pos_def.y);
+		} else {
+			SDL_SetWindowSize(w, WINDOW_WIDTH_MIN, WINDOW_HEIGHT_MIN);
+		}
 	}
 
 #if _WIN32
