@@ -101,9 +101,10 @@ void UICache::show_editor_scenario() {
 		}
 	}
 
+	bool open_quit_confirm = false;
 	if (ImGui::BeginPopup("EditMenuPopup")) {
 		if (ImGui::MenuItem("Quit")) {
-			next_menu_state = MenuState::start;
+			open_quit_confirm = true;
 			ImGui::CloseCurrentPopup();
 		}
 
@@ -113,6 +114,27 @@ void UICache::show_editor_scenario() {
 		if (ImGui::MenuItem("Load"))
 			fd.Open();
 
+		ImGui::EndPopup();
+	}
+
+	if (open_quit_confirm)
+		ImGui::OpenPopup("Confirm Quit");
+
+	ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+	if (ImGui::BeginPopupModal("Confirm Quit", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
+		ImGui::TextUnformatted("Are you sure you want to quit the Scenario Editor?");
+		ImGui::TextUnformatted("Any unsaved changes will be lost.");
+		ImGui::Spacing();
+		if (ImGui::Button("Quit", ImVec2(110, 0))) {
+			e->sfx.play_sfx(SfxId::ui_click);
+			next_menu_state = MenuState::start;
+			ImGui::CloseCurrentPopup();
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("Cancel", ImVec2(110, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+			e->sfx.play_sfx(SfxId::ui_click);
+			ImGui::CloseCurrentPopup();
+		}
 		ImGui::EndPopup();
 	}
 

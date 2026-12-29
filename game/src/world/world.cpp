@@ -2840,6 +2840,12 @@ void World::push_particles() {
 			Particle *p = particles.try_get(ref);
 			if (!p)
 				continue;
+			if (p->type == ParticleType::moveto) {
+				auto oit = particle_owner.find(ref);
+				unsigned owner = oit != particle_owner.end() ? oit->second : Player::gaia;
+				if (owner < first_player_idx || owner >= players.size() || players[owner].type != PlayerType::human)
+					continue;
+			}
 
 			pkg.particle_spawn(*p);
 			s->broadcast(pkg);
@@ -2858,7 +2864,7 @@ void World::push_particles() {
 				if (p->type == ParticleType::moveto) {
 					auto oit = particle_owner.find(ref);
 					unsigned owner = oit != particle_owner.end() ? oit->second : Player::gaia;
-					if (!gameover && peer_pid >= first_player_idx && (owner == Player::gaia || !is_ally(peer_pid, owner)))
+					if (owner != peer_pid || owner >= players.size() || players[owner].type != PlayerType::human)
 						continue;
 				} else if (fog_at(peer_pid, p->x, p->y) != 2) {
 					continue;
@@ -3249,7 +3255,8 @@ void World::entity_task(WorldEvent &ev) {
 			ship.unload_x = itx + 0.5f;
 			ship.unload_y = ity + 0.5f;
 			dirty_entities.emplace(ship.ref);
-			spawn_particle(ParticleType::moveto, ship.unload_x, ship.unload_y, ship.playerid);
+			if (ship.playerid < players.size() && players[ship.playerid].type == PlayerType::human)
+				spawn_particle(ParticleType::moveto, ship.unload_x, ship.unload_y, ship.playerid);
 			return true;
 		}
 		return false;
@@ -3269,7 +3276,8 @@ void World::entity_task(WorldEvent &ev) {
 			}
 			if (ent->task_move(gx, gy)) {
 				dirty_entities.emplace(ent->ref);
-				spawn_particle(ParticleType::moveto, gx, gy, ent->playerid);
+				if (ent->playerid < players.size() && players[ent->playerid].type == PlayerType::human)
+					spawn_particle(ParticleType::moveto, gx, gy, ent->playerid);
 			}
 			break;
 		}
@@ -3308,7 +3316,8 @@ void World::entity_task(WorldEvent &ev) {
 					if (best_d2 != (1 << 30) && ent->task_move(sx, sy)) {
 						ent->embark_target = target->ref;
 						dirty_entities.emplace(ent->ref);
-						spawn_particle(ParticleType::moveto, sx, sy, ent->playerid);
+						if (ent->playerid < players.size() && players[ent->playerid].type == PlayerType::human)
+							spawn_particle(ParticleType::moveto, sx, sy, ent->playerid);
 					}
 				}
 				break;
@@ -3401,7 +3410,8 @@ void World::entity_task(WorldEvent &ev) {
 					snap_goal(wv, ent->type, gx, gy, ent->ref);
 					if (ent->task_move(gx, gy)) {
 						dirty_entities.emplace(ent->ref);
-						spawn_particle(ParticleType::moveto, gx, gy, ent->playerid);
+						if (ent->playerid < players.size() && players[ent->playerid].type == PlayerType::human)
+							spawn_particle(ParticleType::moveto, gx, gy, ent->playerid);
 					}
 				}
 				break;

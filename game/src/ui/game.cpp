@@ -190,7 +190,7 @@ void UICache::show_particles() {
 		if (tile_fog(ix, iy) < 2)
 			continue;
 		uint8_t h = e->gv.t.h_at(ix, iy);
-		ImVec2 tpos(e->tilepos(x + 1, y, left, top, h));
+		ImVec2 tpos(e->mappos(x, y, left, top, h));
 
 		io::DrsId gif = io::DrsId::gif_moveto;
 
@@ -445,15 +445,36 @@ void UICache::show_multiplayer_game() {
 	const ImageSet &btnm_s = a.anim_at(io::DrsId::gif_menu_btn_medium0);
 	const gfx::ImageRef &rbtnm = a.at(btnm_s.imgs[0]);
 
+	bool open_quit_confirm = false;
 	if (ImGui::BeginPopup("MenuPopup")) {
 		if (ImGui::MenuItem("Achievements"))
 			e->m_show_achievements = !e->m_show_achievements;
 
 		if (ImGui::MenuItem("Quit")) {
-			e->quit_game(e->cv.victory ? MenuState::victory : MenuState::defeat);
+			open_quit_confirm = true;
 			ImGui::CloseCurrentPopup();
 		}
 
+		ImGui::EndPopup();
+	}
+
+	if (open_quit_confirm)
+		ImGui::OpenPopup("Confirm Quit");
+
+	ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+	if (ImGui::BeginPopupModal("Confirm Quit", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
+		ImGui::TextUnformatted("Are you sure you want to quit the current game?");
+		ImGui::Spacing();
+		if (ImGui::Button("Quit", ImVec2(110, 0))) {
+			e->sfx.play_sfx(SfxId::ui_click);
+			e->quit_game(e->cv.victory ? MenuState::victory : MenuState::defeat);
+			ImGui::CloseCurrentPopup();
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("Cancel", ImVec2(110, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+			e->sfx.play_sfx(SfxId::ui_click);
+			ImGui::CloseCurrentPopup();
+		}
 		ImGui::EndPopup();
 	}
 
