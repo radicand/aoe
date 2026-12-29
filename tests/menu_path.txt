@@ -6,10 +6,40 @@ assert menu 2
 menu Campaign
 wait 200
 assert menu 2
+menu Scenario
+wait 200
+assert menu 2
+menu Saved Game
+wait 200
+assert menu 2
+menu Cancel
+wait 200
+assert menu 1
+menu Scenario Builder
+wait 300
+assert menu 11
+menu Edit Scenario
+wait 200
+assert menu 11
+menu Campaign Editor
+wait 200
+assert menu 11
+menu Cancel
+wait 200
+assert menu 1
+menu Single Player
+wait 300
+assert menu 2
 menu Random Map
 wait 300
 assert menu 3
 assert setup You Computer
+menu Settings
+wait 200
+assert menu 13
+menu Cancel
+wait 200
+assert menu 3
 menu Settings
 wait 200
 assert menu 13

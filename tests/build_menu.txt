@@ -26,6 +26,8 @@ waitdone
 select granary
 research 16
 waitdone
+research 11
+waitdone
 select villager
 wait 200
 build

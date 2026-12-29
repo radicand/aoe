@@ -1789,6 +1789,7 @@ void run_cmd(Engine &e, const std::string &line) {
 			ack("error difficulty");
 			return;
 		}
+		sp_scn.difficulty = sp_difficulty;
 		sp_host_sync();
 		ack("ok difficulty");
 		return;
