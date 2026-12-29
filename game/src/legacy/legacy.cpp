@@ -69,13 +69,19 @@ bool Image::load(const SDL_Palette *pal, const Slp &slp, unsigned index, unsigne
 		const SlpFrameRowEdge &e = frame.frameEdges.at(y);
 
 		// check if row is non-zero
-		if (e.left_space == invalid_edge || e.right_space == invalid_edge) {
+		if (e.left_space == invalid_edge || e.right_space == invalid_edge
+			|| e.left_space >= frame.w || e.right_space >= frame.w) {
 			mask.emplace_back(0, 0);
 			rectangular = false;
 			continue;
 		}
 
-		int line_size = frame.w - e.left_space - e.right_space;
+		int line_size = (int)frame.w - (int)e.left_space - (int)e.right_space;
+		if (line_size < 0) {
+			mask.emplace_back(0, 0);
+			rectangular = false;
+			continue;
+		}
 
 		if (line_size < frame.w)
 			rectangular = false;
@@ -84,7 +90,8 @@ bool Image::load(const SDL_Palette *pal, const Slp &slp, unsigned index, unsigne
 
 		// fill row with garbage so any funny bytes will be visible immediately
 		for (int x = e.left_space, w = x + line_size, p = surface->pitch; x < w; ++x)
-			pixels[y * p + x] = rand();
+			if (x >= 0 && x < frame.w)
+				pixels[y * p + x] = rand();
 
 		for (int i = e.left_space, x = i, w = x + line_size, p = surface->pitch; i <= w; ++i, ++cmdpos) {
 			unsigned char bc = cmd.at(cmdpos);
@@ -99,8 +106,11 @@ bool Image::load(const SDL_Palette *pal, const Slp &slp, unsigned index, unsigne
 			case 0x0a:
 				count = cmd_or_next(cmd, cmdpos, 4);
 
-				for (++cmdpos; count; --count)
-					pixels[y * p + x++] = cmd.at(cmdpos) + 0x10 * (player + 1);
+				for (++cmdpos; count; --count, ++x) {
+					unsigned char v = cmd.at(cmdpos) + 0x10 * (player + 1);
+					if (x >= 0 && x < frame.w)
+						pixels[y * p + x] = v;
+				}
 
 				dynamic = true;
 				break;
@@ -108,31 +118,43 @@ bool Image::load(const SDL_Palette *pal, const Slp &slp, unsigned index, unsigne
 			case 0x07:
 				count = cmd_or_next(cmd, cmdpos, 4);
 
-				for (++cmdpos; count; --count)
-					pixels[y * p + x++] = cmd.at(cmdpos);
+				for (++cmdpos; count; --count, ++x) {
+					unsigned char v = cmd.at(cmdpos);
+					if (x >= 0 && x < frame.w)
+						pixels[y * p + x] = v;
+				}
 
 				break;
 				// large player fill
 			case 0x06:
 				count = cmd_or_next(cmd, cmdpos, 4);
 
-				for (; count; --count)
-					pixels[y * p + x++] = cmd.at(++cmdpos) + 0x10 * (player + 1);
+				for (; count; --count, ++x) {
+					unsigned char v = cmd.at(++cmdpos) + 0x10 * (player + 1);
+					if (x >= 0 && x < frame.w)
+						pixels[y * p + x] = v;
+				}
 
 				dynamic = true;
 				break;
 				// large skip
 			case 0x03:
-				for (count = cmd.at(++cmdpos); count; --count)
-					pixels[y * p + x++] = 0;
+				count = ((bc & 0xf0) << 4) + cmd.at(++cmdpos);
+
+				for (; count; --count, ++x)
+					if (x >= 0 && x < frame.w)
+						pixels[y * p + x] = 0;
 
 				continue;
 				// large fill
 			case 0x02:
-				count = ((cmd.at(cmdpos) & 0xf0) << 4) + cmd.at(cmdpos + 1);
+				count = ((bc & 0xf0) << 4) + cmd.at(cmdpos + 1);
 
-				for (++cmdpos; count; --count)
-					pixels[y * p + x++] = cmd.at(++cmdpos);
+				for (++cmdpos; count; --count, ++x) {
+					unsigned char v = cmd.at(++cmdpos);
+					if (x >= 0 && x < frame.w)
+						pixels[y * p + x] = v;
+				}
 
 				break;
 				// shadow: ASMDraw_Sprite blackens every other pixel
@@ -140,7 +162,8 @@ bool Image::load(const SDL_Palette *pal, const Slp &slp, unsigned index, unsigne
 				count = cmd_or_next(cmd, cmdpos, 4);
 
 				for (; count; --count, ++x)
-					pixels[y * p + x] = (x + y) & 1 ? 246 : 0;
+					if (x >= 0 && x < frame.w)
+						pixels[y * p + x] = (x + y) & 1 ? 246 : 0;
 
 				break;
 				// block skip
@@ -150,8 +173,9 @@ bool Image::load(const SDL_Palette *pal, const Slp &slp, unsigned index, unsigne
 			case 0x01:
 				count = cmd_or_next(cmd, cmdpos, 2);
 
-				for (; count; --count)
-					pixels[y * p + x++] = 0;
+				for (; count; --count, ++x)
+					if (x >= 0 && x < frame.w)
+						pixels[y * p + x] = 0;
 
 				break;
 				// fill
@@ -161,8 +185,11 @@ bool Image::load(const SDL_Palette *pal, const Slp &slp, unsigned index, unsigne
 			case 0x00:
 				count = cmd_or_next(cmd, cmdpos, 2);
 
-				for (; count; --count)
-					pixels[y * p + x++] = cmd.at(++cmdpos);
+				for (; count; --count, ++x) {
+					unsigned char v = cmd.at(++cmdpos);
+					if (x >= 0 && x < frame.w)
+						pixels[y * p + x] = v;
+				}
 
 				break;
 			case 0x0e:
@@ -170,7 +197,12 @@ bool Image::load(const SDL_Palette *pal, const Slp &slp, unsigned index, unsigne
 				case 0x40:
 				case 0x60:
 					// TODO figure out what the special color is, for now, just use the next byte as color
-					pixels[y * p + x++] = cmd.at(++cmdpos);
+					{
+						unsigned char v = cmd.at(++cmdpos);
+						if (x >= 0 && x < frame.w)
+							pixels[y * p + x] = v;
+						++x;
+					}
 					continue;
 				default: // oops
 					break;

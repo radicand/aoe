@@ -57,6 +57,9 @@ void Scenario::load(const char *path) {
 	dword8 = le32toh(dword8);
 	isize = le32toh(isize);
 
+	if (isize > size)
+		throw BadScenarioError("corrupt scenario instructions length");
+
 	instructions.clear();
 	instructions.resize(isize);
 	in.read(instructions.data(), isize);
@@ -71,7 +74,11 @@ void Scenario::load(const char *path) {
 	// read compressed data
 
 	// 8 + length is where compressed scenario data starts
-	unsigned long long data_start = 8 + length;
+	unsigned long long data_start = 8ULL + (unsigned long long)length;
+	if (data_start > data.size() || (data.size() - data_start) > UINT32_MAX) {
+		fprintf(stderr, "corrupt scenario: invalid compressed data range (data_start=%llu, size=%llu)\n", data_start, (unsigned long long)data.size());
+		return;
+	}
 
 	in.seekg(data_start);
 
@@ -86,7 +93,7 @@ void Scenario::load(const char *path) {
 	mz_stream stream{ 0 };
 
 	stream.next_in = data.data() + data_start;
-	stream.avail_in = data.size() - data_start;
+	stream.avail_in = (mz_uint)(data.size() - data_start);
 
 	stream.next_out = inflated.data();
 	stream.avail_out = inflated.size();
@@ -458,7 +465,10 @@ uint16_t Scenario::u16(size_t &pos) const {
 }
 
 uint32_t Scenario::u32(size_t &pos) const {
-	uint32_t v = data.at(pos) | (data.at(pos + 1) << 8) | (data.at(pos + 2) << 16) | (data.at(pos + 3) << 24);
+	uint32_t v = (uint32_t)data.at(pos)
+		| ((uint32_t)data.at(pos + 1) << 8)
+		| ((uint32_t)data.at(pos + 2) << 16)
+		| ((uint32_t)data.at(pos + 3) << 24);
 	pos += 4;
 	return v;
 }

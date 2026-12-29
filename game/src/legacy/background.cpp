@@ -33,7 +33,7 @@ DrsBkg DRS::open_bkg(DrsId k) {
 			"palette_file %15s %u\n"
 			"cursor_file %15s %u\n"
 			"shade_amount percent %u\n"
-			"button_file %s %d\n"
+			"button_file %15s %d\n"
 			"popup_dialog_sin %15s %u\n"
 			"background_position %u\n"
 			"background_color %u\n"

@@ -54,7 +54,7 @@ Slp DRS::open_slp(DrsId k) {
 	cstrncpy(slp.version, hdr.version, 4);
 	cstrncpy(slp.comment, hdr.comment, 24);
 
-	int32_t frames = hdr.frame_count;
+	int32_t frames = le32toh(hdr.frame_count);
 
 	std::vector<SlpFrameInfo> fi;
 
@@ -68,8 +68,14 @@ Slp DRS::open_slp(DrsId k) {
 		cf.read(fi.data(), frames);
 
 		for (auto &f : fi) {
-			f.outline_table_offset = le32toh(f.outline_table_offset);
 			f.cmd_table_offset = le32toh(f.cmd_table_offset);
+			f.outline_table_offset = le32toh(f.outline_table_offset);
+			f.palette_offset = le32toh(f.palette_offset);
+			f.properties = le32toh(f.properties);
+			f.width = (int32_t)le32toh((uint32_t)f.width);
+			f.height = (int32_t)le32toh((uint32_t)f.height);
+			f.hotspot_x = (int32_t)le32toh((uint32_t)f.hotspot_x);
+			f.hotspot_y = (int32_t)le32toh((uint32_t)f.hotspot_y);
 		}
 	}
 
@@ -122,9 +128,11 @@ Slp DRS::open_slp(DrsId k) {
 		if (it_cmd_next != cmd_offset.end())
 			size = std::min(size, *it_cmd_next);
 
-		off_t g = start + f.cmd_table_offset + 4 * f.height;
+		off_t g = start + (off_t)f.cmd_table_offset + 4 * (off_t)f.height;
+		if (g > end)
+			throw std::runtime_error("Slp command table offset out of bounds");
 		cf.try_seek(g, SEEK_SET);
-		size = std::min<unsigned>(size, (unsigned)(end - g));
+		size = std::min<uint32_t>(size, (uint32_t)std::min<uint64_t>(UINT32_MAX, (uint64_t)(end - g)));
 
 		sf.cmd.resize(size);
 		cf.read(sf.cmd.data(), size);

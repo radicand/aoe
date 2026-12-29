@@ -37,7 +37,7 @@ struct dos final {
 	uint16_t e_oemid;
 	uint16_t e_oeminfo;
 	uint16_t e_res2[10];
-	uint16_t e_lfanew;
+	uint32_t e_lfanew;
 };
 
 // IMAGE FILE HEADER
@@ -276,7 +276,7 @@ PE::PE(const std::string &path) : cf(path.c_str()), m_type(PE_Type::unknown), bi
 	cf.seek(0, SEEK_SET);
 	cf.read(&dos, 1);
 
-	dos.e_lfanew = le16toh(dos.e_lfanew);
+	dos.e_lfanew = le32toh(dos.e_lfanew);
 	size_t pe_start = dos.e_lfanew;
 
 	if (pe_start >= size)
@@ -354,7 +354,7 @@ bool PE::load_res(RsrcType type, res_id id, size_t &pos, size_t &count) {
 	const sechdr *rsrc_sec = nullptr;
 
 	for (const sechdr &sec : sections) {
-		if (!strcmp(sec.s_name, ".rsrc")) {
+		if (!strncmp(sec.s_name, ".rsrc", 8)) {
 			rsrc_pos = le32toh(sec.s_scnptr);
 			rsrc_sec = &sec;
 			break;

@@ -34,7 +34,7 @@ std::unique_ptr<SDL_Palette, decltype(&SDL_DestroyPalette)> DRS::open_pal(DrsId 
 	std::string data(item.size, ' ');
 	cf.read(data.data(), item.size);
 
-	if (item.size < strlen(JASC_PAL))
+	if (item.size < strlen(JASC_PAL) || memcmp(data.data(), JASC_PAL, strlen(JASC_PAL)) != 0)
 		throw std::runtime_error(std::string("Could not load palette ") + std::to_string(id) + ": bad header");
 
 	const char *ptr = data.data() + strlen(JASC_PAL);

@@ -27,26 +27,38 @@ struct DrsHdr final {
 DRS::DRS(const std::string &path) : cf(path.c_str()), items(), overlay() {
 	ZoneScoped;
 
+	off_t file_size_off = 0;
+	if (cf.try_seek(file_size_off, SEEK_END) != CI_OK || file_size_off < (off_t)sizeof(DrsHdr))
+		throw std::runtime_error("DRS: invalid or truncated file");
+	const uint64_t file_size = (uint64_t)file_size_off;
+	cf.seek(0, SEEK_SET);
+
 	DrsHdr hdr{ 0 };
 	cf.read(&hdr, 1);
 
 	hdr.nlist = le32toh(hdr.nlist);
 	hdr.listend = le32toh(hdr.listend);
 
-	//printf("%40s %16s\nnlist=%u, listend=%u\n", hdr.copyright, hdr.version, hdr.nlist, hdr.listend);
-
-	// populate list of items
+	const uint64_t max_lists = (file_size - sizeof(DrsHdr)) / sizeof(IO_DrsList);
+	if (hdr.nlist > max_lists)
+		throw std::runtime_error("DRS: corrupt table count");
 
 	// read lists
 	std::vector<IO_DrsList> lists(hdr.nlist, { 0 });
-	//cf.read((char*)lists.data(), hdr.nlist * sizeof(IO_DrsList));
-	cf.read(lists.data(), hdr.nlist);
+	if (hdr.nlist > 0)
+		cf.read(lists.data(), hdr.nlist);
 
 	// parse lists
 	for (IO_DrsList &l : lists) {
 		l.type = le32toh(l.type);
 		l.offset = le32toh(l.offset);
 		l.size = le32toh(l.size);
+
+		if (l.offset > file_size)
+			throw std::runtime_error("DRS: corrupt table offset");
+		const uint64_t max_items = (file_size - l.offset) / sizeof(DrsItem);
+		if (l.size > max_items)
+			throw std::runtime_error("DRS: corrupt item count");
 
 		// find list start
 		cf.seek(l.offset, SEEK_SET);
@@ -58,6 +70,9 @@ DRS::DRS(const std::string &path) : cf(path.c_str()), items(), overlay() {
 			item.id = le32toh(item.id);
 			item.offset = le32toh(item.offset);
 			item.size = le32toh(item.size);
+
+			if ((uint64_t)item.offset > file_size || (uint64_t)item.size > file_size - item.offset)
+				throw std::runtime_error("DRS: corrupt item bounds");
 
 			auto ins = items.emplace(item);
 
