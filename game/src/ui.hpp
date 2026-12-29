@@ -264,7 +264,9 @@ class UICache final {
 	double minimap_fog_next = 0.0;
 	mutable std::mutex m_fog;
 	std::vector<uint8_t> fog;
+	std::vector<uint8_t> fog_snapshot;
 	unsigned fog_w = 0, fog_h = 0, fog_seed = 0, fog_player = 0;
+	unsigned fog_snap_w = 0, fog_snap_h = 0;
 	uint64_t fog_hash = 0;
 	IdPoolRef last_idle_ref = invalid_ref;
 	double last_idle_time = -10.0;
@@ -338,6 +340,7 @@ public:
 	void show_world();
 	void update_fog();
 	uint8_t tile_fog(int x, int y) const noexcept;
+	uint8_t tile_fog_threadsafe(int x, int y) const noexcept;
 
 	void show_mph_tbl(Frame&);
 	void show_editor_scenario();

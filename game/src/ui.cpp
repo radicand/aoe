@@ -615,6 +615,9 @@ void UICache::collect(std::vector<IdPoolRef> &dst, float off_x, float off_y, boo
 
 	for (size_t i = 0; i < entities.size(); ++i) {
 		const VisualEntity &v = entities[i];
+		// Cheap screen-space reject before doing O(log N) entity / asset lookups.
+		if (off_x < v.x - 24.0f || off_x >= v.x + v.w + 24.0f || off_y < v.y - 24.0f || off_y >= v.y + v.h + 24.0f)
+			continue;
 		Entity *ent = e->gv.try_get(v.ref);
 		if (ent && is_stump(ent->type))
 			continue;
@@ -999,25 +1002,16 @@ void UICache::show_entities() {
 		return true;
 	};
 
-	static const float kDirs[8][2] = {
+	static const float kDirs[4][2] = {
 		{ 1.0f,  0.0f }, { -1.0f,  0.0f }, { 0.0f,  1.0f }, {  0.0f, -1.0f },
-		{ 0.707f, 0.707f }, { -0.707f, 0.707f }, { 0.707f, -0.707f }, { -0.707f, -0.707f },
 	};
 
 	for (VisualEntity &v : entities) {
 		HighlightSpec hs;
 		if (highlight_style(v.ref, hs)) {
-			// 1. Feathered silhouette aura around the entity's actual shape
+			// Crisp 4-direction silhouette outline around the entity's actual shape.
 			lst->AddCallback(silhouette_draw_cb, nullptr);
-			if (hs.outer_col && hs.outer_r > 0.0f) {
-				for (int d = 0; d < 8; ++d) {
-					float ox = kDirs[d][0] * hs.outer_r;
-					float oy = kDirs[d][1] * hs.outer_r;
-					lst->AddImage(e->tex1, ImVec2(v.x + ox, v.y + oy), ImVec2(v.x + v.w + ox, v.y + v.h + oy),
-						ImVec2(v.s0, v.t0), ImVec2(v.s1, v.t1), hs.outer_col);
-				}
-			}
-			for (int d = 0; d < 8; ++d) {
+			for (int d = 0; d < 4; ++d) {
 				float ox = kDirs[d][0] * hs.inner_r;
 				float oy = kDirs[d][1] * hs.inner_r;
 				lst->AddImage(e->tex1, ImVec2(v.x + ox, v.y + oy), ImVec2(v.x + v.w + ox, v.y + v.h + oy),
@@ -1025,14 +1019,8 @@ void UICache::show_entities() {
 			}
 			lst->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
 
-			// 2. Normal sprite
+			// Normal sprite
 			lst->AddImage(e->tex1, ImVec2(v.x, v.y), ImVec2(v.x + v.w, v.y + v.h), ImVec2(v.s0, v.t0), ImVec2(v.s1, v.t1));
-
-			// 3. Subtle warm additive lift so the highlighted entity pops off the terrain
-			lst->AddCallback(silhouette_draw_cb, (void*)1);
-			lst->AddImage(e->tex1, ImVec2(v.x, v.y), ImVec2(v.x + v.w, v.y + v.h),
-				ImVec2(v.s0, v.t0), ImVec2(v.s1, v.t1), hs.lift_col);
-			lst->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
 		} else {
 			lst->AddImage(e->tex1, ImVec2(v.x, v.y), ImVec2(v.x + v.w, v.y + v.h), ImVec2(v.s0, v.t0), ImVec2(v.s1, v.t1));
 		}

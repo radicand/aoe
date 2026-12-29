@@ -24,7 +24,7 @@ void EngineView::play_sfx(SfxId id, int loops) {
 void EngineView::play_world_sfx(SfxId id, float wx, float wy, unsigned owner_pid) {
 	if (!eng)
 		return;
-	if (owner_pid != eng->cv.playerindex && eng->ui.tile_fog((int)wx, (int)wy) < 2)
+	if (owner_pid != eng->cv.playerindex && eng->ui.tile_fog_threadsafe((int)wx, (int)wy) < 2)
 		return;
 	float tw = (float)std::max(32, eng->tw);
 	float th = (float)std::max(16, eng->th);

@@ -127,17 +127,14 @@ void UICache::update_fog() {
 		return;
 	const unsigned me = e->cv.playerindex;
 	const size_t n = (size_t)t.w * (size_t)t.h;
-	std::vector<uint8_t> next_fog;
-	{
-		std::lock_guard<std::mutex> lk(m_fog);
-		if (fog.size() != n || fog_w != t.w || fog_h != t.h || fog_seed != t.seed || fog_player != me) {
-			next_fog.assign(n, 0);
-			fog_seed = t.seed;
-			fog_player = me;
-			minimap_fog_hash = 0;
-		} else {
-			next_fog = fog;
-		}
+	bool reset_fog = (fog.size() != n || fog_w != t.w || fog_h != t.h || fog_seed != t.seed || fog_player != me);
+	if (reset_fog) {
+		fog.assign(n, 0);
+		fog_w = t.w;
+		fog_h = t.h;
+		fog_seed = t.seed;
+		fog_player = me;
+		minimap_fog_hash = 0;
 	}
 
 	const PlayerView *pv = me < e->gv.players.size() ? &e->gv.players[me] : nullptr;
@@ -147,9 +144,9 @@ void UICache::update_fog() {
 	const bool explored_all = in_editor || e->cv.gameover || local_defeated || (pv && pv->explored);
 
 	if (no_fog) {
-		std::fill(next_fog.begin(), next_fog.end(), 2);
+		std::fill(fog.begin(), fog.end(), 2);
 	} else {
-		for (uint8_t &v : next_fog) {
+		for (uint8_t &v : fog) {
 			if (v == 2)
 				v = 1;
 			else if (explored_all && v == 0)
@@ -165,7 +162,7 @@ void UICache::update_fog() {
 			if (ent.type == EntityType::wonder && ent.playerid != me) {
 				int cx = (int)ent.x, cy = (int)ent.y;
 				if (cx >= 0 && cx < w && cy >= 0 && cy < h) {
-					uint8_t &cell = next_fog[(size_t)cy * (size_t)w + (size_t)cx];
+					uint8_t &cell = fog[(size_t)cy * (size_t)w + (size_t)cx];
 					if (cell < 1)
 						cell = 1;
 				}
@@ -180,7 +177,7 @@ void UICache::update_fog() {
 			for (int y = y0; y <= y1; ++y) {
 				int dy = y - cy;
 				int dy2 = dy * dy;
-				uint8_t *row = &next_fog[(size_t)y * (size_t)w];
+				uint8_t *row = &fog[(size_t)y * (size_t)w];
 				for (int x = x0; x <= x1; ++x) {
 					int dx = x - cx;
 					if (dx * dx + dy2 <= r2)
@@ -190,28 +187,37 @@ void UICache::update_fog() {
 		}
 	}
 
-	// Fast FNV-1a hash of fog grid (sampled every 2 tiles) to detect minimap updates cheaply.
+	// Fast FNV-1a hash of fog grid (sampled every 2 tiles) to detect minimap & snapshot updates cheaply.
 	uint64_t h = 1469598103934665603ULL;
 	for (size_t i = 0; i < n; i += 2) {
-		h ^= (uint64_t)next_fog[i];
+		h ^= (uint64_t)fog[i];
 		h *= 1099511628211ULL;
 	}
-	{
+	uint64_t next_hash = h ? h : 1ULL;
+	if (reset_fog || next_hash != fog_hash) {
+		fog_hash = next_hash;
 		std::lock_guard<std::mutex> lk(m_fog);
-		fog.swap(next_fog);
-		fog_w = t.w;
-		fog_h = t.h;
-		fog_hash = h ? h : 1ULL;
+		fog_snapshot = fog;
+		fog_snap_w = fog_w;
+		fog_snap_h = fog_h;
 	}
 }
 
 uint8_t UICache::tile_fog(int x, int y) const noexcept {
-	std::lock_guard<std::mutex> lk(m_fog);
 	if (fog.empty() || !fog_w || !fog_h)
 		return 2;
 	int cx = std::clamp(x, 0, (int)fog_w - 1);
 	int cy = std::clamp(y, 0, (int)fog_h - 1);
 	return fog[(size_t)cy * (size_t)fog_w + (size_t)cx];
+}
+
+uint8_t UICache::tile_fog_threadsafe(int x, int y) const noexcept {
+	std::lock_guard<std::mutex> lk(m_fog);
+	if (fog_snapshot.empty() || !fog_snap_w || !fog_snap_h)
+		return 2;
+	int cx = std::clamp(x, 0, (int)fog_snap_w - 1);
+	int cy = std::clamp(y, 0, (int)fog_snap_h - 1);
+	return fog_snapshot[(size_t)cy * (size_t)fog_snap_w + (size_t)cx];
 }
 
 static void rebuild_minimap_tex(Terrain &t, const std::vector<uint8_t> &fog, unsigned &tex_id, unsigned &cached_w, unsigned &cached_h, unsigned &cached_seed) {
