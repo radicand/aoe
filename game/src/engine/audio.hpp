@@ -2,20 +2,20 @@
 
 #include <SDL3/SDL.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
-#include <memory>
 #include <map>
-#include <string>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <vector>
 
 class IniParser;
-typedef struct _fluid_hashtable_t fluid_settings_t;
-typedef struct _fluid_synth_t fluid_synth_t;
-typedef struct _fluid_player_t fluid_player_t;
+struct tsf;
+struct tml_message;
 
 namespace aoe {
 
@@ -50,7 +50,7 @@ enum class TauntId {
 	nice,
 	wtf,
 	get_out,
-	let_go, //???
+	let_go,
 	yeah,
 	max,
 };
@@ -128,11 +128,97 @@ enum class SfxId {
 	priest_attack2,
 	queue_error,
 	invalid_select,
+
+	// Semantic event, building, work, and unit archetype cues
+	age_advance,
+	research_complete,
+	building_complete,
+	farm_expired,
+	conversion_warn,
+	conversion_done,
+	wonder_started,
+	wonder_completed,
+	wonder_destroyed,
+	tribute,
+
+	bld_house,
+	bld_granary,
+	bld_storage,
+	bld_dock,
+	bld_market,
+	bld_farm,
+	bld_archery,
+	bld_stable,
+	bld_academy,
+	bld_siege,
+	bld_temple,
+	bld_gov,
+	bld_tower,
+	bld_wall,
+	bld_wonder,
+	bld_foundation,
+
+	worker_build,
+	worker_farm,
+	worker_fish,
+	worker_hunt,
+
+	military_select,
+	archer_select,
+	cavalry_select,
+	elephant_select,
+	siege_select,
+	ship_select,
+
+	villager_move,
+	military_move,
+	archer_move,
+	cavalry_move,
+	elephant_move,
+	priest_move,
+	siege_move,
+	ship_move,
+
+	archer_spawn,
+	cavalry_spawn,
+	elephant_spawn,
+	siege_spawn,
+	ship_spawn,
+	priest_spawn,
+
+	catapult_attack,
+	ballista_attack,
+	boulder_hit,
+	lion_attack,
+	gator_attack,
+
+	cavalry_die,
+	elephant_die,
+	animal_die,
+	siege_die,
+	ship_die,
+
+	amb_water,
+	amb_forest,
+	amb_wind,
 };
 
 struct WavClip {
-	SDL_AudioSpec spec{};
-	std::vector<uint8_t> pcm;
+	int freq = 48000;
+	int channels = 2; // 1 or 2, stored as float32 samples in [-1, 1]
+	std::vector<float> samples;
+
+	bool empty() const noexcept { return samples.empty(); }
+};
+
+struct SfxBank {
+	std::vector<WavClip> clips;
+	float gain = 1.0f;
+	float pitch_jitter = 0.0f;
+	Uint64 cooldown_ms = 0;
+	Uint64 last_played_ms = 0;
+	unsigned last_idx = ~0u;
+	std::optional<SfxId> fallback;
 };
 
 struct SfxChannel {
@@ -141,22 +227,58 @@ struct SfxChannel {
 	Uint64 last_used = 0;
 };
 
+struct StereoReverb {
+	struct Comb {
+		std::vector<float> buf;
+		size_t pos = 0;
+		float filter_store = 0.0f;
+		float feedback = 0.80f;
+		float damp1 = 0.32f;
+		float damp2 = 0.68f;
+
+		void init(size_t len, float fb, float damp);
+		void clear();
+		inline float process(float in) noexcept;
+	};
+	struct Allpass {
+		std::vector<float> buf;
+		size_t pos = 0;
+		float feedback = 0.5f;
+
+		void init(size_t len);
+		void clear();
+		inline float process(float in) noexcept;
+	};
+
+	std::array<Comb, 4> comb_l, comb_r;
+	std::array<Allpass, 2> allpass_l, allpass_r;
+	float wet = 0.24f;
+	float dry = 0.92f;
+	bool initialized = false;
+
+	void init(int sample_rate);
+	void clear();
+	void process_stereo(float *interleaved, int frames) noexcept;
+};
+
 class Audio final {
 	int freq, channels;
 	SDL_AudioFormat format;
 	SDL_AudioDeviceID device = 0;
 
-	// Music (FluidSynth MIDI -> SDL_AudioStream, or WAV fallback)
+	// Music (Embedded TinySoundFont SF2/SF3 + TinyMidiLoader, or WAV/OGG stream)
 	std::mutex m_music;
 	SDL_AudioStream *music_stream = nullptr;
-	fluid_settings_t *fluid_settings = nullptr;
-	fluid_synth_t *fluid_synth = nullptr;
-	fluid_player_t *fluid_player = nullptr;
+	tsf *midi_synth = nullptr;
+	tml_message *midi_head = nullptr;
+	tml_message *midi_cursor = nullptr;
+	double midi_msec = 0.0;
+	StereoReverb midi_reverb;
 	bool music_loaded = false;
 	bool music_playing = false;
-	bool music_is_wav = false;
-	WavClip music_wav;
-	size_t music_wav_pos = 0;
+	bool music_is_pcm = false;
+	WavClip music_pcm;
+	size_t music_pcm_frame = 0;
 	int music_loops = 0;
 	std::string soundfont_path;
 
@@ -171,13 +293,16 @@ class Audio final {
 	std::vector<SfxChannel> sfx_channels;
 	Uint64 play_seq = 0;
 	std::map<TauntId, WavClip> taunts;
-	std::map<SfxId, WavClip> sfx;
+	std::map<SfxId, SfxBank> sfx;
 
 	static void SDLCALL music_callback(void *userdata, SDL_AudioStream *stream, int additional_amount, int total_amount);
 	void fill_music(SDL_AudioStream *stream, int additional_amount);
 	void stop_music_locked();
+	bool ensure_soundfont_locked();
 	bool start_midi_locked(const char *file, int loops);
-	void play_clip_locked(const WavClip &clip, SfxPriority prio, int loops);
+	void reset_midi_channels_locked();
+	void play_clip_locked(const WavClip &clip, SfxPriority prio, int loops, float gain_scale = 1.0f, float pan = 0.0f, float pitch_mul = 1.0f);
+	SfxId resolve_sfx_id_locked(SfxId id) const;
 public:
 	std::map<MusicId, std::string> jukebox;
 
@@ -194,6 +319,9 @@ public:
 	void pause();
 	void resume();
 	void load(IniParser&);
+
+	/** Configure preferred SoundFont (.sf3 or .sf2) path for portable MIDI synthesis. */
+	void set_soundfont(const std::string &path);
 
 	/** Force stop all audio playing. */
 	void panic();
@@ -229,7 +357,15 @@ public:
 	std::optional<TauntId> is_taunt(const std::string&);
 
 	void load_sfx(SfxId id, const std::vector<uint8_t> &data);
+	void clear_sfx_bank(SfxId id);
+	void add_sfx_variation(SfxId id, const std::vector<uint8_t> &data);
+	void configure_sfx_bank(SfxId id, float gain, float pitch_jitter, Uint64 cooldown_ms, std::optional<SfxId> fallback = std::nullopt);
+	bool has_sfx(SfxId id) const;
+
 	void play_sfx(SfxId id, int loops=0);
+	void play_sfx_spatial(SfxId id, float gain_scale, float pan, int loops=0);
+
+	static std::optional<SfxId> sfx_id_from_name(const std::string &name);
 };
 
 }

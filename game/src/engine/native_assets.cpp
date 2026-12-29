@@ -1947,11 +1947,13 @@ bool NativeAssetAdapter::try_load_sfx(Audio &audio, SfxId sfx_id, io::DrsId drs_
 		return false;
 
 	if (!root.empty()) {
-		std::string p1 = root + "/sfx/" + std::to_string((unsigned)drs_id) + ".wav";
-		std::vector<uint8_t> wav = read_binary_file(p1);
-		if (!wav.empty()) {
-			audio.load_sfx(sfx_id, wav);
-			return true;
+		for (const char *ext : { ".ogg", ".wav" }) {
+			std::string p1 = root + "/sfx/" + std::to_string((unsigned)drs_id) + ext;
+			std::vector<uint8_t> raw = read_binary_file(p1);
+			if (!raw.empty()) {
+				audio.load_sfx(sfx_id, raw);
+				return true;
+			}
 		}
 	}
 
@@ -1977,16 +1979,21 @@ bool NativeAssetAdapter::try_load_taunt(Audio &audio, TauntId taunt_id, unsigned
 		return false;
 
 	if (!root.empty()) {
-		char buf[32];
-		std::snprintf(buf, sizeof buf, "/taunts/taunt%03u.wav", index_1based);
-		std::vector<uint8_t> wav = read_binary_file(root + buf);
-		if (wav.empty()) {
-			std::snprintf(buf, sizeof buf, "/sound/Taunt%03u.wav", index_1based);
-			wav = read_binary_file(root + buf);
-		}
-		if (!wav.empty()) {
-			audio.load_taunt(taunt_id, wav);
-			return true;
+		char buf[48];
+		static const char *fmts[] = {
+			"/taunts/taunt%03u.ogg",
+			"/taunts/taunt%03u.wav",
+			"/sound/Taunt%03u.ogg",
+			"/sound/Taunt%03u.wav",
+			nullptr
+		};
+		for (int i = 0; fmts[i]; ++i) {
+			std::snprintf(buf, sizeof buf, fmts[i], index_1based);
+			std::vector<uint8_t> raw = read_binary_file(root + buf);
+			if (!raw.empty()) {
+				audio.load_taunt(taunt_id, raw);
+				return true;
+			}
 		}
 	}
 
@@ -1997,15 +2004,86 @@ bool NativeAssetAdapter::try_load_taunt(Audio &audio, TauntId taunt_id, unsigned
 	return true;
 }
 
+void NativeAssetAdapter::load_audio_manifest(Audio &audio) {
+	if (!active || root.empty())
+		return;
+	std::string ini_path = root + "/audio.ini";
+	if (!file_exists_ci(ini_path))
+		return;
+
+	SectionMap aini = parse_ini_clean(ini_path);
+	for (const auto &sec_kv : aini) {
+		const std::string &sec = sec_kv.first;
+		const auto &props = sec_kv.second;
+
+		if (sec.rfind("sfx.", 0) == 0) {
+			std::string cue = sec.substr(4);
+			auto maybe_id = Audio::sfx_id_from_name(cue);
+			if (!maybe_id.has_value())
+				continue;
+			SfxId id = *maybe_id;
+
+			float gain = props.count("gain") ? std::max(0.0f, (float)std::atof(props.at("gain").c_str())) : 1.0f;
+			float jitter = props.count("pitch_jitter") ? std::clamp((float)std::atof(props.at("pitch_jitter").c_str()), 0.0f, 0.35f) : 0.0f;
+			Uint64 cd_ms = props.count("cooldown_ms") ? (Uint64)std::max(0, std::atoi(props.at("cooldown_ms").c_str())) : 0;
+			std::optional<SfxId> fb = std::nullopt;
+			if (props.count("fallback"))
+				fb = Audio::sfx_id_from_name(props.at("fallback"));
+
+			auto fit = props.find("files");
+			if (fit == props.end())
+				fit = props.find("file");
+			if (fit != props.end() && !fit->second.empty()) {
+				std::vector<std::vector<uint8_t>> loaded;
+				std::istringstream ss(fit->second);
+				std::string item;
+				while (std::getline(ss, item, ',')) {
+					std::string rel = trim(item);
+					if (rel.empty())
+						continue;
+					std::vector<uint8_t> raw = read_binary_file(root + "/" + rel);
+					if (!raw.empty())
+						loaded.push_back(std::move(raw));
+				}
+				if (!loaded.empty()) {
+					audio.clear_sfx_bank(id);
+					for (const auto &raw : loaded)
+						audio.add_sfx_variation(id, raw);
+				}
+			}
+			audio.configure_sfx_bank(id, gain, jitter, cd_ms, fb);
+		} else if (sec.rfind("taunt.", 0) == 0) {
+			unsigned idx = (unsigned)std::strtoul(sec.substr(6).c_str(), nullptr, 10);
+			auto fit = props.find("file");
+			if (fit == props.end() || fit->second.empty())
+				continue;
+			std::vector<uint8_t> raw = read_binary_file(root + "/" + trim(fit->second));
+			if (raw.empty())
+				continue;
+			if (idx == 999)
+				audio.load_taunt(TauntId::max, raw);
+			else if (idx >= 1 && idx <= (unsigned)TauntId::max)
+				audio.load_taunt((TauntId)(idx - 1), raw);
+		}
+	}
+}
+
 void NativeAssetAdapter::configure_music(Audio &audio) {
 	if (!active || root.empty())
 		return;
-	struct Slot { MusicId id; const char *cands[4]; };
+	for (const char *sf : { "/music/antiquity_gm.sf3", "/music/antiquity_gm.sf2", "/music/soundfont.sf3", "/music/soundfont.sf2" }) {
+		std::string full_sf = root + sf;
+		if (file_exists_ci(full_sf)) {
+			audio.set_soundfont(full_sf);
+			break;
+		}
+	}
+	struct Slot { MusicId id; const char *cands[5]; };
 	static const Slot slots[] = {
-		{MusicId::menu,    {"/music/open.wav",   "/music/open.mid",   "/sound/OPEN.MID",   nullptr}},
-		{MusicId::success, {"/music/won.wav",    "/music/won.mid",    "/sound/WON.MID",    nullptr}},
-		{MusicId::fail,    {"/music/lost.wav",   "/music/lost.mid",   "/sound/LOST.MID",   nullptr}},
-		{MusicId::game,    {"/music/music1.wav", "/music/music1.mid", "/sound/MUSIC1.MID", nullptr}},
+		{MusicId::menu,    {"/music/open.ogg",   "/music/open.wav",   "/music/open.mid",   "/sound/OPEN.MID",   nullptr}},
+		{MusicId::success, {"/music/won.ogg",    "/music/won.wav",    "/music/won.mid",    "/sound/WON.MID",    nullptr}},
+		{MusicId::fail,    {"/music/lost.ogg",   "/music/lost.wav",   "/music/lost.mid",   "/sound/LOST.MID",   nullptr}},
+		{MusicId::game,    {"/music/music1.ogg", "/music/music1.wav", "/music/music1.mid", "/sound/MUSIC1.MID", nullptr}},
 	};
 	for (const Slot &s : slots) {
 		for (int i = 0; s.cands[i]; ++i) {

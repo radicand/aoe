@@ -317,6 +317,7 @@ public:
 	void trigger_async_flags(EngineAsyncTask t);
 	void goto_menu(MenuState ms);
 	void play_sfx(SfxId id, int loops=0);
+	void play_world_sfx(SfxId id, float wx, float wy, unsigned owner_pid);
 };
 
 }

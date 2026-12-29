@@ -38,13 +38,10 @@ include(FetchContent)
 find_package(SDL3 REQUIRED)
 if (UNIX)
 	find_package(PkgConfig)
-	pkg_check_modules(FLUIDSYNTH REQUIRED fluidsynth)
 	# macOS has no epoll(7); use kqueue-backed epoll-shim (brew install epoll-shim)
 	if (APPLE)
 		pkg_check_modules(EPOLL_SHIM REQUIRED epoll-shim)
 	endif()
-else()
-	find_package(FluidSynth CONFIG REQUIRED)
 endif()
 find_package(OpenGL REQUIRED)
 
@@ -85,17 +82,15 @@ endif()
 if (WIN32)
 	set(GAME_LIBRARIES
 		SDL3::SDL3
-		FluidSynth::libfluidsynth
 		${OPENGL_LIBRARIES}
 	)
 else()
 	set(GAME_LIBRARIES
 		SDL3::SDL3
-		${FLUIDSYNTH_LIBRARIES}
 		${EPOLL_SHIM_LIBRARIES}
 		${OPENGL_LIBRARIES}
 	)
-	link_directories(${FLUIDSYNTH_LIBRARY_DIRS} ${EPOLL_SHIM_LIBRARY_DIRS})
+	link_directories(${EPOLL_SHIM_LIBRARY_DIRS})
 endif()
 
 # source tree config
@@ -139,7 +134,6 @@ add_executable(${GAME_TARGET} ${GAME_SRC})
 
 add_executable(mp_integration_test EXCLUDE_FROM_ALL ${GAME_SOURCES} ${IMGUI_SRC} ${WEPOLL_SRC} ${GAME_DIR}/tests/mp_integration.cpp)
 target_include_directories(mp_integration_test PRIVATE
-	${FLUIDSYNTH_INCLUDE_DIRS}
 	${EPOLL_SHIM_INCLUDE_DIRS}
 	${OPENGL_INCLUDE_DIR}
 	${LOCAL_INCLUDE_DIRS}
@@ -162,7 +156,6 @@ endif()
 # configure header and linker info
 
 target_include_directories(${GAME_TARGET} PRIVATE
-	${FLUIDSYNTH_INCLUDE_DIRS}
 	${EPOLL_SHIM_INCLUDE_DIRS}
 	${OPENGL_INCLUDE_DIR}
 	${LOCAL_INCLUDE_DIRS}
@@ -186,7 +179,6 @@ endif()
 
 if(BUILD_TESTS)
 target_include_directories(${TEST_TARGET} PRIVATE
-	${FLUIDSYNTH_INCLUDE_DIRS}
 	${EPOLL_SHIM_INCLUDE_DIRS}
 	${OPENGL_INCLUDE_DIR}
 	${LOCAL_INCLUDE_DIRS}

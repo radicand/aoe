@@ -81,9 +81,10 @@ public:
 	/** Load built-in English strings + 16 civs and apply optional strings.ini overrides. */
 	void load_strings(io::LanguageData &lang, bool populate_defaults);
 
-	/** Load native WAV/MID overrides (and synthesize clean PCM foley clips for missing SFX/taunts in standalone mode). */
+	/** Load native WAV/OGG/MID overrides (and synthesize clean PCM foley clips for missing SFX/taunts in standalone mode). */
 	bool try_load_sfx(Audio &audio, SfxId sfx_id, io::DrsId drs_id, bool synthesize_if_missing);
 	bool try_load_taunt(Audio &audio, TauntId taunt_id, unsigned index_1based, bool synthesize_if_missing);
+	void load_audio_manifest(Audio &audio);
 	void configure_music(Audio &audio);
 
 private:

@@ -1163,9 +1163,27 @@ int Engine::mainloop() {
 
 	SDL sdl;
 	this->sdl = &sdl;
+
+	// Ensure SDL3 audio is closed and this->sdl is cleared before `sdl` runs SDL_Quit(),
+	// including when eventloop() exits via exception (e.g. `throw 0;` from Quit UI).
+	struct SdlCleanupGuard {
+		Engine &eng;
+		~SdlCleanupGuard() {
+			eng.sfx.shutdown();
+			eng.sdl = nullptr;
+		}
+	} sdl_cleanup{ *this };
+
 	vsync_mode = sdl.gl_context.get_vsync();
 
 	ImGuiIO &io = imgui_init(sdl);
+	struct ImGuiCleanupGuard {
+		~ImGuiCleanupGuard() {
+			ImGui_ImplOpenGL3_Shutdown();
+			ImGui_ImplSDL3_Shutdown();
+			ImGui::DestroyContext();
+		}
+	} imgui_cleanup;
 
 	cfg_init();
 	if (playtest_enabled()) {
@@ -1240,14 +1258,6 @@ int Engine::mainloop() {
 
 		eventloop(sdl, prog, vao);
 	}
-
-	// Close SDL3 audio before stack-allocated `SDL sdl;` runs SDL_Quit().
-	sfx.shutdown();
-
-	// Cleanup
-	ImGui_ImplOpenGL3_Shutdown();
-	ImGui_ImplSDL3_Shutdown();
-	ImGui::DestroyContext();
 
 	return 0;
 }

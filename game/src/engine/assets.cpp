@@ -717,6 +717,7 @@ void Assets::load_audio(Engine &eng, UI_TaskInfo &info) {
 	sfx(priest_attack2);
 #undef sfx
 
+	native.load_audio_manifest(eng.sfx);
 	native.configure_music(eng.sfx);
 }
 
