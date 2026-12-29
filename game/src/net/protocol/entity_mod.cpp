@@ -1,6 +1,8 @@
 #include "../../server.hpp"
 
+#include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <except.hpp>
 
 namespace aoe {
@@ -54,6 +56,7 @@ void NetPkg::entity_add(const EntityView &e, NetEntityControlType type) {
 	writef("HH", (uint16_t)e.research_left, (uint16_t)e.research_id);
 	writef("BI", (uint8_t)(e.built ? 1 : 0), (uint32_t)e.food_left);
 	writef("2I", (uint32_t)e.target_ref.first, (uint32_t)e.target_ref.second);
+	writef("H2F", (uint16_t)std::clamp((int)std::round(e.attack_cd), 0, 65535), e.proj_tx, e.proj_ty);
 }
 
 void NetPkg::set_entity_update_batch(const std::vector<EntityView> &evs, size_t offset, size_t count) {
@@ -73,6 +76,7 @@ void NetPkg::set_entity_update_batch(const std::vector<EntityView> &evs, size_t 
 		writef("HH", (uint16_t)e.research_left, (uint16_t)e.research_id);
 		writef("BI", (uint8_t)(e.built ? 1 : 0), (uint32_t)e.food_left);
 		writef("2I", (uint32_t)e.target_ref.first, (uint32_t)e.target_ref.second);
+		writef("H2F", (uint16_t)std::clamp((int)std::round(e.attack_cd), 0, 65535), e.proj_tx, e.proj_ty);
 	}
 }
 
@@ -164,7 +168,7 @@ NetEntityMod NetPkg::get_entity_mod() {
 		EntityView ev;
 		args.clear();
 
-		pos += read("H2I2FHHHBbbBHHHHBHHBI2I", args, pos);
+		pos += read("H2I2FHHHBbbBHHHHBHHBI2IH2F", args, pos);
 
 		ev.type = (EntityType)u16(0);
 		ev.ref.first = u32(1); ev.ref.second = u32(2);
@@ -194,6 +198,9 @@ NetEntityMod NetPkg::get_entity_mod() {
 		ev.food_left = u32(20);
 		ev.target_ref.first = u32(21);
 		ev.target_ref.second = u32(22);
+		ev.attack_cd = (float)u16(23);
+		ev.proj_tx = F32(24);
+		ev.proj_ty = F32(25);
 
 		return NetEntityMod(ev, type);
 	}
@@ -206,7 +213,7 @@ NetEntityMod NetPkg::get_entity_mod() {
 		for (uint16_t i = 0; i < count; ++i) {
 			EntityView ev;
 			args.clear();
-			pos += read("H2I2FHHHBbbBHHHHBHHBI2I", args, pos);
+			pos += read("H2I2FHHHBbbBHHHHBHHBI2IH2F", args, pos);
 			ev.type = (EntityType)u16(0);
 			ev.ref.first = u32(1); ev.ref.second = u32(2);
 			ev.x = F32(3); ev.y = F32(4);
@@ -231,6 +238,9 @@ NetEntityMod NetPkg::get_entity_mod() {
 			ev.food_left = u32(20);
 			ev.target_ref.first = u32(21);
 			ev.target_ref.second = u32(22);
+			ev.attack_cd = (float)u16(23);
+			ev.proj_tx = F32(24);
+			ev.proj_ty = F32(25);
 			batch.emplace_back(ev);
 		}
 		return NetEntityMod(std::move(batch));

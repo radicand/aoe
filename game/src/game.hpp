@@ -192,6 +192,11 @@ enum class GameMod {
  * Client side game state. Some vars are duplicated from World,
  * but may be slightly altered as the client has little control over their internal state.
  */
+struct ConversionEvent {
+	float x, y;
+	unsigned old_pid, new_pid;
+};
+
 class Game final {
 	std::mutex m;
 	Terrain t;
@@ -204,6 +209,8 @@ class Game final {
 	bool entities_full_sync;
 	std::set<IdPoolRef> entities_spawned;
 	std::vector<EntityView> entities_killed;
+	std::vector<EntityView> buildings_completed;
+	std::vector<ConversionEvent> entities_converted;
 	// no IdPool as we have no control over IdPoolRefs: the server does
 	std::set<Particle> particles;
 	std::set<IdPoolRef> particles_spawned;
@@ -257,6 +264,8 @@ public:
 	std::set<Entity> entities;
 	std::set<IdPoolRef> entities_spawned;
 	std::vector<EntityView> entities_killed;
+	std::vector<EntityView> buildings_completed;
+	std::vector<ConversionEvent> entities_converted;
 	std::set<Particle> particles;
 	std::set<IdPoolRef> particles_spawned;
 	std::vector<PlayerView> players;

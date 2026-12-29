@@ -97,6 +97,84 @@ void UICache::show_world() {
 	show_building_progress();
 	show_particles();
 	show_placement();
+	tick_ambience();
+}
+
+void UICache::tick_ambience() {
+	if (!e || !e->client || !e->client->is_running() || display_area.empty())
+		return;
+
+	double now = SDL_GetTicks() * 0.001;
+	if (next_ambience_time <= 0.0) {
+		next_ambience_time = now + 2.8;
+		return;
+	}
+	if (now < next_ambience_time)
+		return;
+	next_ambience_time = now + 4.6 + (std::rand() % 2400) * 0.001;
+
+	ImGuiIO &io = ImGui::GetIO();
+	float sw = std::max(1.0f, io.DisplaySize.x);
+	float sh = std::max(1.0f, io.DisplaySize.y);
+
+	GameView &gv = e->gv;
+	size_t stride = std::max<size_t>(1, display_area.size() / 96);
+	unsigned sampled = 0, water_n = 0, desert_n = 0;
+	float water_x = 0.0f, desert_x = 0.0f;
+
+	for (size_t i = 0; i < display_area.size(); i += stride) {
+		const VisualTile &vt = display_area[i];
+		if (tile_fog(vt.tx, vt.ty) == 0)
+			continue;
+		uint16_t id = gv.t.tile_at(vt.tx, vt.ty);
+		if (!id)
+			continue;
+		++sampled;
+		TileType tt = Terrain::tile_hasoverlay(id) ? Terrain::tile_type(id) : Terrain::tile_base(id);
+		TileType bt = Terrain::tile_base(id);
+		float cx = vt.bnds.x + vt.bnds.w * 0.5f;
+		if (is_water(tt) || is_water(bt)) {
+			++water_n;
+			water_x += cx;
+		} else if (bt == TileType::desert) {
+			++desert_n;
+			desert_x += cx;
+		}
+	}
+	if (sampled == 0)
+		return;
+
+	unsigned tree_n = 0;
+	float tree_x = 0.0f;
+	for (const Entity &ent : gv.entities) {
+		if (!is_tree(ent.type) || is_stump(ent.type) || !ent.is_alive())
+			continue;
+		if (tile_fog((int)ent.x, (int)ent.y) == 0)
+			continue;
+		uint8_t h = gv.t.h_at((int)ent.x, (int)ent.y);
+		ImVec2 p = e->tilepos(ent.x, ent.y, left, top, h);
+		if (p.x >= -32.0f && p.x <= sw + 32.0f && p.y >= -32.0f && p.y <= sh + 32.0f) {
+			++tree_n;
+			tree_x += p.x;
+		}
+	}
+
+	float water_ratio = (float)water_n / (float)sampled;
+	float desert_ratio = (float)desert_n / (float)sampled;
+
+	if (water_ratio >= 0.14f) {
+		float pan = std::clamp(((water_x / std::max(1u, water_n)) / sw - 0.5f) * 0.85f, -0.45f, 0.45f);
+		float gain = std::clamp(0.28f + water_ratio * 0.32f, 0.28f, 0.52f);
+		e->sfx.play_sfx_spatial(SfxId::amb_water, gain, pan, 0);
+	} else if (tree_n >= 4) {
+		float pan = std::clamp(((tree_x / (float)tree_n) / sw - 0.5f) * 0.80f, -0.42f, 0.42f);
+		float gain = std::clamp(0.26f + std::min(20u, tree_n) * 0.011f, 0.26f, 0.48f);
+		e->sfx.play_sfx_spatial(SfxId::amb_forest, gain, pan, 0);
+	} else if (desert_ratio >= 0.45f) {
+		float pan = std::clamp(((desert_x / std::max(1u, desert_n)) / sw - 0.5f) * 0.70f, -0.35f, 0.35f);
+		float gain = std::clamp(0.24f + desert_ratio * 0.20f, 0.24f, 0.44f);
+		e->sfx.play_sfx_spatial(SfxId::amb_wind, gain, pan, 0);
+	}
 }
 
 void UICache::show_particles() {

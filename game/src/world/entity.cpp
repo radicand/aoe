@@ -18,9 +18,9 @@ static void combat_radius(const Entity &e, float &rx, float &ry) noexcept;
 static float weapon_range(EntityType t) noexcept;
 static float min_weapon_range(EntityType t) noexcept;
 
-EntityView::EntityView() : ref(invalid_ref), type(EntityType::town_center), playerid(0), x(0), y(0), angle(0), subimage(0), state(EntityState::alive), xflip(false), stats(entity_info.at((unsigned)type)), train_left(0), train_count(0), train_type(EntityType::villager), research_left(0), research_id(0), food_left(0), built(true), target_ref(invalid_ref) {}
+EntityView::EntityView() : ref(invalid_ref), type(EntityType::town_center), playerid(0), x(0), y(0), angle(0), subimage(0), state(EntityState::alive), xflip(false), stats(entity_info.at((unsigned)type)), train_left(0), train_count(0), train_type(EntityType::villager), research_left(0), research_id(0), food_left(0), built(true), target_ref(invalid_ref), attack_cd(0.0f), proj_tx(0.0f), proj_ty(0.0f) {}
 
-EntityView::EntityView(const Entity &e) : ref(e.ref), type(e.type), playerid(e.playerid), x(e.x), y(e.y), angle(e.angle), subimage(e.subimage), state(e.state), xflip(e.xflip), stats(e.stats), train_left(e.train_left), train_count(e.train_count), train_type(e.train_type), research_left(e.research_left), research_id(e.research_id), food_left(e.food_left), built(e.built), target_ref(e.target_ref) {}
+EntityView::EntityView(const Entity &e) : ref(e.ref), type(e.type), playerid(e.playerid), x(e.x), y(e.y), angle(e.angle), subimage(e.subimage), state(e.state), xflip(e.xflip), stats(e.stats), train_left(e.train_left), train_count(e.type == EntityType::trade_ship ? (((unsigned)e.trade_phase << 8) | (unsigned)e.trade_res) : e.train_count), train_type(e.train_type), research_left(e.research_left), research_id(e.research_id), food_left(e.type == EntityType::trade_ship ? e.trade_gold : e.food_left), built(e.built), target_ref(e.target_ref), attack_cd(e.attack_cd), proj_tx(e.proj_tx), proj_ty(e.proj_ty) {}
 
 Entity::Entity(IdPoolRef ref) : ref(ref), type(EntityType::town_center), playerid(0), x(0), y(0), angle(0), target_ref(invalid_ref), target_x(0), target_y(0), subimage(0), state(EntityState::alive), xflip(false), autotask(false), stats(entity_info.at((unsigned)type)), build_progress(0), food_left(0) {}
 
@@ -28,7 +28,7 @@ Entity::Entity(IdPoolRef ref, EntityType type, unsigned playerid, float x, float
 
 Entity::Entity(IdPoolRef ref, EntityType type, float x, float y, unsigned subimage) : ref(ref), type(type), playerid(0), x(x), y(y), angle(0), target_ref(invalid_ref), target_x(0), target_y(0), subimage(subimage), state(EntityState::alive), xflip(false), autotask(false), stats(entity_info.at((unsigned)type)), build_progress(0), food_left(is_fish(type) ? fish_base_food : 0) {}
 
-Entity::Entity(const EntityView &ev) : ref(ev.ref), type(ev.type), playerid(ev.playerid), x(ev.x), y(ev.y), angle(ev.angle), target_ref(ev.target_ref), target_x(0), target_y(0), subimage(ev.subimage), state(ev.state), xflip(ev.xflip), autotask(false), stats(ev.stats), build_progress(0), train_left(ev.train_left), train_count(ev.train_count), train_type(ev.train_type), research_left(ev.research_left), research_id(ev.research_id), food_left(ev.food_left), built(ev.built) {}
+Entity::Entity(const EntityView &ev) : ref(ev.ref), type(ev.type), playerid(ev.playerid), x(ev.x), y(ev.y), angle(ev.angle), target_ref(ev.target_ref), target_x(0), target_y(0), subimage(ev.subimage), state(ev.state), xflip(ev.xflip), autotask(false), stats(ev.stats), build_progress(0), attack_cd(ev.attack_cd), proj_tx(ev.proj_tx), proj_ty(ev.proj_ty), train_left(ev.train_left), train_count(ev.train_count), train_type(ev.train_type), research_left(ev.research_left), research_id(ev.research_id), food_left(ev.food_left), built(ev.built) {}
 
 bool Entity::die() noexcept {
 	if (!is_alive())
@@ -192,6 +192,11 @@ bool Entity::move(WorldView &wv) noexcept {
 		if (state != EntityState::build_follow && target_ref != invalid_ref) {
 			Entity *arrived = wv.try_get(target_ref);
 			if (arrived && !in_range(*arrived)) {
+				if (is_boat(type) && !is_boat(arrived->type)) {
+					// Reached closest shoreline water tile but target is still out of range inland; drop unreachable target.
+					target_ref = invalid_ref;
+					return set_state(EntityState::alive);
+				}
 				// Target moved or find_free_spot pushed us out of gather range; reset target_x/y so attack() picks a fresh stand.
 				target_x = arrived->x;
 				target_y = arrived->y;
@@ -417,7 +422,8 @@ bool Entity::attack(WorldView &wv) noexcept {
 			gy = std::clamp(y, y0, y0 + span);
 		}
 		float dx = gx - target_x, dy = gy - target_y;
-		bool target_moved = !aoe::is_building(t->type) && dx * dx + dy * dy > 1.f;
+		float move_thresh = is_boat(type) ? 1.8f : 1.0f;
+		bool target_moved = !aoe::is_building(t->type) && dx * dx + dy * dy > move_thresh * move_thresh;
 		if (path.empty() || target_moved) {
 			target_x = gx;
 			target_y = gy;
@@ -595,7 +601,9 @@ bool Entity::hit(WorldView &wv, Entity &aggressor) noexcept {
 	// TODO do we need to recompute target_ref?
 
 	// if we don't have a target ourselves, make this our target or if we are collecting resources and get attack by something else
-	if (target_ref == invalid_ref || (is_worker(type) && !is_resource(aggressor.type)))
+	if (target_ref == invalid_ref
+		|| (is_worker(type) && !is_resource(aggressor.type))
+		|| (state == EntityState::attack_follow && (in_range(aggressor) || (is_boat(type) && is_boat(aggressor.type)))))
 		task_attack(aggressor);
 
 	return true;
@@ -772,6 +780,8 @@ const EntityImgInfo &Entity::img_info() const {
 }
 
 std::optional<SfxId> Entity::sfxtick() noexcept {
+	if (state == EntityState::build)
+		return SfxId::worker_build;
 	if (state != EntityState::attack)
 		return std::nullopt;
 	switch (type) {
@@ -785,8 +795,12 @@ std::optional<SfxId> Entity::sfxtick() noexcept {
 	case EntityType::worker_stone:
 		return SfxId::worker_miner_attack;
 	case EntityType::worker_berries:
-	case EntityType::worker_fish:
 		return SfxId::worker_berries_attack;
+	case EntityType::worker_fish:
+	case EntityType::fishing_ship:
+		return SfxId::worker_fish;
+	case EntityType::worker_hunt:
+		return SfxId::worker_hunt;
 	case EntityType::axeman:
 	case EntityType::short_swordsman:
 	case EntityType::broad_swordsman:
@@ -815,13 +829,16 @@ std::optional<SfxId> Entity::sfxtick() noexcept {
 		return SfxId::cavalry_attack_random;
 	case EntityType::war_elephant:
 	case EntityType::armored_elephant:
+	case EntityType::wild_elephant:
 		return SfxId::elephant_attack;
 	case EntityType::ballista:
 	case EntityType::helepolis:
+	case EntityType::ballista_tower:
+		return SfxId::ballista_attack;
 	case EntityType::stone_thrower:
 	case EntityType::catapult:
 	case EntityType::heavy_catapult:
-		return SfxId::siege_attack_random;
+		return SfxId::catapult_attack;
 	case EntityType::scout_ship:
 	case EntityType::war_galley:
 	case EntityType::trireme:
@@ -831,10 +848,12 @@ std::optional<SfxId> Entity::sfxtick() noexcept {
 	case EntityType::sentry_tower:
 	case EntityType::guard_tower:
 		return SfxId::archer_attack_random;
-	case EntityType::ballista_tower:
-		return SfxId::siege_attack_random;
 	case EntityType::priest:
 		return SfxId::priest_attack_random;
+	case EntityType::lion:
+		return SfxId::lion_attack;
+	case EntityType::alligator:
+		return SfxId::gator_attack;
 	default:
 		return std::nullopt;
 	}
@@ -937,6 +956,7 @@ static float attack_reload_ticks(EntityType t) noexcept {
 	case EntityType::sentry_tower:
 	case EntityType::guard_tower:
 	case EntityType::ballista_tower: return 30.0f;  // 1.5s at 20 TPS
+	case EntityType::fire_galley:    return 24.0f;  // 1.2s at 20 TPS
 	case EntityType::priest:         return 30.0f;
 	default:                         return 24.0f;  // 1.2s melee swing
 	}
@@ -1024,10 +1044,15 @@ bool Entity::imgtick(unsigned n) noexcept {
 			mult = 15;
 			subimage = fmodf(subimage + n * 0.5f, mult) + face * mult;
 			break;
-		case EntityState::build:
+		case EntityState::build: {
 			mult = 16;
-			subimage = fmodf(subimage + n * 0.5f, mult) + face * mult;
+			float prev = fmodf(subimage, (float)mult);
+			float next = prev + n * 0.5f;
+			if (n > 0 && ((prev < 8.0f && next >= 8.0f) || next >= (float)mult + 8.0f))
+				more = false;
+			subimage = fmodf(next, (float)mult) + face * mult;
 			break;
+		}
 		}
 	} else if (is_building() && is_alive()) {
 		if (is_tower(type) && state == EntityState::attack) {
@@ -1036,6 +1061,8 @@ bool Entity::imgtick(unsigned n) noexcept {
 			float next = fmodf(subimage, reload) + (float)n;
 			bool fired = n > 0 && next >= reload;
 			subimage = fired ? fmodf(next, reload) : next;
+			if (fired)
+				attack_cd = reload;
 			more = !fired;
 		} else {
 			mult = 20;

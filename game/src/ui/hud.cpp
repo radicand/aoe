@@ -331,6 +331,24 @@ void UICache::play_sfx(SfxId id, int loops) {
 	e->sfx.play_sfx(id, loops);
 }
 
+void UICache::play_world_sfx(SfxId id, float wx, float wy, unsigned owner_pid) {
+	if (owner_pid != e->cv.playerindex && tile_fog((int)wx, (int)wy) < 2)
+		return;
+	float tw = (float)std::max(32, e->tw);
+	float th = (float)std::max(16, e->th);
+	float px = (tw * 0.5f) * (wx + wy);
+	float py = (th * 0.5f) * (wx - wy);
+	float dx = (px - e->cam_x) / 640.0f;
+	float dy = (py - e->cam_y) / 440.0f;
+	float dist = std::sqrt(dx * dx + dy * dy);
+	if (dist > 2.5f)
+		return;
+	float gain = dist <= 0.85f ? 1.0f : (1.0f - (dist - 0.85f) / 1.65f);
+	gain *= gain;
+	float pan = std::clamp(dx * 0.55f, -0.65f, 0.65f);
+	e->sfx.play_sfx_spatial(id, gain, pan, 0);
+}
+
 void UICache::idle_game() {
 	ZoneScoped;
 
@@ -358,13 +376,30 @@ void UICache::idle_game() {
 		cam_started = false;
 		gameover_dismissed = false;
 		last_age = 0;
+		std::memset(last_techs, 0, sizeof last_techs);
 	}
 
 	if (e->cv.playerindex < e->gv.players.size()) {
-		unsigned cur_age = e->gv.players[e->cv.playerindex].age;
-		if (last_age > 0 && cur_age > last_age)
-			play_sfx(SfxId::gameover_victory);
+		const PlayerView &pv = e->gv.players[e->cv.playerindex];
+		unsigned cur_age = pv.age;
+		bool aged_up = last_age > 0 && cur_age > last_age;
+		if (aged_up)
+			play_sfx(SfxId::age_advance);
+
+		if (last_age > 0 && !aged_up) {
+			bool new_tech = false;
+			for (int w = 0; w < 4; ++w) {
+				uint32_t added = pv.techs[w] & ~last_techs[w];
+				if (w == 3)
+					added &= ~((1u << (101 - 96)) | (1u << (102 - 96)) | (1u << (103 - 96)));
+				if (added)
+					new_tech = true;
+			}
+			if (new_tech)
+				play_sfx(SfxId::research_complete);
+		}
 		last_age = cur_age;
+		std::memcpy(last_techs, pv.techs, sizeof last_techs);
 	}
 
 	if (!cam_started) {
@@ -384,6 +419,13 @@ void UICache::idle_game() {
 			continue;
 
 		const Entity &ent = *it;
+		if (ent.type == EntityType::wonder) {
+			play_sfx(SfxId::wonder_started);
+			const char *pname = ent.playerid < e->gv.players.size() ? e->gv.players[ent.playerid].init.name.c_str() : "A player";
+			char wmsg[96];
+			snprintf(wmsg, sizeof wmsg, "%s has started building a Wonder!", pname);
+			show_notice(wmsg);
+		}
 		if (ent.playerid != e->cv.playerindex)
 			continue;
 		if (!pending_builders.empty() && ent.type == pending_place_type
@@ -403,20 +445,84 @@ void UICache::idle_game() {
 
 	spawned.clear();
 
+	auto &completed = e->gv.buildings_completed;
+	for (const EntityView &bv : completed) {
+		if (bv.type == EntityType::wonder) {
+			play_sfx(SfxId::wonder_completed);
+			const char *pname = bv.playerid < e->gv.players.size() ? e->gv.players[bv.playerid].init.name.c_str() : "A player";
+			char wmsg[112];
+			snprintf(wmsg, sizeof wmsg, "%s has completed a Wonder! 2000 years to victory.", pname);
+			show_notice(wmsg);
+		} else if (bv.playerid == e->cv.playerindex && bv.type != EntityType::farm && !is_wall(bv.type)) {
+			play_world_sfx(SfxId::building_complete, bv.x, bv.y, bv.playerid);
+		}
+	}
+	completed.clear();
+
+	auto &converted = e->gv.entities_converted;
+	for (const ConversionEvent &cv : converted) {
+		if (cv.old_pid == e->cv.playerindex || cv.new_pid == e->cv.playerindex)
+			play_sfx(SfxId::conversion_done);
+		else
+			play_world_sfx(SfxId::conversion_done, cv.x, cv.y, cv.new_pid);
+	}
+	converted.clear();
+
 	auto &killed = e->gv.entities_killed;
 
 	for (const EntityView &ev : killed) {
-		if (ev.playerid != e->cv.playerindex)
-			continue;
-		// TODO filter if out of camera range
-		if (is_building(ev.type)) {
-			play_sfx(SfxId::bld_die_random);
+		if (ev.type == EntityType::farm) {
+			if (ev.playerid == e->cv.playerindex)
+				play_sfx(SfxId::farm_expired);
 			continue;
 		}
-
+		if (ev.type == EntityType::wonder) {
+			play_sfx(SfxId::wonder_destroyed);
+			const char *pname = ev.playerid < e->gv.players.size() ? e->gv.players[ev.playerid].init.name.c_str() : "A player";
+			char wmsg[96];
+			snprintf(wmsg, sizeof wmsg, "%s's Wonder has been destroyed!", pname);
+			show_notice(wmsg);
+			continue;
+		}
+		if (is_building(ev.type)) {
+			play_world_sfx(SfxId::bld_die_random, ev.x, ev.y, ev.playerid);
+			continue;
+		}
+		if (is_boat(ev.type)) {
+			play_world_sfx(SfxId::ship_die, ev.x, ev.y, ev.playerid);
+			continue;
+		}
+		if (is_fauna(ev.type)) {
+			play_world_sfx(ev.type == EntityType::wild_elephant ? SfxId::elephant_die : SfxId::animal_die, ev.x, ev.y, ev.playerid);
+			continue;
+		}
 		switch (ev.type) {
+		case EntityType::ballista:
+		case EntityType::helepolis:
+		case EntityType::stone_thrower:
+		case EntityType::catapult:
+		case EntityType::heavy_catapult:
+			play_world_sfx(SfxId::siege_die, ev.x, ev.y, ev.playerid);
+			break;
+		case EntityType::war_elephant:
+		case EntityType::armored_elephant:
+		case EntityType::elephant_archer:
+			play_world_sfx(SfxId::elephant_die, ev.x, ev.y, ev.playerid);
+			break;
+		case EntityType::scout:
+		case EntityType::cavalry:
+		case EntityType::heavy_cavalry:
+		case EntityType::cataphract:
+		case EntityType::camel_rider:
+		case EntityType::chariot:
+		case EntityType::scythe_chariot:
+		case EntityType::chariot_archer:
+		case EntityType::horse_archer:
+		case EntityType::heavy_horse_archer:
+			play_world_sfx(SfxId::cavalry_die, ev.x, ev.y, ev.playerid);
+			break;
 		default:
-			play_sfx(SfxId::villager_die_random);
+			play_world_sfx(SfxId::villager_die_random, ev.x, ev.y, ev.playerid);
 			break;
 		}
 	}
@@ -753,29 +859,61 @@ void UICache::show_idle_villager_badge() {
 		if (ent.is_alive() && ent.playerid == me && is_worker(ent.type) && ent.state == EntityState::alive)
 			idle_count++;
 	}
-	if (!idle_count)
-		return;
+	float wonder_y = vp->WorkPos.y + 30.0f * scale;
+	if (idle_count) {
+		char lbl[48];
+		snprintf(lbl, sizeof lbl, "Idle Villagers: %u", idle_count);
+		ImVec2 tsz = ImGui::CalcTextSize(lbl);
+		float pad_x = 10.0f * scale, pad_y = 5.0f * scale;
+		float bw = tsz.x + pad_x * 2.0f;
+		float bh = tsz.y + pad_y * 2.0f;
+		float bx = vp->WorkPos.x + vp->WorkSize.x - bw - 12.0f * scale;
+		float by = wonder_y;
+		wonder_y = by + bh + 6.0f * scale;
+		bool hov = mouse_over(bx, by, bw, bh);
 
-	char lbl[48];
-	snprintf(lbl, sizeof lbl, "Idle Villagers: %u", idle_count);
-	ImVec2 tsz = ImGui::CalcTextSize(lbl);
-	float pad_x = 10.0f * scale, pad_y = 5.0f * scale;
-	float bw = tsz.x + pad_x * 2.0f;
-	float bh = tsz.y + pad_y * 2.0f;
-	float bx = vp->WorkPos.x + vp->WorkSize.x - bw - 12.0f * scale;
-	float by = vp->WorkPos.y + 30.0f * scale;
-	bool hov = mouse_over(bx, by, bw, bh);
+		bkg->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), hov ? IM_COL32(58, 42, 18, 225) : IM_COL32(22, 18, 12, 195), 4.0f);
+		bkg->AddRect(ImVec2(bx, by), ImVec2(bx + bw, by + bh), hov ? IM_COL32(255, 212, 92, 245) : IM_COL32(215, 178, 86, 200), 4.0f, 0, 1.5f);
+		bkg->AddText(ImVec2(bx + pad_x + 1, by + pad_y + 1), IM_COL32(0, 0, 0, 220), lbl);
+		bkg->AddText(ImVec2(bx + pad_x, by + pad_y), IM_COL32(255, 228, 130, 255), lbl);
 
-	bkg->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), hov ? IM_COL32(58, 42, 18, 225) : IM_COL32(22, 18, 12, 195), 4.0f);
-	bkg->AddRect(ImVec2(bx, by), ImVec2(bx + bw, by + bh), hov ? IM_COL32(255, 212, 92, 245) : IM_COL32(215, 178, 86, 200), 4.0f, 0, 1.5f);
-	bkg->AddText(ImVec2(bx + pad_x + 1, by + pad_y + 1), IM_COL32(0, 0, 0, 220), lbl);
-	bkg->AddText(ImVec2(bx + pad_x, by + pad_y), IM_COL32(255, 228, 130, 255), lbl);
+		if (hov) {
+			help_line = "Click (or press '.') to select next idle villager";
+			if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+				if (find_idle_villager(me))
+					play_sfx(SfxId::villager_random);
+			}
+		}
+	}
 
-	if (hov) {
-		help_line = "Click (or press '.') to select next idle villager";
-		if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-			if (find_idle_villager(me))
-				play_sfx(SfxId::villager_random);
+	// Wonder Victory countdown banner(s) for any completed Wonder on the map.
+	const unsigned my_team = me < e->gv.players.size() ? e->gv.players[me].init.team : 0u;
+	for (const Entity &ent : e->gv.entities) {
+		if (!ent.is_alive() || !ent.built || ent.type != EntityType::wonder || ent.food_left == 0)
+			continue;
+		const char *pname = ent.playerid < e->gv.players.size() ? e->gv.players[ent.playerid].init.name.c_str() : "Player";
+		const bool friendly = ent.playerid < e->gv.players.size() && e->gv.players[ent.playerid].init.team == my_team;
+		char wlbl[96];
+		snprintf(wlbl, sizeof wlbl, "%s Wonder: %u years", pname, ent.food_left);
+		ImVec2 wsz = ImGui::CalcTextSize(wlbl);
+		float pad_x = 10.0f * scale, pad_y = 5.0f * scale;
+		float bw = wsz.x + pad_x * 2.0f;
+		float bh = wsz.y + pad_y * 2.0f;
+		float bx = vp->WorkPos.x + vp->WorkSize.x - bw - 12.0f * scale;
+		float by = wonder_y;
+		wonder_y = by + bh + 6.0f * scale;
+		bool hov = mouse_over(bx, by, bw, bh);
+		ImU32 bg = friendly ? IM_COL32(28, 36, 18, 215) : IM_COL32(48, 16, 14, 215);
+		ImU32 bd = friendly ? IM_COL32(235, 198, 72, 235) : IM_COL32(235, 86, 68, 235);
+		ImU32 fg = friendly ? IM_COL32(255, 234, 140, 255) : IM_COL32(255, 178, 158, 255);
+		bkg->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), bg, 4.0f);
+		bkg->AddRect(ImVec2(bx, by), ImVec2(bx + bw, by + bh), bd, 4.0f, 0, 1.8f);
+		bkg->AddText(ImVec2(bx + pad_x + 1, by + pad_y + 1), IM_COL32(0, 0, 0, 220), wlbl);
+		bkg->AddText(ImVec2(bx + pad_x, by + pad_y), fg, wlbl);
+		if (hov) {
+			help_line = "Click to center camera on Wonder";
+			if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+				focus_camera(ent);
 		}
 	}
 }
@@ -922,12 +1060,61 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 			snprintf(buf, sizeof buf, "Wood: %u/%u", left, max_r);
 			draw_work_bar(box_bar_x, res_bar_y, box_bar_w, box_bar_h, rpct, IM_COL32(96, 164, 72, 255), buf);
 		}
+	} else if (ent->type == EntityType::wonder && ent->built && ent->food_left > 0) {
+		float wpct = std::clamp(1.0f - (float)ent->food_left / 2000.0f, 0.0f, 1.0f);
+		snprintf(buf, sizeof buf, "Victory: %u yrs", ent->food_left);
+		draw_work_bar(box_bar_x, box_bar_y, box_bar_w, box_bar_h, wpct, IM_COL32(232, 188, 48, 255), buf);
 	} else if (ent->type == EntityType::fishing_ship && ent->state == EntityState::attack) {
 		draw_work_bar(box_bar_x, box_bar_y, box_bar_w, box_bar_h, 1.0f, IM_COL32(56, 152, 208, 255), "Fishing");
+	} else if (ent->type == EntityType::trade_ship) {
+		unsigned tphase = (ent->train_count >> 8) & 0xffu;
+		unsigned tres = ent->train_count & 0xffu;
+		static const char *res_names[3] = { "Wood", "Food", "Stone" };
+		const char *rname = tres < 3 ? res_names[tres] : "Wood";
+		if (tphase == 2 && ent->food_left > 0) {
+			snprintf(buf, sizeof buf, "Cargo: %u Gold", ent->food_left);
+			draw_work_bar(box_bar_x, box_bar_y, box_bar_w, box_bar_h, 1.0f, IM_COL32(224, 184, 48, 255), buf);
+		} else if (tphase == 1) {
+			snprintf(buf, sizeof buf, "Trading %s", rname);
+			draw_work_bar(box_bar_x, box_bar_y, box_bar_w, box_bar_h, 0.5f, IM_COL32(72, 168, 212, 255), buf);
+		} else {
+			snprintf(buf, sizeof buf, "Goods: %s", rname);
+			draw_work_bar(box_bar_x, box_bar_y, box_bar_w, box_bar_h, 0.0f, IM_COL32(120, 120, 120, 255), buf);
+		}
 	}
 
 	if (e->cv.playerindex != ent->playerid)
 		return;
+
+	if (ent->type == EntityType::trade_ship) {
+		BackgroundColors col = a.bkg_cols.at(io::DrsId::bkg_editor_menu);
+		unsigned cur_res = ent->train_count & 0xffu;
+		static const char *labels[3] = { "Trade Wood", "Trade Food", "Trade Stone" };
+		static const char *helps[3] = {
+			"Trade 20 Wood at a foreign Dock for Gold (right-click another player's Dock)",
+			"Trade 20 Food at a foreign Dock for Gold (right-click another player's Dock)",
+			"Trade 20 Stone at a foreign Dock for Gold (right-click another player's Dock)"
+		};
+		float bx0 = menubar_left + 144 * scale;
+		float by0 = top + 16 * scale;
+		float bw = 96 * scale, bh = 32 * scale, gap = 8 * scale;
+		for (unsigned r = 0; r < 3; ++r) {
+			float bx = bx0 + r * (bw + gap);
+			if (frame_btn(col, labels[r], bx, by0, bw, bh, 1)) {
+				play_sfx(SfxId::hud_click);
+				for (IdPoolRef sref : selected) {
+					if (Entity *se = e->gv.try_get(sref); se && se->type == EntityType::trade_ship && se->playerid == ent->playerid)
+						e->client->entity_research(se->ref, r);
+				}
+			}
+			if (cur_res == r)
+				bkg->AddRect(ImVec2(bx, by0), ImVec2(bx + bw, by0 + bh), IM_COL32(248, 206, 72, 255), 0.0f, 0, 2.0f);
+			hud_buttons.push_back({labels[r], bx, by0, bw, bh, true, false});
+			if (mouse_over(bx, by0, bw, bh))
+				help_line = helps[r];
+		}
+		return;
+	}
 	
 	if (is_building(info.type)) {
 		if (!ent->built) {

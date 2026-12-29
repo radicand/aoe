@@ -56,6 +56,8 @@ public:
 	unsigned food_left = 0;
 	bool built = true;
 	IdPoolRef target_ref = invalid_ref;
+	float attack_cd = 0.0f;
+	float proj_tx = 0.0f, proj_ty = 0.0f;
 	
 	EntityView();
 	EntityView(const Entity&);
@@ -98,6 +100,7 @@ public:
 	EntityStats stats;
 	float build_progress;
 	float attack_cd = 0.0f;
+	float proj_tx = 0.0f, proj_ty = 0.0f;
 	unsigned train_left = 0;
 	unsigned train_count = 0;
 	EntityType train_type = EntityType::villager;
@@ -105,6 +108,11 @@ public:
 	unsigned research_id = 0;
 	unsigned food_left = 0;
 	bool built = true;
+	IdPoolRef trade_dock = invalid_ref;
+	IdPoolRef home_dock = invalid_ref;
+	uint8_t trade_phase = 0; // 0=idle, 1=to foreign dock, 2=returning home with gold
+	uint8_t trade_res = 0;   // 0=wood, 1=food, 2=stone
+	uint16_t trade_gold = 0;
 	std::vector<std::pair<int, int>> path;
 	size_t path_i = 0;
 	float path_gx = 0, path_gy = 0;

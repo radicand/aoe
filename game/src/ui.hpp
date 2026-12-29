@@ -265,6 +265,7 @@ class UICache final {
 	int build_menu;
 	int placing;
 	unsigned last_age = 0;
+	uint32_t last_techs[4] = {};
 	std::vector<IdPoolRef> pending_builders;
 	EntityType pending_place_type = EntityType::max;
 	int pending_place_tx = 0, pending_place_ty = 0;
@@ -291,6 +292,8 @@ public:
 private:
 	std::vector<HudButton> hud_buttons;
 	std::vector<TargetFlash> target_flashes;
+	std::set<IdPoolRef> boulder_landed_refs;
+	double next_ambience_time = 0.0;
 public:
 	HudState state;
 	const std::string &help() const { return help_line; }
@@ -356,6 +359,7 @@ public:
 	void show_debug(bool &open);
 private:
 	void play_sfx(SfxId id, int loops=0);
+	void play_world_sfx(SfxId id, float wx, float wy, unsigned owner_pid);
 	void draw_tile(uint8_t id, uint8_t h, int x, int y, const ImVec2 &size, ImU32 col);
 	void show_terrain();
 	/** Show user selected entities. */
@@ -366,6 +370,7 @@ private:
 	void show_building_progress();
 	void show_particles();
 	void show_placement();
+	void tick_ambience();
 	bool pick_tile(float mx, float my, int &tx, int &ty);
 
 	void load_entities();

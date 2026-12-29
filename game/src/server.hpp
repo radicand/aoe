@@ -107,6 +107,17 @@ public:
 class IServer;
 class Server;
 
+struct PendingProjectile {
+	IdPoolRef shooter_ref;
+	EntityType shooter_type;
+	unsigned shooter_pid;
+	unsigned attack_unit;
+	unsigned attack_bld;
+	IdPoolRef target_ref;
+	float tx, ty;
+	unsigned ticks_left;
+};
+
 class World final {
 	std::mutex m, m_events;
 	Terrain t;
@@ -114,6 +125,7 @@ class World final {
 	std::vector<uint8_t> unit_tiles;
 	std::vector<IdPoolRef> alive_units;
 	std::set<IdPoolRef> dirty_entities, spawned_entities, died_entities, killed_entities;
+	std::vector<PendingProjectile> pending_projectiles;
 	IdPool<Particle> particles;
 	std::set<IdPoolRef> spawned_particles;
 	std::vector<Player> players;

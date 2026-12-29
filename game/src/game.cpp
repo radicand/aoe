@@ -10,11 +10,50 @@ namespace aoe {
 
 std::map<EntityType, SfxId> spawn_sfx{
 	{EntityType::villager, SfxId::villager_spawn},
-	{EntityType::melee1, SfxId::melee_spawn} };
+	{EntityType::melee1, SfxId::melee_spawn},
+	{EntityType::axeman, SfxId::melee_spawn},
+	{EntityType::short_swordsman, SfxId::melee_spawn},
+	{EntityType::broad_swordsman, SfxId::melee_spawn},
+	{EntityType::long_swordsman, SfxId::melee_spawn},
+	{EntityType::legion, SfxId::melee_spawn},
+	{EntityType::hoplite, SfxId::melee_spawn},
+	{EntityType::phalanx, SfxId::melee_spawn},
+	{EntityType::centurion, SfxId::melee_spawn},
+	{EntityType::slinger, SfxId::archer_spawn},
+	{EntityType::bowman, SfxId::archer_spawn},
+	{EntityType::improved_bowman, SfxId::archer_spawn},
+	{EntityType::composite_bowman, SfxId::archer_spawn},
+	{EntityType::scout, SfxId::cavalry_spawn},
+	{EntityType::cavalry, SfxId::cavalry_spawn},
+	{EntityType::heavy_cavalry, SfxId::cavalry_spawn},
+	{EntityType::cataphract, SfxId::cavalry_spawn},
+	{EntityType::camel_rider, SfxId::cavalry_spawn},
+	{EntityType::chariot, SfxId::cavalry_spawn},
+	{EntityType::scythe_chariot, SfxId::cavalry_spawn},
+	{EntityType::chariot_archer, SfxId::cavalry_spawn},
+	{EntityType::horse_archer, SfxId::cavalry_spawn},
+	{EntityType::heavy_horse_archer, SfxId::cavalry_spawn},
+	{EntityType::war_elephant, SfxId::elephant_spawn},
+	{EntityType::armored_elephant, SfxId::elephant_spawn},
+	{EntityType::elephant_archer, SfxId::elephant_spawn},
+	{EntityType::ballista, SfxId::siege_spawn},
+	{EntityType::helepolis, SfxId::siege_spawn},
+	{EntityType::stone_thrower, SfxId::siege_spawn},
+	{EntityType::catapult, SfxId::siege_spawn},
+	{EntityType::heavy_catapult, SfxId::siege_spawn},
+	{EntityType::priest, SfxId::priest_spawn},
+	{EntityType::fishing_ship, SfxId::ship_spawn},
+	{EntityType::trade_ship, SfxId::ship_spawn},
+	{EntityType::transport_ship, SfxId::ship_spawn},
+	{EntityType::scout_ship, SfxId::ship_spawn},
+	{EntityType::war_galley, SfxId::ship_spawn},
+	{EntityType::trireme, SfxId::ship_spawn},
+	{EntityType::fire_galley, SfxId::ship_spawn},
+};
 
 Game::Game()
 	: m(), t(), players(), entities(), active_refs(), dirty_refs(), killed_refs()
-	, entities_full_sync(true), entities_spawned(), entities_killed()
+	, entities_full_sync(true), entities_spawned(), entities_killed(), buildings_completed(), entities_converted()
 	, particles(), particles_spawned()
 	, modflags((unsigned)-1), ticks(0), team_won(0), local_player(0), running(false) {}
 
@@ -28,6 +67,8 @@ void Game::resize(const ScenarioSettings &scn) {
 	entities_full_sync = true;
 	entities_spawned.clear();
 	entities_killed.clear();
+	buildings_completed.clear();
+	entities_converted.clear();
 
 	particles.clear();
 	particles_spawned.clear();
@@ -90,11 +131,28 @@ void Game::imgtick(unsigned n) {
 			dirty_refs.emplace(ent.ref);
 			modflags |= (unsigned)GameMod::entities;
 		}
-		if (!done && ent.playerid == lp) {
+		if (!done) {
 			std::optional<SfxId> sfx(ent.sfxtick());
-			if (sfx.has_value()) {
+			bool warn_convert = false;
+			if (ent.state == EntityState::attack && ent.target_ref != invalid_ref) {
+				auto tit = entities.find(ent.target_ref);
+				if (tit != entities.end()) {
+					if (is_worker(ent.type)) {
+						if (tit->type == EntityType::farm)
+							sfx = SfxId::worker_farm;
+						else if (is_huntable(tit->type) && tit->state == EntityState::decaying)
+							sfx = SfxId::worker_berries_attack;
+					} else if (ent.type == EntityType::priest && ent.playerid != lp && tit->playerid == lp) {
+						warn_convert = true;
+					}
+				}
+			}
+			if (sfx.has_value() || warn_convert) {
 				EngineView ev;
-				ev.play_sfx(sfx.value());
+				if (sfx.has_value())
+					ev.play_world_sfx(sfx.value(), ent.x, ent.y, ent.playerid);
+				if (warn_convert)
+					ev.play_sfx(SfxId::conversion_warn);
 			}
 		}
 		++it;
@@ -253,6 +311,15 @@ void Game::entity_update_locked(const EntityView &ev) {
 			statechange = true;
 		}
 
+		if (is_building(ev.type) && !it->built && ev.built && ev.state == EntityState::alive)
+			buildings_completed.emplace_back(v);
+
+		if (!is_building(ev.type) && !is_resource(ev.type)
+			&& it->is_alive() && ev.state != EntityState::dying && ev.state != EntityState::decaying
+			&& it->playerid != ev.playerid && it->playerid != Player::gaia && ev.playerid != Player::gaia) {
+			entities_converted.push_back({ev.x, ev.y, it->playerid, ev.playerid});
+		}
+
 		entities.erase(it);
 	}
 
@@ -271,13 +338,15 @@ void Game::entity_update_locked(const EntityView &ev) {
 	Entity &ent = const_cast<Entity&>(*p.first);
 	if (keep_anim) {
 		ent.subimage = prev_sub;
-		ent.attack_cd = prev_cd;
 		ent.xflip = prev_flip;
 	} else {
-		ent.attack_cd = prev_cd;
 		// if the entity's state changed, its subimage is zero, which is usually wrong. force recomputing fixes that
 		ent.imgtick(0);
 	}
+	// Always sync authoritative server attack cooldown & projectile target so visual projectiles land on the exact damage tick.
+	ent.attack_cd = v.attack_cd;
+	ent.proj_tx = v.proj_tx;
+	ent.proj_ty = v.proj_ty;
 
 	if (!is_resource(v.type))
 		active_refs.emplace(v.ref);
@@ -320,7 +389,7 @@ bool Game::entity_kill(IdPoolRef ref) {
 }
 
 GameView::GameView()
-	: t(), entities(), entities_spawned(), entities_killed()
+	: t(), entities(), entities_spawned(), entities_killed(), buildings_completed(), entities_converted()
 	, particles(), particles_spawned()
 	, players(), players_died(), ticks(0) {}
 
@@ -376,12 +445,16 @@ bool GameView::try_read(Game &g, bool reset) {
 		}
 		entities_spawned = g.entities_spawned;
 		entities_killed = g.entities_killed;
+		buildings_completed = g.buildings_completed;
+		entities_converted = g.entities_converted;
 
 		if (reset) {
 			g.killed_refs.clear();
 			g.dirty_refs.clear();
 			g.entities_spawned.clear();
 			g.entities_killed.clear();
+			g.buildings_completed.clear();
+			g.entities_converted.clear();
 		}
 	}
 

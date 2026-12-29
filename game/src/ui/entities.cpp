@@ -93,6 +93,8 @@ void UICache::load_entities() {
 			entities_deceased.emplace_back(ent.ref, tcp.ref, x0, y0, tcp.bnds.w, tcp.bnds.h, tcp.s0, tcp.t0, tcp.s1, tcp.t1, tpos.y + 0.1f, ent.xflip);
 		} else if (ent.state != EntityState::decaying) {
 			continue;
+		} else if (is_boat(ent.type)) {
+			continue;
 		} else if (is_resource(ent.type)) {
 			if (!ent.is_alive() && !is_stump(ent.type))
 				continue;
@@ -193,6 +195,7 @@ void UICache::load_entities() {
 			}
 
 			float z = tpos.y;
+			float zg = z_ground + tpos.y;
 			for (const BldLayer &layer : building_layers(ent.type, civ, age, seconds, facet, a.native_pack)) {
 				const ImageSet &set = a.anim_at((io::DrsId)layer.slp);
 				unsigned frame = 0;
@@ -202,8 +205,10 @@ void UICache::load_entities() {
 					else
 						frame = std::min(layer.frame, set.count() - 1u);
 				}
-				add(ent, set.try_at(ent.playerid, frame), tpos.x + layer.dx, tpos.y + layer.dy, layer.ground ? z_ground + tpos.y : z);
-				if (!layer.ground)
+				add(ent, set.try_at(ent.playerid, frame), tpos.x + layer.dx, tpos.y + layer.dy, layer.ground ? zg : z);
+				if (layer.ground)
+					zg += 0.01f;
+				else
 					z += 0.01f;
 			}
 
@@ -236,6 +241,8 @@ void UICache::load_entities() {
 					entities.emplace_back(ent.ref, fimg.ref, x0, y0, fimg.bnds.w, fimg.bnds.h, fimg.s0, fimg.t0, fimg.s1, fimg.t1, z + 0.1f, false);
 				}
 			}
+		} else if (is_boat(ent.type)) {
+			continue;
 		} else if (is_resource(ent.type)) {
 			if (!ent.is_alive() && !is_stump(ent.type))
 				continue;
@@ -552,10 +559,12 @@ void UICache::load_entities() {
 void UICache::show_projectiles() {
 	if (!bkg)
 		return;
+	if (e->gv.entities.empty())
+		boulder_landed_refs.clear();
 	const unsigned me = e->cv.playerindex;
 
 	auto proj_kind = [](EntityType t) -> int {
-		// 1 = arrow, 2 = bolt, 3 = stone/catapult boulder, 0 = none
+		// 1 = arrow, 2 = bolt, 3 = stone/catapult boulder, 4 = Greek fire, 0 = none
 		switch (t) {
 		case EntityType::stone_thrower:
 		case EntityType::catapult:
@@ -565,6 +574,8 @@ void UICache::show_projectiles() {
 		case EntityType::helepolis:
 		case EntityType::ballista_tower:
 			return 2;
+		case EntityType::fire_galley:
+			return 4;
 		case EntityType::slinger:
 		case EntityType::bowman:
 		case EntityType::improved_bowman:
@@ -576,7 +587,6 @@ void UICache::show_projectiles() {
 		case EntityType::scout_ship:
 		case EntityType::war_galley:
 		case EntityType::trireme:
-		case EntityType::fire_galley:
 		case EntityType::watch_tower:
 		case EntityType::sentry_tower:
 		case EntityType::guard_tower:
@@ -586,10 +596,18 @@ void UICache::show_projectiles() {
 		}
 	};
 
+	auto proj_reload = [](EntityType t, int kind) -> float {
+		if (kind == 3) return 100.0f;
+		if (kind == 2 && !is_tower(t)) return 60.0f;
+		if (kind == 4 || t == EntityType::slinger) return 24.0f;
+		if (t >= EntityType::bowman && t <= EntityType::elephant_archer) return 28.0f;
+		return 30.0f;
+	};
+
 	for (const Entity &ent : e->gv.entities) {
 		if (!ent.is_alive())
 			continue;
-		if (ent.state != EntityState::attack && !(ent.attack_cd > 0.0f && !is_tower(ent.type)))
+		if (ent.state != EntityState::attack && ent.attack_cd <= 0.0f)
 			continue;
 		if (is_building(ent.type) && !ent.built)
 			continue;
@@ -600,26 +618,34 @@ void UICache::show_projectiles() {
 		if (fog_v == 0 || (fog_v == 1 && ent.playerid != me && !is_building(ent.type)))
 			continue;
 
-		float reload = kind == 3 ? 100.0f : (kind == 2 && !is_tower(ent.type) ? 60.0f : 30.0f);
-		float flight = kind == 3 ? 24.0f : (kind == 2 ? 14.0f : 12.0f);
+		float reload = proj_reload(ent.type, kind);
+		float flight = kind == 3 ? 24.0f : (kind == 2 ? 14.0f : (kind == 4 ? 10.0f : 12.0f));
 		float impact_dur = kind == 3 ? 10.0f : 0.0f;
-		float elapsed = is_tower(ent.type) ? std::fmod(ent.subimage, 30.0f) : (ent.attack_cd > 0.0f ? (reload - ent.attack_cd) : -1.0f);
+		float elapsed = ent.attack_cd > 0.0f ? (reload - ent.attack_cd) : -1.0f;
 
 		uint8_t sh = e->gv.t.h_at((unsigned)std::clamp((int)ent.x, 0, (int)e->gv.t.w - 1), (unsigned)std::clamp((int)ent.y, 0, (int)e->gv.t.h - 1));
 		ImVec2 spos = is_building(ent.type) ? building_pos(ent.type, ent.x, ent.y) : e->mappos(ent.x, ent.y, left, top, sh);
 		float launch_h = is_tower(ent.type) ? 44.0f : (kind == 3 ? 22.0f : 16.0f);
 		ImVec2 p0(spos.x, spos.y - launch_h);
 
-		if (elapsed < 0.0f || elapsed >= flight + impact_dur)
+		if (elapsed < 0.0f || elapsed >= flight + impact_dur) {
+			if (kind == 3)
+				boulder_landed_refs.erase(ent.ref);
 			continue;
+		}
+		if (kind == 3 && elapsed < flight)
+			boulder_landed_refs.erase(ent.ref);
 
 		float dir_x = std::cos(ent.angle), dir_y = std::sin(ent.angle);
-		float max_r = kind == 3 ? 10.5f : (kind == 2 ? 9.5f : 7.5f);
+		float max_r = kind == 3 ? 10.5f : (kind == 2 ? 9.5f : (kind == 4 ? 3.5f : 7.5f));
 		float tx = ent.x + dir_x * (max_r * 0.65f);
 		float ty = ent.y + dir_y * (max_r * 0.65f);
 		if (Entity *tgt = e->gv.try_get(ent.target_ref); tgt && tgt->is_alive()) {
 			tx = tgt->x;
 			ty = tgt->y;
+		} else if (ent.proj_tx != 0.0f || ent.proj_ty != 0.0f) {
+			tx = ent.proj_tx;
+			ty = ent.proj_ty;
 		} else {
 			float best_score = 1e9f;
 			for (const Entity &other : e->gv.entities) {
@@ -647,6 +673,8 @@ void UICache::show_projectiles() {
 
 		// Catapult impact burst right at the target once the boulder lands (flight <= elapsed < flight + impact_dur).
 		if (kind == 3 && elapsed >= flight) {
+			if (boulder_landed_refs.insert(ent.ref).second)
+				play_world_sfx(SfxId::boulder_hit, tx, ty, ent.playerid);
 			float imp = std::clamp((elapsed - flight) / impact_dur, 0.0f, 1.0f);
 			const bool fiery = ent.type == EntityType::heavy_catapult;
 			int alpha = (int)std::clamp((1.0f - imp) * 220.0f, 0.0f, 220.0f);
@@ -687,6 +715,12 @@ void UICache::show_projectiles() {
 			bkg->AddCircleFilled(head, r, fiery ? IM_COL32(255, 196, 84, 255) : IM_COL32(158, 152, 142, 255));
 			bkg->AddCircleFilled(ImVec2(head.x - 1.3f, head.y - 1.3f), r * 0.45f, fiery ? IM_COL32(255, 240, 180, 220) : IM_COL32(198, 192, 182, 200));
 			bkg->AddCircle(head, r, IM_COL32(42, 38, 34, 235), 12, 1.2f);
+		} else if (kind == 4) {
+			// Fire Galley Greek-fire flame stream
+			ImVec2 tail = arc_pt(std::max(0.0f, frac - 0.35f));
+			bkg->AddLine(tail, head, IM_COL32(255, 110, 20, 210), 4.5f);
+			bkg->AddCircleFilled(head, 4.5f, IM_COL32(255, 160, 35, 220));
+			bkg->AddCircleFilled(head, 2.5f, IM_COL32(255, 235, 120, 245));
 		} else {
 			ImVec2 tail = arc_pt(std::max(0.0f, frac - (kind == 2 ? 0.24f : 0.20f)));
 			const bool heavy = kind == 2;

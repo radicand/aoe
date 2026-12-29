@@ -573,6 +573,7 @@ void World::load_scn(const ScenarioSettings &scn) {
 	this->scn.square = scn.square;
 	this->scn.wrap = scn.wrap;
 	this->scn.type = scn.type;
+	pending_projectiles.clear();
 
 	t.resize(this->scn.width, this->scn.height, this->scn.seed, this->scn.players.size(), this->scn.wrap, this->scn.type);
 }
@@ -734,6 +735,120 @@ void World::tick_entities() {
 			unit_tiles[(size_t)uy * t.w + (unsigned)ux] = 1;
 	}
 
+	auto is_tower_t = [](EntityType t) {
+		return t == EntityType::watch_tower || t == EntityType::sentry_tower
+			|| t == EntityType::guard_tower || t == EntityType::ballista_tower;
+	};
+	auto is_offensive_t = [](EntityType t) {
+		return !is_building(t) && !is_resource(t) && !is_worker(t)
+			&& t != EntityType::bird1 && t != EntityType::priest
+			&& t != EntityType::fishing_ship && t != EntityType::trade_ship
+			&& t != EntityType::transport_ship;
+	};
+	auto siege_flight_ticks = [](EntityType t) -> unsigned {
+		switch (t) {
+		case EntityType::stone_thrower:
+		case EntityType::catapult:
+		case EntityType::heavy_catapult:
+			return 24u;
+		case EntityType::ballista:
+		case EntityType::helepolis:
+		case EntityType::ballista_tower:
+			return 14u;
+		default:
+			return 0u;
+		}
+	};
+	auto boat_can_reach = [&](const Entity &boat, const Entity &target) -> bool {
+		if (boat.in_range(target) || is_boat(target.type))
+			return true;
+		float wr = (boat.type == EntityType::fire_galley) ? 2.5f
+			: (boat.type == EntityType::scout_ship ? 5.5f
+			: (boat.type == EntityType::war_galley ? 6.5f : 7.5f));
+		int r = (int)std::ceil(wr);
+		int tx = (int)std::floor(target.x), ty = (int)std::floor(target.y);
+		for (int dy = -r; dy <= r; ++dy) {
+			for (int dx = -r; dx <= r; ++dx) {
+				if (dx * dx + dy * dy > (int)(wr * wr))
+					continue;
+				if (tile_passable(wv, boat.type, tx + dx, ty + dy))
+					return true;
+			}
+		}
+		return false;
+	};
+	auto try_auto_aggro = [&](Entity &unit) -> bool {
+		const bool tower = is_tower_t(unit.type) && unit.built;
+		const bool offensive = is_offensive_t(unit.type);
+		if (unit.type == EntityType::priest) {
+			float best_d2 = 7.0f * 7.0f;
+			Entity *best = nullptr;
+			for (auto &okv : entities) {
+				Entity &other = okv.second;
+				if (!other.is_alive() || other.playerid != unit.playerid || other.ref == unit.ref)
+					continue;
+				if (is_building(other.type) || is_resource(other.type) || other.stats.hp >= other.stats.maxhp)
+					continue;
+				float dx = other.x - unit.x, dy = other.y - unit.y;
+				float d2 = dx * dx + dy * dy;
+				if (d2 < best_d2) {
+					best_d2 = d2;
+					best = &other;
+				}
+			}
+			return best && unit.task_attack(*best);
+		}
+		if (!tower && !offensive)
+			return false;
+		float search_r = tower ? 10.0f : 7.0f;
+		if (!tower) {
+			if (unit.type == EntityType::scout || unit.type == EntityType::composite_bowman
+				|| unit.type == EntityType::chariot_archer || unit.type == EntityType::horse_archer
+				|| unit.type == EntityType::heavy_horse_archer || unit.type == EntityType::elephant_archer
+				|| unit.type == EntityType::trireme || unit.type == EntityType::fire_galley)
+				search_r = 9.0f;
+			else if (unit.type == EntityType::stone_thrower || unit.type == EntityType::catapult
+				|| unit.type == EntityType::heavy_catapult || unit.type == EntityType::ballista
+				|| unit.type == EntityType::helepolis)
+				search_r = 12.0f;
+		}
+		float best_d2 = search_r * search_r;
+		Entity *best = nullptr;
+		bool best_is_unit = false;
+		for (auto &okv : entities) {
+			Entity &other = okv.second;
+			if (!other.is_alive() || other.playerid == unit.playerid || (other.playerid == Player::gaia && !is_predator(other.type)) || is_resource(other.type))
+				continue;
+			if (tower && !unit.in_range(other))
+				continue;
+			if (is_boat(unit.type) && !boat_can_reach(unit, other))
+				continue;
+			if ((unit.type == EntityType::stone_thrower || unit.type == EntityType::catapult || unit.type == EntityType::heavy_catapult)
+				&& !unit.in_range(other) && ((other.x - unit.x) * (other.x - unit.x) + (other.y - unit.y) * (other.y - unit.y) < 4.0f))
+				continue;
+			float dx = other.x - unit.x, dy = other.y - unit.y;
+			float d2 = dx * dx + dy * dy;
+			if (d2 > best_d2)
+				continue;
+			bool other_is_unit = !is_building(other.type) || is_tower_t(other.type);
+			if (!best || (other_is_unit && !best_is_unit) || (other_is_unit == best_is_unit && d2 < best_d2)) {
+				best_d2 = d2;
+				best = &other;
+				best_is_unit = other_is_unit;
+			}
+		}
+		if (!best)
+			return false;
+		if (tower) {
+			unit.target_ref = best->ref;
+			unit.angle = std::atan2(best->y - unit.y, best->x - unit.x);
+			unit.subimage = 25;
+			unit.state = EntityState::attack;
+			return true;
+		}
+		return unit.task_attack(*best);
+	};
+
 	for (auto &kv : entities) {
 		Entity &ent = kv.second;
 
@@ -787,6 +902,10 @@ void World::tick_entities() {
 									break;
 								}
 							}
+						} else if (ent.type == EntityType::wonder) {
+							// AoE1 tact_wnd.cpp: completed Wonder starts a 2000-year victory countdown.
+							ent.food_left = 2000;
+							ent.build_progress = 0.0f;
 						}
 						refresh_techs(ent.playerid);
 						dirty_entities.emplace(ent.ref);
@@ -935,6 +1054,21 @@ void World::tick_entities() {
 					dirty_entities.emplace(ent.ref);
 				}
 			}
+			if (ent.built && ent.type == EntityType::wonder && ent.food_left > 0 && !gameover) {
+				// AoE1 tact_wnd.cpp: countdown advances 2 game-years per game-second (1000s total).
+				const bool fast = ent.playerid < players.size() && players[ent.playerid].steroids;
+				ent.build_progress += fast ? 10.0f : (2.0f / (float)DEFAULT_TICKS_PER_SECOND);
+				if (ent.build_progress >= 1.0f) {
+					unsigned dec = (unsigned)ent.build_progress;
+					ent.build_progress -= (float)dec;
+					ent.food_left = ent.food_left > dec ? (ent.food_left - dec) : 0u;
+					dirty_entities.emplace(ent.ref);
+					if (ent.food_left == 0 && ent.playerid < players.size()) {
+						stop(players[ent.playerid].init.team);
+						return;
+					}
+				}
+			}
 			if (!is_tower(ent.type) || !ent.built)
 				continue;
 		}
@@ -943,85 +1077,108 @@ void World::tick_entities() {
 		bool dirty = ent.tick(wv), tdirty = false;
 		bool more = ent.imgtick(1);
 
-		auto is_tower_t = [](EntityType t) {
-			return t == EntityType::watch_tower || t == EntityType::sentry_tower
-				|| t == EntityType::guard_tower || t == EntityType::ballista_tower;
-		};
-		auto is_offensive_t = [](EntityType t) {
-			return !is_building(t) && !is_resource(t) && !is_worker(t)
-				&& t != EntityType::bird1 && t != EntityType::priest
-				&& t != EntityType::fishing_ship && t != EntityType::trade_ship
-				&& t != EntityType::transport_ship;
-		};
-		auto try_auto_aggro = [&](Entity &unit) -> bool {
-			const bool tower = is_tower_t(unit.type) && unit.built;
-			const bool offensive = is_offensive_t(unit.type);
-			if (unit.type == EntityType::priest) {
-				float best_d2 = 7.0f * 7.0f;
+		// Merchant Ship (Trade Ship) dock-to-dock trading loop (AoE1 tact_trd.cpp).
+		if (alive && ent.type == EntityType::trade_ship && ent.trade_phase != 0 && ent.playerid < players.size()) {
+			auto near_dock = [](const Entity &ship, const Entity &dock) -> bool {
+				int span = std::max(1, (int)entity_info.at((unsigned)dock.type).size);
+				float x0 = (float)((int)dock.x - span / 2), y0 = (float)((int)dock.y - span / 2);
+				float cx = std::clamp(ship.x, x0, x0 + span);
+				float cy = std::clamp(ship.y, y0, y0 + span);
+				float dx = ship.x - cx, dy = ship.y - cy;
+				return dx * dx + dy * dy <= 2.35f * 2.35f;
+			};
+			auto find_home_dock = [&](unsigned pid, float sx, float sy) -> Entity * {
 				Entity *best = nullptr;
-				for (auto &okv : entities) {
-					Entity &other = okv.second;
-					if (!other.is_alive() || other.playerid != unit.playerid || other.ref == unit.ref)
+				float best_d2 = 1e9f;
+				for (auto &dkv : entities) {
+					Entity &d = dkv.second;
+					if (!d.is_alive() || !d.built || d.type != EntityType::dock || d.playerid != pid)
 						continue;
-					if (is_building(other.type) || is_resource(other.type) || other.stats.hp >= other.stats.maxhp)
-						continue;
-					float dx = other.x - unit.x, dy = other.y - unit.y;
+					float dx = d.x - sx, dy = d.y - sy;
 					float d2 = dx * dx + dy * dy;
 					if (d2 < best_d2) {
 						best_d2 = d2;
-						best = &other;
+						best = &d;
 					}
 				}
-				return best && unit.task_attack(*best);
-			}
-			if (!tower && !offensive)
-				return false;
-			float search_r = tower ? 10.0f : 7.0f;
-			if (!tower) {
-				if (unit.type == EntityType::scout || unit.type == EntityType::composite_bowman
-					|| unit.type == EntityType::chariot_archer || unit.type == EntityType::horse_archer
-					|| unit.type == EntityType::heavy_horse_archer || unit.type == EntityType::elephant_archer
-					|| unit.type == EntityType::trireme)
-					search_r = 9.0f;
-				else if (unit.type == EntityType::stone_thrower || unit.type == EntityType::catapult
-					|| unit.type == EntityType::heavy_catapult || unit.type == EntityType::ballista
-					|| unit.type == EntityType::helepolis)
-					search_r = 12.0f;
-			}
-			float best_d2 = search_r * search_r;
-			Entity *best = nullptr;
-			bool best_is_unit = false;
-			for (auto &okv : entities) {
-				Entity &other = okv.second;
-				if (!other.is_alive() || other.playerid == unit.playerid || (other.playerid == Player::gaia && !is_predator(other.type)) || is_resource(other.type))
-					continue;
-				if (tower && !unit.in_range(other))
-					continue;
-				if ((unit.type == EntityType::stone_thrower || unit.type == EntityType::catapult || unit.type == EntityType::heavy_catapult)
-					&& !unit.in_range(other) && ((other.x - unit.x) * (other.x - unit.x) + (other.y - unit.y) * (other.y - unit.y) < 4.0f))
-					continue;
-				float dx = other.x - unit.x, dy = other.y - unit.y;
-				float d2 = dx * dx + dy * dy;
-				if (d2 > best_d2)
-					continue;
-				bool other_is_unit = !is_building(other.type) || is_tower_t(other.type);
-				if (!best || (other_is_unit && !best_is_unit) || (other_is_unit == best_is_unit && d2 < best_d2)) {
-					best_d2 = d2;
-					best = &other;
-					best_is_unit = other_is_unit;
+				return best;
+			};
+			auto sail_to_dock = [&](Entity &ship, const Entity &dock) -> bool {
+				float gx = dock.x, gy = dock.y;
+				if (!snap_goal(wv, ship.type, gx, gy, ship.ref))
+					return false;
+				return ship.task_move(gx, gy);
+			};
+
+			if (ent.trade_phase == 1) {
+				Entity *foreign = entities.try_get(ent.trade_dock);
+				if (!foreign || !foreign->is_alive() || !foreign->built || foreign->type != EntityType::dock || foreign->playerid == ent.playerid) {
+					ent.trade_phase = 0;
+					ent.trade_dock = invalid_ref;
+					dirty = true;
+				} else if (near_dock(ent, *foreign)) {
+					Entity *home = entities.try_get(ent.home_dock);
+					if (!home || !home->is_alive() || !home->built || home->type != EntityType::dock || home->playerid != ent.playerid) {
+						home = find_home_dock(ent.playerid, ent.x, ent.y);
+						ent.home_dock = home ? home->ref : invalid_ref;
+					}
+					if (!home) {
+						ent.trade_phase = 0;
+						dirty = true;
+					} else {
+						Player &p = players[ent.playerid];
+						int *stock = ent.trade_res == 1 ? &p.res.food : (ent.trade_res == 2 ? &p.res.stone : &p.res.wood);
+						unsigned give = (unsigned)std::min(20, std::max(0, *stock));
+						if (give > 0) {
+							*stock -= (int)give;
+							resources_out.emplace(ent.playerid);
+							float dx = foreign->x - home->x, dy = foreign->y - home->y;
+							float mod = (dx * dx + dy * dy) * 0.00025125628f * 0.7f;
+							if (p.init.civ == 14) // Palmyran 2x trade bonus
+								mod *= 2.0f;
+							if (mod < 0.35f)
+								mod = 0.35f;
+							unsigned gold = (unsigned)std::min(75.0f, std::max(1.0f, std::round((float)give * mod)));
+							ent.trade_gold = (uint16_t)gold;
+							ent.food_left = gold;
+							ent.trade_phase = 2;
+							sail_to_dock(ent, *home);
+							dirty = true;
+						}
+					}
+				} else if (ent.state == EntityState::alive && ((ticks + ent.ref.first) % 15u == 0u)) {
+					if (sail_to_dock(ent, *foreign))
+						dirty = true;
+				}
+			} else if (ent.trade_phase == 2) {
+				Entity *home = entities.try_get(ent.home_dock);
+				if (!home || !home->is_alive() || !home->built || home->type != EntityType::dock || home->playerid != ent.playerid) {
+					home = find_home_dock(ent.playerid, ent.x, ent.y);
+					ent.home_dock = home ? home->ref : invalid_ref;
+				}
+				if (!home) {
+					ent.trade_phase = 0;
+					dirty = true;
+				} else if (near_dock(ent, *home)) {
+					if (ent.trade_gold > 0)
+						wv.collect(ent.playerid, Resources(0, 0, ent.trade_gold, 0));
+					ent.trade_gold = 0;
+					ent.food_left = 0;
+					Entity *foreign = entities.try_get(ent.trade_dock);
+					if (foreign && foreign->is_alive() && foreign->built && foreign->type == EntityType::dock && foreign->playerid != ent.playerid) {
+						ent.trade_phase = 1;
+						sail_to_dock(ent, *foreign);
+					} else {
+						ent.trade_phase = 0;
+						ent.trade_dock = invalid_ref;
+					}
+					dirty = true;
+				} else if (ent.state == EntityState::alive && ((ticks + ent.ref.first) % 15u == 0u)) {
+					if (sail_to_dock(ent, *home))
+						dirty = true;
 				}
 			}
-			if (!best)
-				return false;
-			if (tower) {
-				unit.target_ref = best->ref;
-				unit.angle = std::atan2(best->y - unit.y, best->x - unit.x);
-				unit.subimage = 25;
-				unit.state = EntityState::attack;
-				return true;
-			}
-			return unit.task_attack(*best);
-		};
+		}
 
 		// Idle auto-aggro for offensive units and built defensive towers using monotonic world ticks
 		// (avoids static counter modulo resonance that previously skipped entity IDs permanently).
@@ -1070,8 +1227,13 @@ void World::tick_entities() {
 		switch (ent.state) {
 			case EntityState::dying:
 				if (!more) {
-					ent.decay();
-					dirty = true;
+					if (is_boat(ent.type)) {
+						spawn_particle(ParticleType::explode1, ent.x, ent.y);
+						killed_entities.emplace(ent.ref);
+					} else {
+						ent.decay();
+						dirty = true;
+					}
 				}
 				break;
 			case EntityState::attack: {
@@ -1199,6 +1361,20 @@ void World::tick_entities() {
 							|| (is_huntable(t->type) && t->state == EntityState::decaying && t->food_left > 0));
 					if (cont_gather)
 						break;
+					ent.proj_tx = t->x;
+					ent.proj_ty = t->y;
+					dirty = true;
+
+					// Delay siege projectile damage until the exact tick the projectile lands so visuals and death stay in sync.
+					if (unsigned flight = siege_flight_ticks(ent.type); flight > 0 && t->is_alive()) {
+						pending_projectiles.push_back(PendingProjectile{
+							ent.ref, ent.type, ent.playerid,
+							ent.stats.attack, ent.stats.attack_bld,
+							t->ref, t->x, t->y, flight
+						});
+						break;
+					}
+
 					// prevent killing the entity twice. yes i've debug tested this can happen
 					bool was_alive = t->is_alive();
 					//printf("TODO attack (%u,%u) to (%u,%u)\n", ent.ref.first, ent.ref.second, ent.target_ref.first, ent.target_ref.second);
@@ -1207,27 +1383,6 @@ void World::tick_entities() {
 						if (is_tower(ent.type))
 							dirty = true;
 						dirty_entities.emplace(t->ref);
-						// Catapult line: area splash damage (visual impact burst is timed with boulder landing in show_projectiles).
-						if (ent.type == EntityType::stone_thrower || ent.type == EntityType::catapult || ent.type == EntityType::heavy_catapult) {
-							float splash_r = ent.type == EntityType::heavy_catapult ? 1.6f : 1.25f;
-							float sr2 = splash_r * splash_r;
-							for (auto &skv : entities) {
-								Entity &sp = skv.second;
-								if (!sp.is_alive() || sp.ref == t->ref || sp.playerid == ent.playerid || sp.playerid == Player::gaia || is_resource(sp.type))
-									continue;
-								float sdx = sp.x - t->x, sdy = sp.y - t->y;
-								if (sdx * sdx + sdy * sdy <= sr2) {
-									unsigned sdmg = std::max(1u, ent.stats.attack / 2u);
-									if (sp.stats.hp <= sdmg) {
-										if (sp.die())
-											died_entities.emplace(sp.ref);
-									} else {
-										sp.stats.hp -= sdmg;
-									}
-									dirty_entities.emplace(sp.ref);
-								}
-							}
-						}
 					}
 
 					auto it = died_entities.find(t->ref);
@@ -1274,6 +1429,87 @@ void World::tick_entities() {
 
 		if (dirty)
 			dirty_entities.emplace(ent.ref);
+	}
+
+	// Resolve in-flight siege projectiles on the exact tick they land.
+	for (auto pit = pending_projectiles.begin(); pit != pending_projectiles.end();) {
+		PendingProjectile &p = *pit;
+		Entity *tgt = entities.try_get(p.target_ref);
+		if (tgt && tgt->is_alive()) {
+			p.tx = tgt->x;
+			p.ty = tgt->y;
+		}
+		if (p.ticks_left > 1) {
+			--p.ticks_left;
+			++pit;
+			continue;
+		}
+
+		Entity *sh = entities.try_get(p.shooter_ref);
+		if (tgt && tgt->is_alive()) {
+			bool was_alive = true;
+			if (sh) {
+				tgt->hit(wv, *sh);
+			} else {
+				unsigned dmg = tgt->is_building() ? p.attack_bld : p.attack_unit;
+				if (tgt->stats.hp <= dmg)
+					tgt->die();
+				else
+					tgt->stats.hp -= dmg;
+			}
+			dirty_entities.emplace(tgt->ref);
+			if (!tgt->is_alive() && was_alive) {
+				if (is_building(tgt->type))
+					spawn_particle(ParticleType::explode2, tgt->x, tgt->y);
+				died_entities.emplace(tgt->ref);
+				if (tgt->playerid != Player::gaia && p.shooter_pid < players.size()) {
+					if (is_building(tgt->type))
+						players[p.shooter_pid].killed_building();
+					else
+						players[p.shooter_pid].killed_unit();
+				}
+				if (sh && sh->is_alive() && sh->target_ref == tgt->ref) {
+					sh->proj_tx = p.tx;
+					sh->proj_ty = p.ty;
+					sh->task_cancel();
+					try_auto_aggro(*sh);
+					dirty_entities.emplace(sh->ref);
+				}
+			}
+		}
+
+		// Catapult line: area splash damage at impact point on the exact landing tick.
+		if (p.shooter_type == EntityType::stone_thrower || p.shooter_type == EntityType::catapult || p.shooter_type == EntityType::heavy_catapult) {
+			float splash_r = p.shooter_type == EntityType::heavy_catapult ? 1.6f : 1.25f;
+			float sr2 = splash_r * splash_r;
+			for (auto &skv : entities) {
+				Entity &sp = skv.second;
+				if (!sp.is_alive() || sp.ref == p.target_ref || sp.playerid == p.shooter_pid || sp.playerid == Player::gaia || is_resource(sp.type))
+					continue;
+				float sdx = sp.x - p.tx, sdy = sp.y - p.ty;
+				if (sdx * sdx + sdy * sdy <= sr2) {
+					unsigned sdmg = std::max(1u, p.attack_unit / 2u);
+					if (sp.stats.hp <= sdmg) {
+						if (sp.die()) {
+							if (is_building(sp.type))
+								spawn_particle(ParticleType::explode2, sp.x, sp.y);
+							died_entities.emplace(sp.ref);
+							if (p.shooter_pid < players.size()) {
+								if (is_building(sp.type))
+									players[p.shooter_pid].killed_building();
+								else
+									players[p.shooter_pid].killed_unit();
+							}
+						}
+					} else {
+						sp.stats.hp -= sdmg;
+					}
+					dirty_entities.emplace(sp.ref);
+				}
+			}
+		}
+
+		pit = pending_projectiles.erase(pit);
 	}
 
 	// now iterate all died entities
@@ -1927,6 +2163,10 @@ void World::entity_task(WorldEvent &ev) {
 			WorldView wv(*this);
 			if (!snap_goal(wv, ent->type, gx, gy, ent->ref))
 				break;
+			if (ent->type == EntityType::trade_ship) {
+				ent->trade_phase = 0;
+				ent->trade_dock = invalid_ref;
+			}
 			if (ent->task_move(gx, gy)) {
 				dirty_entities.emplace(ent->ref);
 				spawn_particle(ParticleType::moveto, gx, gy);
@@ -1937,6 +2177,40 @@ void World::entity_task(WorldEvent &ev) {
 			Entity *target = entities.try_get(task.ref2);
 			if (!target)
 				break;
+
+			if (ent->type == EntityType::trade_ship && target->type == EntityType::dock && target->built && target->is_alive()) {
+				WorldView wv(*this);
+				float gx = target->x, gy = target->y;
+				if (!snap_goal(wv, ent->type, gx, gy, ent->ref))
+					break;
+				if (target->playerid != ent->playerid) {
+					Entity *home = nullptr;
+					float best_d2 = 1e9f;
+					for (auto &dkv : entities) {
+						Entity &d = dkv.second;
+						if (!d.is_alive() || !d.built || d.type != EntityType::dock || d.playerid != ent->playerid)
+							continue;
+						float dx = d.x - ent->x, dy = d.y - ent->y;
+						float d2 = dx * dx + dy * dy;
+						if (d2 < best_d2) {
+							best_d2 = d2;
+							home = &d;
+						}
+					}
+					ent->trade_dock = target->ref;
+					ent->home_dock = home ? home->ref : invalid_ref;
+					ent->trade_phase = 1;
+					ent->task_move(gx, gy);
+					dirty_entities.emplace(ent->ref);
+					break;
+				} else if (ent->trade_gold > 0) {
+					ent->home_dock = target->ref;
+					ent->trade_phase = 2;
+					ent->task_move(gx, gy);
+					dirty_entities.emplace(ent->ref);
+					break;
+				}
+			}
 
 			if (is_worker(ent->type) && is_building(target->type) && target->playerid == ent->playerid && target->is_alive()) {
 				if (!target->built || target->stats.hp < target->stats.maxhp) {
@@ -2139,6 +2413,11 @@ void World::entity_task(WorldEvent &ev) {
 		}
 		case EntityTaskType::research: {
 			unsigned tech = task.info_value;
+			if (ent->type == EntityType::trade_ship && tech <= 2u) {
+				ent->trade_res = (uint8_t)tech;
+				dirty_entities.emplace(ent->ref);
+				break;
+			}
 			Player &p = players.at(ent->playerid);
 			const TechInfo *info = tech_info(tech);
 			bool required_ok = can_research(p.init.civ, p.age, p.techs, ent->type, tech);
@@ -2356,6 +2635,8 @@ IdPoolRef World::add_building(EntityType t, unsigned player, int x, int y, bool 
 	if (t == EntityType::farm) {
 		const uint32_t *pt = player < players.size() ? players[player].techs : nullptr;
 		p.first->second.food_left = civ_farm_food(civ, pt);
+	} else if (t == EntityType::wonder && !constructing) {
+		p.first->second.food_left = 2000;
 	}
 
 	players.at(player).new_entity(p.first->second);

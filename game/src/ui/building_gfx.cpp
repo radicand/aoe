@@ -128,7 +128,9 @@ std::vector<BldLayer> building_layers(EntityType type, unsigned civ, unsigned ag
 			shared(609, 0, 0);
 		break;
 	case EntityType::farm:
-		shared(447, 232, 0);
+		layers.push_back({447, 0, 0, 0, true, false});
+		if (!native_pack)
+			layers.push_back({232, 0, 0, 0, true, false});
 		break;
 	case EntityType::market:
 		if (bronze)

@@ -200,27 +200,84 @@ void UICache::mouse_left_process() {
 	Entity *ent = e->gv.try_get(ref);
 	assert(ent);
 
-	SfxId sfx = SfxId::ui_click;
-
-	if (ent) {
-		switch (ent->type) {
-		case EntityType::town_center:
-			sfx = SfxId::towncenter;
-			break;
-		case EntityType::barracks:
-			sfx = SfxId::barracks;
-			break;
-		case EntityType::villager:
-		case EntityType::melee1:
-		case EntityType::priest:
+	if (ent && player_index() == ent->playerid) {
+		SfxId sfx = SfxId::ui_click;
+		if (is_building(ent->type) && !ent->built)
+			sfx = SfxId::bld_foundation;
+		else if (is_worker(ent->type))
 			sfx = SfxId::villager_random;
-			break;
+		else if (is_boat(ent->type))
+			sfx = SfxId::ship_select;
+		else if (is_tower(ent->type))
+			sfx = SfxId::bld_tower;
+		else if (is_wall(ent->type))
+			sfx = SfxId::bld_wall;
+		else {
+			switch (ent->type) {
+			case EntityType::town_center:       sfx = SfxId::towncenter; break;
+			case EntityType::barracks:          sfx = SfxId::barracks; break;
+			case EntityType::house:             sfx = SfxId::bld_house; break;
+			case EntityType::granary:           sfx = SfxId::bld_granary; break;
+			case EntityType::storage_pit:       sfx = SfxId::bld_storage; break;
+			case EntityType::dock:              sfx = SfxId::bld_dock; break;
+			case EntityType::market:            sfx = SfxId::bld_market; break;
+			case EntityType::farm:              sfx = SfxId::bld_farm; break;
+			case EntityType::archery_range:     sfx = SfxId::bld_archery; break;
+			case EntityType::stable:            sfx = SfxId::bld_stable; break;
+			case EntityType::academy:           sfx = SfxId::bld_academy; break;
+			case EntityType::siege_workshop:    sfx = SfxId::bld_siege; break;
+			case EntityType::temple:            sfx = SfxId::bld_temple; break;
+			case EntityType::government_center: sfx = SfxId::bld_gov; break;
+			case EntityType::wonder:            sfx = SfxId::bld_wonder; break;
+			case EntityType::priest:            sfx = SfxId::priest; break;
+			case EntityType::melee1:
+			case EntityType::axeman:
+			case EntityType::short_swordsman:
+			case EntityType::broad_swordsman:
+			case EntityType::long_swordsman:
+			case EntityType::legion:
+			case EntityType::hoplite:
+			case EntityType::phalanx:
+			case EntityType::centurion:
+				sfx = SfxId::military_select;
+				break;
+			case EntityType::slinger:
+			case EntityType::bowman:
+			case EntityType::improved_bowman:
+			case EntityType::composite_bowman:
+				sfx = SfxId::archer_select;
+				break;
+			case EntityType::scout:
+			case EntityType::cavalry:
+			case EntityType::heavy_cavalry:
+			case EntityType::cataphract:
+			case EntityType::camel_rider:
+			case EntityType::chariot:
+			case EntityType::scythe_chariot:
+			case EntityType::chariot_archer:
+			case EntityType::horse_archer:
+			case EntityType::heavy_horse_archer:
+				sfx = SfxId::cavalry_select;
+				break;
+			case EntityType::war_elephant:
+			case EntityType::armored_elephant:
+			case EntityType::elephant_archer:
+				sfx = SfxId::elephant_select;
+				break;
+			case EntityType::ballista:
+			case EntityType::helepolis:
+			case EntityType::stone_thrower:
+			case EntityType::catapult:
+			case EntityType::heavy_catapult:
+				sfx = SfxId::siege_select;
+				break;
+			default:
+				break;
+			}
 		}
+		if (sfx != SfxId::ui_click)
+			e->sfx.play_sfx(sfx);
 	}
-
-	// only play if valid and we can control the entity
-	if (sfx != SfxId::ui_click && player_index() == ent->playerid)
-		e->sfx.play_sfx(sfx);
 }
 
 void UICache::mouse_right_process() {
@@ -280,9 +337,21 @@ void UICache::mouse_right_process() {
 				target_flashes.push_back({t, te->x, te->y, ImGui::GetTime(), 0.65, is_atk});
 			}
 
+			bool played_cmd = false;
 			for (IdPoolRef r : selected) {
 				Entity &ent = e->gv.get(r);
 				e->client->entity_infer(ent.ref, t);
+				if (!played_cmd && ent.playerid == me && !is_building(ent.type) && !is_resource(ent.type)) {
+					played_cmd = true;
+					if (is_worker(ent.type)) play_sfx(SfxId::villager_move);
+					else if (is_boat(ent.type)) play_sfx(SfxId::ship_move);
+					else if (ent.type == EntityType::priest) play_sfx(SfxId::priest_move);
+					else if (ent.type == EntityType::war_elephant || ent.type == EntityType::armored_elephant || ent.type == EntityType::elephant_archer) play_sfx(SfxId::elephant_move);
+					else if (ent.type >= EntityType::ballista && ent.type <= EntityType::heavy_catapult) play_sfx(SfxId::siege_move);
+					else if (ent.type == EntityType::chariot_archer || ent.type == EntityType::horse_archer || ent.type == EntityType::heavy_horse_archer || (ent.type >= EntityType::scout && ent.type <= EntityType::scythe_chariot)) play_sfx(SfxId::cavalry_move);
+					else if (ent.type >= EntityType::slinger && ent.type <= EntityType::composite_bowman) play_sfx(SfxId::archer_move);
+					else play_sfx(SfxId::military_move);
+				}
 			}
 
 			return;
@@ -321,12 +390,25 @@ void UICache::mouse_right_process() {
 			// TODO determine precise value, now we always use tile's center
 			//printf("clicked on %d,%d\n", vt.tx, vt.ty);
 
+			bool played_cmd = false;
+			const unsigned me = e->cv.playerindex;
 			for (IdPoolRef ref : selected) {
 				Entity *ent = e->gv.try_get(ref);
 				if (!ent)
 					continue;
 
 				e->client->entity_move(ent->ref, vt.tx, vt.ty);
+				if (!played_cmd && ent->playerid == me && !is_building(ent->type) && !is_resource(ent->type)) {
+					played_cmd = true;
+					if (is_worker(ent->type)) play_sfx(SfxId::villager_move);
+					else if (is_boat(ent->type)) play_sfx(SfxId::ship_move);
+					else if (ent->type == EntityType::priest) play_sfx(SfxId::priest_move);
+					else if (ent->type == EntityType::war_elephant || ent->type == EntityType::armored_elephant || ent->type == EntityType::elephant_archer) play_sfx(SfxId::elephant_move);
+					else if (ent->type >= EntityType::ballista && ent->type <= EntityType::heavy_catapult) play_sfx(SfxId::siege_move);
+					else if (ent->type == EntityType::chariot_archer || ent->type == EntityType::horse_archer || ent->type == EntityType::heavy_horse_archer || (ent->type >= EntityType::scout && ent->type <= EntityType::scythe_chariot)) play_sfx(SfxId::cavalry_move);
+					else if (ent->type >= EntityType::slinger && ent->type <= EntityType::composite_bowman) play_sfx(SfxId::archer_move);
+					else play_sfx(SfxId::military_move);
+				}
 			}
 			return;
 		}

@@ -153,10 +153,13 @@ void UICache::update_fog() {
 		}
 		const int w = (int)t.w, h = (int)t.h;
 		for (const Entity &ent : e->gv.entities) {
-			if (!ent.is_alive() || ent.playerid != me)
+			if (!ent.is_alive())
 				continue;
-			// Unbuilt foundations only reveal their own footprint; full LOS lifts once built.
-			int r = (is_building(ent.type) && !ent.built) ? 1 : (entity_los(ent.type) + (pv ? civ_los_bonus(pv->init.civ, ent.type) : 0));
+			if (ent.playerid != me && ent.type != EntityType::wonder)
+				continue;
+			// Wonders are revealed to all players once started (tact_wnd.cpp); unbuilt foundations otherwise reveal only their footprint.
+			int r = (ent.type == EntityType::wonder && ent.playerid != me) ? 4
+				: ((is_building(ent.type) && !ent.built) ? 1 : (entity_los(ent.type) + (pv ? civ_los_bonus(pv->init.civ, ent.type) : 0)));
 			int cx = (int)ent.x, cy = (int)ent.y;
 			int x0 = std::max(0, cx - r), x1 = std::min(w - 1, cx + r);
 			int y0 = std::max(0, cy - r), y1 = std::min(h - 1, cy + r);
