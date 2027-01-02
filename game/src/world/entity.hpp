@@ -1,6 +1,8 @@
 #pragma once
 
 #include <idpool.hpp>
+#include <array>
+#include <cstdint>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -8,6 +10,7 @@
 #include "../engine/audio.hpp"
 
 #include "entity_info.hpp"
+#include "orders.hpp"
 
 namespace aoe {
 
@@ -30,6 +33,32 @@ enum class EntityTaskType {
 	place_building,
 	research,
 	cancel_train,
+	set_rally, // info_value: 1 = set to x,y; 0 = clear
+};
+
+/** Max number of units one building can have waiting. Types may be mixed. */
+static constexpr unsigned train_queue_max = 15;
+/** One spare slot so the queue packs in four 32 bit words on the wire. Slot 0 is always train_type. */
+typedef std::array<uint8_t, 16> TrainQueue;
+
+/** What a unit is up to, for the player who owns it. */
+enum EntityFlag : uint8_t {
+	flag_seeking = 1 << 0,     // found new work by itself and is on the way
+	flag_seek_failed = 1 << 1, // ran out of work
+	flag_sheltering = 1 << 2,  // running to a tower
+	flag_attack_move = 1 << 3,
+};
+
+/** Attack-move: where to go and the fight on the way there. */
+struct AttackMove final {
+	bool active = false;
+	bool engaged = false;
+	AttackPriority priority = AttackPriority::units_first;
+	float x = 0.0f, y = 0.0f;
+	float speed_cap = 0.0f, face_angle = 0.0f;
+	float from_x = 0.0f, from_y = 0.0f; // where the current fight started
+	IdPoolRef ignore = invalid_ref;     // got away or is unreachable
+	unsigned ignore_ticks = 0, pause_ticks = 0;
 };
 
 class Entity;
@@ -58,7 +87,12 @@ public:
 	IdPoolRef target_ref = invalid_ref;
 	float attack_cd = 0.0f;
 	float proj_tx = 0.0f, proj_ty = 0.0f;
-	
+	TrainQueue train_queue{};
+	bool has_rally = false;
+	uint16_t rally_x = 0, rally_y = 0;
+	uint8_t flags = 0; // EntityFlag
+	uint8_t garrison = 0; // number of villagers in this tower
+
 	EntityView();
 	EntityView(const Entity&);
 };
@@ -78,6 +112,9 @@ public:
 	// place building with a villager
 	EntityTask(IdPoolRef ref, EntityType building, uint32_t x, uint32_t y);
 	static EntityTask research_task(IdPoolRef ref, unsigned tech);
+	/** Remove one queued unit. Slots past the end mean the last one. */
+	static EntityTask cancel_train_task(IdPoolRef ref, unsigned slot);
+	static EntityTask rally_task(IdPoolRef ref, bool set, uint32_t x, uint32_t y);
 };
 
 class WorldView;
@@ -109,6 +146,9 @@ public:
 	unsigned train_left = 0;
 	unsigned train_count = 0;
 	EntityType train_type = EntityType::villager;
+	TrainQueue train_queue{};
+	bool has_rally = false;
+	uint16_t rally_x = 0, rally_y = 0;
 	unsigned research_left = 0;
 	unsigned research_id = 0;
 	unsigned food_left = 0;
@@ -127,6 +167,21 @@ public:
 	IdPoolRef embark_target = invalid_ref;
 	uint8_t build_path_backoff = 0;
 	uint8_t build_path_fails = 0;
+	IdPoolRef stand_ref = invalid_ref; // building for which target_x,target_y is a reserved spot to attack from
+	uint8_t stand_wait = 0;
+	// group orders
+	AttackMove attack_move;
+	float speed_cap = 0.0f; // only while moving, 0 = no limit
+	bool has_face = false; // turn to face_angle on arrival
+	float face_angle = 0.0f;
+	// villagers
+	IdPoolRef job_ref = invalid_ref; // last resource, farm or building they worked on
+	EntityType job_type = EntityType::max;
+	bool seeking = false, seek_failed = false;
+	IdPoolRef shelter_target = invalid_ref;
+	unsigned shelter_grace = 0; // ticks during which they don't flee by themselves
+	// only used by clients, see EntityView
+	uint8_t flags = 0, garrison = 0;
 
 	Entity(IdPoolRef ref);
 	Entity(IdPoolRef ref, EntityType type, unsigned playerid, float x, float y, float angle=0.0f, EntityState state=EntityState::alive);
@@ -189,7 +244,18 @@ public:
 		return is_huntable(type) && state == EntityState::decaying && food_left > 0;
 	}
 
+	/** Type of a queued unit, only valid for buildings and slot < train_count. */
+	EntityType queued_type(unsigned slot) const noexcept {
+		return slot ? (EntityType)train_queue[slot] : train_type;
+	}
+	/** Number of queued units of type \a t. */
+	unsigned queued_count(EntityType t) const noexcept;
+	void queue_push(EntityType t) noexcept;
+	void queue_erase(unsigned slot) noexcept;
+
 	bool task_cancel(bool user=false) noexcept;
+	/** Forget attack-move and shelter, for when the player has other plans. */
+	void clear_orders() noexcept;
 
 	bool task_move(float x, float y) noexcept;
 	bool task_attack(Entity&) noexcept;
@@ -211,6 +277,8 @@ private:
 	bool try_state(EntityState) noexcept;
 	bool move(WorldView&) noexcept;
 	bool attack(WorldView&) noexcept;
+	bool melee_siege(const Entity &building) const noexcept;
+	bool attack_building(WorldView&, Entity &building, bool &handled) noexcept;
 	bool plan_path(WorldView&) noexcept;
 
 	/* Compute facing angle and return euclidean distance. */

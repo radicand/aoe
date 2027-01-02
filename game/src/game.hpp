@@ -122,6 +122,9 @@ public:
 	bool no_fog = false;
 	bool priest_speed = false;
 	bool chariot_speed = false;
+	// villagers, can be changed by the player
+	bool smart_seek = true;
+	bool auto_shelter = false;
 
 	// TODO add std::optional<AI> ai;
 
@@ -190,6 +193,8 @@ public:
 	bool explored = false;
 	bool no_fog = false;
 	bool alive = true;
+	bool smart_seek = true;
+	bool auto_shelter = true;
 	bool resigned = false;
 	bool most_technologies = false;
 	bool bronze_first = false;

@@ -93,6 +93,26 @@ void LocalClient::broadcast(NetPkg &pkg, bool include_host) {
 	case NetPkgType::gameticks:
 		g.tick(pkg.get_gameticks());
 		break;
+	case NetPkgType::gamespeed_control: {
+		NetGamespeedControl ctl = pkg.get_gamespeed();
+		const bool changed = ctl.speed != shown_speed;
+		if (ctl.type == NetGamespeedType::increase || ctl.type == NetGamespeedType::decrease) {
+			shown_speed = ctl.speed;
+			if (!changed)
+				break; // already at the limit, or the announcement when the game starts
+		}
+		char buf[64];
+		if (ctl.type == NetGamespeedType::pause)
+			snprintf(buf, sizeof buf, "Game paused");
+		else if (ctl.type == NetGamespeedType::toggle_pause)
+			snprintf(buf, sizeof buf, "Game resumed");
+		else
+			snprintf(buf, sizeof buf, "Game speed set to %.2fx", ctl.speed * World::gamespeed_step);
+		lock lk(m_eng);
+		if (eng)
+			eng->add_chat_entry("", buf, ChatChannel::system, 0);
+		break;
+	}
 	case NetPkgType::resmod:
 		{
 			PlayerView status = pkg.get_player_status();
@@ -181,7 +201,19 @@ void LocalClient::event_loop(const ScenarioSettings &scn, UI_TaskInfo &info) {
 
 void LocalClient::claim_player(unsigned idx) {}
 void LocalClient::cam_move(float x, float y, float w, float h) {}
-void LocalClient::send_gamespeed_control(NetGamespeedType type) {}
+
+void LocalClient::send_gamespeed_control(NetGamespeedType type) {
+	unsigned speed = w.logic_gamespeed.load();
+	if (type == NetGamespeedType::increase)
+		++speed;
+	else if (type == NetGamespeedType::decrease && speed > 0)
+		--speed;
+	w.add_event(invalid_ref, WorldEventType::gamespeed_control, NetGamespeedControl(type, (uint8_t)speed));
+}
+
+unsigned LocalClient::gamespeed_steps() const noexcept {
+	return w.running.load() ? w.logic_gamespeed.load() : 0;
+}
 
 void LocalClient::send_chat_text(const std::string &s, ChatChannel ch) {
 	w.add_event(invalid_ref, WorldEventType::chat, EventChat(playerindex, s));
@@ -208,12 +240,20 @@ void LocalClient::entity_infer(IdPoolRef r1, IdPoolRef r2) {
 	w.add_event(invalid_ref, WorldEventType::entity_task, EntityTask(EntityTaskType::infer, r1, r2));
 }
 
+void LocalClient::send_group_order(const GroupOrder &o) {
+	w.add_event(invalid_ref, WorldEventType::group_order, o);
+}
+
 void LocalClient::entity_train(IdPoolRef ref, EntityType type) {
 	w.add_event(invalid_ref, WorldEventType::entity_task, EntityTask(ref, type));
 }
 
-void LocalClient::entity_cancel_train(IdPoolRef ref) {
-	w.add_event(invalid_ref, WorldEventType::entity_task, EntityTask(EntityTaskType::cancel_train, ref, invalid_ref));
+void LocalClient::entity_cancel_train(IdPoolRef ref, unsigned slot) {
+	w.add_event(invalid_ref, WorldEventType::entity_task, EntityTask::cancel_train_task(ref, slot));
+}
+
+void LocalClient::entity_rally(IdPoolRef ref, bool set, unsigned x, unsigned y) {
+	w.add_event(invalid_ref, WorldEventType::entity_task, EntityTask::rally_task(ref, set, x, y));
 }
 
 void LocalClient::entity_place(IdPoolRef ref, EntityType type, unsigned x, unsigned y) {
@@ -230,6 +270,10 @@ void LocalClient::sandbox_seed(unsigned player, const Resources &res) {
 
 void LocalClient::sandbox_cheats(bool on) {
 	w.add_event(invalid_ref, WorldEventType::sandbox, EventSandbox(SandboxKind::cheats, 0, Resources(), on));
+}
+
+void LocalClient::sandbox(const EventSandbox &box) {
+	w.add_event(invalid_ref, WorldEventType::sandbox, box);
 }
 
 void LocalClient::sandbox_hurt(unsigned player) {
@@ -438,7 +482,7 @@ void Client::gamespeed_control(const NetGamespeedControl &ctl) {
 	} else {
 		char buf[80];
 		float speed = ctl.speed * World::gamespeed_step;
-		snprintf(buf, sizeof buf, "Game speed set to %.1fx", speed);
+		snprintf(buf, sizeof buf, "Game speed set to %.2fx", speed);
 		eng->add_chat_entry("", buf, ChatChannel::system, 0);
 	}
 }
@@ -479,15 +523,27 @@ void Client::send_kick_peer(IdPoolRef ref) {
 	send(pkg);
 }
 
+void Client::send_group_order(const GroupOrder &o) {
+	NetPkg pkg;
+	pkg.set_group_order(o);
+	send(pkg);
+}
+
 void Client::entity_train(IdPoolRef src, EntityType type) {
 	NetPkg pkg;
 	pkg.entity_train(src, type);
 	send(pkg);
 }
 
-void Client::entity_cancel_train(IdPoolRef src) {
+void Client::entity_cancel_train(IdPoolRef src, unsigned slot) {
 	NetPkg pkg;
-	pkg.entity_cancel_train(src);
+	pkg.entity_cancel_train(src, slot);
+	send(pkg);
+}
+
+void Client::entity_rally(IdPoolRef src, bool set, unsigned x, unsigned y) {
+	NetPkg pkg;
+	pkg.entity_rally(src, set, x, y);
 	send(pkg);
 }
 
@@ -506,6 +562,7 @@ void Client::entity_research(IdPoolRef src, unsigned tech) {
 void Client::sandbox_seed(unsigned, const Resources &) {}
 void Client::sandbox_cheats(bool) {}
 void Client::sandbox_hurt(unsigned) {}
+void Client::sandbox(const EventSandbox&) {}
 
 void Client::playermod(const NetPlayerControl &ctl) {
 	bool play_defeat_sfx = false;
@@ -648,6 +705,10 @@ void Client::cam_move(float x, float y, float w, float h) {
 	NetPkg pkg;
 	pkg.cam_set(x, y, w, h);
 	send(pkg);
+}
+
+unsigned Client::gamespeed_steps() const noexcept {
+	return this->gamespeed;
 }
 
 void Client::send_gamespeed_control(NetGamespeedType type) {

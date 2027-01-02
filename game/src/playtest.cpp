@@ -127,7 +127,7 @@ bool train_started(Engine &e, EntityType type, unsigned before) {
 		return true;
 	unsigned me = PlaytestAccess::cv(e).playerindex;
 	for (const Entity &ent : PlaytestAccess::gv(e).entities)
-		if (ent.is_alive() && ent.playerid == me && ent.train_count && ent.train_type == type)
+		if (ent.is_alive() && ent.playerid == me && ent.queued_count(type))
 			return true;
 	return false;
 }
@@ -177,6 +177,8 @@ SDL_Keycode keycode_of(const std::string &name) {
 	if (name == "down") return SDLK_DOWN;
 	if (name == "up") return SDLK_UP;
 	if (name == "return") return SDLK_RETURN;
+	if (name == "f3") return SDLK_F3;
+	if (name == "delete") return SDLK_DELETE;
 	if (name == "escape") return SDLK_ESCAPE;
 	if (name == "period" || name == ".") return SDLK_PERIOD;
 	if (name.size() == 1)
@@ -184,11 +186,12 @@ SDL_Keycode keycode_of(const std::string &name) {
 	return SDLK_UNKNOWN;
 }
 
-void push_key(SDL_Keycode key, bool down) {
+void push_key(SDL_Keycode key, bool down, SDL_Keymod mod = SDL_KMOD_NONE) {
 	SDL_Event ev{};
 	ev.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
 	ev.key.down = down;
 	ev.key.key = key;
+	ev.key.mod = mod;
 	ev.key.scancode = SDL_GetScancodeFromKey(key, nullptr);
 	SDL_PushEvent(&ev);
 }
@@ -959,6 +962,295 @@ void run_cmd(Engine &e, const std::string &line) {
 		ack("error assert");
 		return;
 	}
+	if (cmd == "queue") {
+		// queue: list the queue of the selected building. queue NAME NAME...: must match exactly
+		auto bld = PlaytestAccess::ui(e).first_selected_building();
+		if (!bld) {
+			ack("error queue");
+			return;
+		}
+		std::string have, want, name;
+		for (unsigned i = 0; i < bld->train_count; ++i)
+			have += (i ? " " : "") + folded(entity_info.at((unsigned)bld->queued_type(i)).name);
+		while (in >> name)
+			want += (want.empty() ? "" : " ") + folded(name);
+		ack((want.empty() || want == have ? "ok queue " : "error queue ") + have);
+		return;
+	}
+	if (cmd == "queueadd" || cmd == "queuecancel") {
+		auto bld = PlaytestAccess::ui(e).first_selected_building();
+		IClient *c = PlaytestAccess::client(e);
+		std::string arg;
+		in >> arg;
+		auto type = type_named(arg);
+		if (!bld || !c || (cmd == "queueadd" && !type)) {
+			ack("error " + cmd);
+			return;
+		}
+		if (cmd == "queueadd")
+			c->entity_train(bld->ref, *type);
+		else
+			c->entity_cancel_train(bld->ref, (unsigned)std::atoi(arg.c_str()));
+		ack("ok " + cmd);
+		return;
+	}
+	if (cmd == "rally") {
+		// rally DX DY: relative to the selected building. rally off: remove
+		auto bld = PlaytestAccess::ui(e).first_selected_building();
+		IClient *c = PlaytestAccess::client(e);
+		int dx = 0, dy = 0;
+		bool set = (bool)(in >> dx >> dy);
+		if (!bld || !c) {
+			ack("error rally");
+			return;
+		}
+		c->entity_rally(bld->ref, set, set ? (unsigned)((int)bld->x + dx) : 0, set ? (unsigned)((int)bld->y + dy) : 0);
+		ack("ok rally");
+		return;
+	}
+	if (cmd == "spawn" || cmd == "drain") {
+		// spawn TYPE PLAYER DX DY [N]: units or a finished building, relative to the own town center
+		// drain: resources that are being gathered are almost empty. drain TYPE: all of them
+		std::string name;
+		unsigned me = PlaytestAccess::cv(e).playerindex, owner = me, count = 1;
+		float dx = 0, dy = 0;
+		in >> name;
+		if (cmd == "spawn")
+			in >> owner >> dx >> dy >> count;
+		auto type = type_named(name);
+		IClient *c = PlaytestAccess::client(e);
+		const Entity *tc = nullptr;
+		for (const Entity &ent : PlaytestAccess::gv(e).entities)
+			if (ent.is_alive() && ent.playerid == me && ent.type == EntityType::town_center)
+				tc = &ent;
+		if (!c || (cmd == "spawn" && (!type || !tc)) || (!name.empty() && !type)) {
+			ack("error " + cmd + " " + name);
+			return;
+		}
+		EventSandbox box(cmd == "spawn" ? SandboxKind::spawn : SandboxKind::drain, owner, Resources(), (bool)type);
+		if (type)
+			box.type = *type;
+		if (tc) {
+			box.x = tc->x + dx;
+			box.y = tc->y + dy;
+		}
+		box.count = count ? count : 1;
+		c->sandbox(box);
+		ack("ok " + cmd);
+		return;
+	}
+	if (cmd == "gmove" || cmd == "amove") {
+		// gmove DX DY: move the selection, relative to the own town center. amove: attack-move
+		float dx = 0, dy = 0;
+		in >> dx >> dy;
+		unsigned me = PlaytestAccess::cv(e).playerindex;
+		bool ok = false;
+		for (const Entity &ent : PlaytestAccess::gv(e).entities)
+			if (ent.is_alive() && ent.playerid == me && ent.type == EntityType::town_center) {
+				ok = PlaytestAccess::ui(e).order_move((unsigned)(ent.x + dx), (unsigned)(ent.y + dy), cmd == "amove");
+				break;
+			}
+		ack((ok ? "ok " : "error ") + cmd);
+		return;
+	}
+	if (cmd == "formcheck") {
+		// formcheck UNIT ROWS SPACING: own units of this type have stopped, face the same way, stand in ROWS rows (0 = any)
+		// and nobody is closer to another one than SPACING
+		std::string name;
+		unsigned want = 0;
+		float spacing = 0;
+		in >> name >> want >> spacing;
+		auto type = type_named(name);
+		std::vector<const Entity*> units;
+		for (const Entity &ent : PlaytestAccess::gv(e).entities)
+			if (type && ent.is_alive() && ent.type == *type && ent.playerid == PlaytestAccess::cv(e).playerindex)
+				units.push_back(&ent);
+		std::string err = units.empty() ? "none " : "";
+		float closest = 1e9f, turn = 0.0f;
+		std::vector<float> depth;
+		for (const Entity *a : units) {
+			if (a->state != EntityState::alive)
+				err = "busy ";
+			turn = std::max(turn, std::fabs(std::remainder(a->angle - units[0]->angle, 2.0f * (float)M_PI)));
+			depth.push_back(a->x * std::cos(units[0]->angle) + a->y * std::sin(units[0]->angle));
+			for (const Entity *b : units)
+				if (a != b)
+					closest = std::min(closest, std::hypot(a->x - b->x, a->y - b->y));
+		}
+		std::sort(depth.begin(), depth.end());
+		unsigned rows = depth.empty() ? 0 : 1;
+		for (size_t i = 1; i < depth.size(); ++i)
+			rows += depth[i] - depth[i - 1] > 0.3f;
+		if (turn > 0.1f)
+			err += "facing ";
+		if (want && rows != want)
+			err += "rows ";
+		if (closest < spacing)
+			err += "spacing ";
+		ack((err.empty() ? "ok formcheck " : "error formcheck " + err) + std::to_string(units.size()) + " rows " + std::to_string(rows)
+			+ " closest " + std::to_string(closest) + " turn " + std::to_string(turn));
+		return;
+	}
+	if (cmd == "flagcheck" || cmd == "count" || cmd == "inside" || cmd == "fighting") {
+		// flagcheck seeking|failed|shelter|amove N: number of own units that are up to something
+		// count TYPE PLAYER N [max]: at least (at most) N of these are alive
+		// inside N: villagers in own towers
+		// fighting unit|building|worker|TYPE N: own units attack at least N targets of this kind
+		std::string what, op;
+		unsigned me = PlaytestAccess::cv(e).playerindex, want = 0, owner = me, have = 0;
+		if (cmd != "inside")
+			in >> what;
+		if (cmd == "count")
+			in >> owner;
+		in >> want >> op;
+		GameView &gv = PlaytestAccess::gv(e);
+		const uint8_t flag = what == "seeking" ? flag_seeking : what == "failed" ? flag_seek_failed : what == "shelter" ? flag_sheltering : flag_attack_move;
+		auto type = type_named(what);
+		for (const Entity &ent : gv.entities) {
+			if (!ent.is_alive() || ent.playerid != owner)
+				continue;
+			if (cmd == "inside")
+				have += ent.garrison;
+			else if (cmd == "count")
+				have += type && (ent.type == *type || (*type == EntityType::villager && is_worker(ent.type)));
+			else if (cmd == "flagcheck")
+				have += (ent.flags & flag) != 0;
+			else if (ent.is_attacking())
+				if (const Entity *t = gv.try_get(ent.target_ref); t && t->playerid && t->playerid != me)
+					have += type ? t->type == *type : what == "building" ? is_building(t->type) : what == "worker" ? is_worker(t->type) : is_combat_unit(t->type);
+		}
+		const bool ok = op == "max" ? have <= want : cmd == "inside" || cmd == "flagcheck" ? have == want || (op == "min" && have >= want) : have >= want;
+		ack((ok ? "ok " : "error ") + cmd + " " + what + " " + std::to_string(have));
+		return;
+	}
+	if (cmd == "rallycheck") {
+		// rallycheck N: at least N own units stand near the flag of the selected building
+		auto bld = PlaytestAccess::ui(e).first_selected_building();
+		unsigned want = 0, near_flag = 0;
+		in >> want;
+		if (bld && bld->has_rally)
+			for (const Entity &ent : PlaytestAccess::gv(e).entities)
+				if (ent.is_alive() && ent.playerid == bld->playerid && is_unit(ent.type)
+					&& std::fabs(ent.x - bld->rally_x - 0.5f) < 2.5f && std::fabs(ent.y - bld->rally_y - 0.5f) < 2.5f)
+					near_flag++;
+		ack((bld && bld->has_rally && near_flag >= want ? "ok rallycheck " : "error rallycheck ") + std::to_string(near_flag));
+		return;
+	}
+	if (cmd == "selectall" || cmd == "selcheck") {
+		// selectall UNIT: all own units of a type. selcheck UNIT N: exactly N of this type are selected
+		std::string name;
+		unsigned want = 0;
+		in >> name >> want;
+		auto type = type_named(name);
+		ui::UICache &ui = PlaytestAccess::ui(e);
+		size_t n = 0;
+		bool ok = false;
+		if (type) {
+			if (cmd == "selectall")
+				ok = ui.select_all(*type);
+			n = ui.selection_count(*type);
+			if (cmd == "selcheck")
+				ok = n == want;
+		}
+		ack((ok ? "ok " : "error ") + cmd + " " + std::to_string(n));
+		return;
+	}
+	if (cmd == "speed") {
+		// speed up|down|pause, or speed STEPS to check
+		std::string op;
+		in >> op;
+		IClient *c = PlaytestAccess::client(e);
+		if (!c) {
+			ack("error speed");
+			return;
+		}
+		if (op == "up" || op == "down" || op == "pause") {
+			c->send_gamespeed_control(op == "up" ? NetGamespeedType::increase : op == "down" ? NetGamespeedType::decrease : NetGamespeedType::toggle_pause);
+			ack("ok speed");
+			return;
+		}
+		unsigned have = c->gamespeed_steps();
+		ack((have == (unsigned)std::atoi(op.c_str()) ? "ok speed " : "error speed ") + std::to_string(have));
+		return;
+	}
+	if (cmd == "zoom") {
+		std::string op;
+		in >> op;
+		PlaytestAccess::ui(e).zoom_step(op == "out" ? -1 : 1);
+		ack("ok zoom " + std::to_string(PlaytestAccess::ui(e).zoom_level()));
+		return;
+	}
+	if (cmd == "siege") {
+		// siege UNIT BUILDING [MAX]: send own units of a type to the nearest enemy building of a type
+		std::string a, b;
+		unsigned limit = 1000;
+		in >> a >> b >> limit;
+		auto ut = type_named(a), bt = type_named(b);
+		unsigned me = PlaytestAccess::cv(e).playerindex, n = 0;
+		GameView &gv = PlaytestAccess::gv(e);
+		IClient *c = PlaytestAccess::client(e);
+		const Entity *first = nullptr, *best = nullptr;
+		float best_d = 1e9f;
+		for (const Entity &ent : gv.entities)
+			if (!first && ut && ent.is_alive() && ent.playerid == me && ent.type == *ut)
+				first = &ent;
+		for (const Entity &ent : gv.entities) {
+			if (!first || !bt || !ent.is_alive() || ent.playerid == me || ent.playerid == 0 || ent.type != *bt)
+				continue;
+			float d = (ent.x - first->x) * (ent.x - first->x) + (ent.y - first->y) * (ent.y - first->y);
+			if (d < best_d) {
+				best_d = d;
+				best = &ent;
+			}
+		}
+		if (!best || !c) {
+			ack("error siege");
+			return;
+		}
+		g.attack_ref = best->ref;
+		for (const Entity &ent : gv.entities)
+			if (n < limit && ent.is_alive() && ent.playerid == me && ent.type == *ut) {
+				c->entity_infer(ent.ref, best->ref);
+				++n;
+			}
+		PlaytestAccess::ui(e).focus_camera(*best);
+		ack("ok siege " + std::to_string(n));
+		return;
+	}
+	if (cmd == "siegecheck") {
+		// siegecheck PERCENT: that many of the units sent by siege must be hitting the building right now
+		unsigned pct = 0, total = 0, busy = 0, sides[4] = {};
+		in >> pct;
+		GameView &gv = PlaytestAccess::gv(e);
+		const Entity *t = gv.try_get(g.attack_ref);
+		float closest = 1e9f, travel = 1e9f;
+		int last_state = -1;
+		unsigned last_hp = 0;
+		std::vector<std::pair<float, float>> pos;
+		for (const Entity &ent : gv.entities) {
+			if (!t || !ent.is_alive() || ent.target_ref != t->ref)
+				continue;
+			++total;
+			last_state = (int)ent.state;
+			last_hp = ent.stats.hp;
+			travel = std::min(travel, std::hypot(ent.x - t->x, ent.y - t->y));
+			if (ent.state != EntityState::attack)
+				continue;
+			++busy;
+			float cx = (int)t->x + ((int)entity_info.at((unsigned)t->type).size % 2) * 0.5f, cy = (int)t->y + ((int)entity_info.at((unsigned)t->type).size % 2) * 0.5f;
+			float dx = ent.x - cx, dy = ent.y - cy;
+			sides[std::fabs(dx) > std::fabs(dy) ? (dx > 0) : 2 + (dy > 0)]++;
+			for (auto &p : pos)
+				closest = std::min(closest, std::hypot(p.first - ent.x, p.second - ent.y));
+			pos.emplace_back(ent.x, ent.y);
+		}
+		std::ostringstream out;
+		out << (total && busy * 100 >= total * pct ? "ok" : "error") << " siegecheck " << busy << "/" << total << " sides "
+			<< sides[0] << "," << sides[1] << "," << sides[2] << "," << sides[3] << " closest " << closest
+			<< " hp " << (t ? t->stats.hp : 0) << " nearest " << travel << " state " << last_state << " unit hp " << last_hp;
+		ack(out.str());
+		return;
+	}
 	if (cmd == "overlap") {
 		std::string name;
 		in >> name;
@@ -1057,13 +1349,18 @@ void run_cmd(Engine &e, const std::string &line) {
 	if (cmd == "key") {
 		std::string name;
 		in >> name;
+		SDL_Keymod mod = SDL_KMOD_NONE;
+		if (name.rfind("ctrl+", 0) == 0) {
+			mod = SDL_KMOD_LCTRL;
+			name.erase(0, 5);
+		}
 		SDL_Keycode key = keycode_of(name);
 		if (key == SDLK_UNKNOWN) {
 			ack("error bad key");
 			return;
 		}
-		push_key(key, true);
-		push_key(key, false);
+		push_key(key, true, mod);
+		push_key(key, false, mod);
 		ack("ok key");
 		return;
 	}

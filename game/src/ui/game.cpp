@@ -29,7 +29,9 @@ void UICache::draw_tile(uint16_t id, uint8_t h, int x, int y, const ImVec2 &size
 
 		display_area.emplace_back(x, y, SDL_Rect{ (int)x0, (int)y0, (int)img.bnds.w + 1, (int)img.bnds.h + 1 });
 
-		bkg->AddImage(e->tex1, ImVec2(x0, y0), ImVec2(x1, y1), ImVec2(img.s0, img.t0), ImVec2(img.s1, img.t1), col);
+		// The soft edges of the tiles leave thin dark lines when zoomed, so let neighbours overlap a bit.
+		const float gx = zoom != 1.0f ? 1.5f : 0.0f, gy = gx * 0.5f;
+		bkg->AddImage(e->tex1, ImVec2(x0 - gx, y0 - gy), ImVec2(x1 + gx, y1 + gy), ImVec2(img.s0, img.t0), ImVec2(img.s1, img.t1), col);
 	}
 }
 
@@ -89,15 +91,44 @@ void UICache::show_terrain() {
 void UICache::show_world() {
 	ZoneScoped;
 	update_fog();
+
+	// The world is drawn and clicked in unzoomed pixels. What was drawn is scaled up or down afterwards.
+	ImGuiIO &io = ImGui::GetIO();
+	ImDrawList *lst = ImGui::GetBackgroundDrawList();
+	const ImVec2 size = io.DisplaySize, mouse = io.MousePos;
+	const int first_vtx = lst->VtxBuffer.Size;
+	const bool zoomed = zoom != 1.0f;
+
+	if (zoomed) {
+		world_scale = zoom;
+		io.DisplaySize = ImVec2(size.x / zoom, size.y / zoom);
+		io.MousePos = ImVec2(mouse.x / zoom, mouse.y / zoom);
+		lst->PushClipRect(ImVec2(0, 0), ImVec2(std::max(size.x, io.DisplaySize.x), std::max(size.y, io.DisplaySize.y)), false);
+	}
+
 	show_terrain();
 	show_entities();
 	show_projectiles();
 	show_selections();
+	show_rally();
 	show_target_flashes();
 	show_building_progress();
+	show_unit_signs();
 	show_particles();
 	show_placement();
 	tick_ambience();
+
+	if (zoomed) {
+		for (int i = first_vtx; i < lst->VtxBuffer.Size; ++i) {
+			ImVec2 &p = lst->VtxBuffer[i].pos;
+			p.x *= zoom;
+			p.y *= zoom;
+		}
+		lst->PopClipRect();
+		io.DisplaySize = size;
+		io.MousePos = mouse;
+		world_scale = 1.0f;
+	}
 }
 
 void UICache::tick_ambience() {
@@ -501,6 +532,8 @@ void UICache::show_multiplayer_game() {
 	}
 
 	menubar_bottom += menubar_h;
+	const float strip_y = menubar_bottom;
+	menubar_bottom += std::ceil(ImGui::GetTextLineHeight()) + 6.0f * scale;
 
 	// Always draw fading on-screen chat messages (AoE1 TMessagePanel style)
 	e->show_chat_overlay(menubar_left, menubar_bottom, scale);
@@ -523,6 +556,7 @@ void UICache::show_multiplayer_game() {
 	show_hud_selection(menubar_left, top, menubar_h);
 	show_minimap(menubar_left, top, menubar_w, menubar_h);
 	show_idle_villager_badge();
+	show_resource_strip((float)gmb_top.x, strip_y);
 	show_status_line(menubar_left, top);
 
 	if (e->m_show_achievements)

@@ -1406,44 +1406,69 @@ bool NativeAssetAdapter::try_load_animation(io::DrsId id, Animation &out_anim, b
 		const bool fish = (iid == 458 || iid == 594);
 		if (fish) {
 			const bool shore = (iid == 458);
-			const int fw = shore ? 44 : 52, fh = shore ? 26 : 30;
+			const int fw = shore ? 64 : 72, fh = shore ? 42 : 48;
 			const int nf = 8;
 			for (int i = 0; i < nf; ++i) {
 				gfx::Surface rs = make_rgba(fw, fh);
 				float phase = (float)i / (float)nf * 6.2831853f;
-				// Subtle translucent concentric water ripple rings (no blocky diamond!)
+				// Pale patch of churned water, so a school stands out from plain water at a glance
+				for (int y = 0; y < fh; ++y) {
+					for (int x = 0; x < fw; ++x) {
+						float dx = (x - fw * 0.5f) / (fw * 0.44f);
+						float dy = (y - fh * 0.52f) / (fh * 0.40f);
+						float d = dx * dx + dy * dy;
+						if (d < 1.0f)
+							blend_px(rs.get(), x, y, 150, 222, 232, (uint8_t)((1.0f - d) * 105.0f));
+					}
+				}
+				// Translucent concentric water ripple rings (no blocky diamond!)
 				for (int ring = 0; ring < 2; ++ring) {
 					float t = std::fmod((float)i / (float)nf + ring * 0.5f, 1.0f);
 					float rx = 5.0f + t * (fw * 0.34f);
 					float ry = rx * 0.48f;
-					float alpha = (1.0f - t) * std::min(1.0f, t * 4.0f) * 95.0f;
+					float alpha = (1.0f - t) * std::min(1.0f, t * 4.0f) * 190.0f;
 					for (int y = 0; y < fh; ++y) {
 						for (int x = 0; x < fw; ++x) {
 							float dx = (x - fw * 0.5f) / rx;
 							float dy = (y - fh * 0.52f) / ry;
 							float d = std::abs(std::sqrt(dx * dx + dy * dy) - 1.0f);
 							if (d < 0.14f) {
-								uint8_t a = (uint8_t)std::clamp((1.0f - d / 0.14f) * alpha, 0.0f, 110.0f);
-								blend_px(rs.get(), x, y, 215, 240, 245, a);
+								uint8_t a = (uint8_t)std::clamp((1.0f - d / 0.14f) * alpha, 0.0f, 190.0f);
+								blend_px(rs.get(), x, y, 235, 250, 252, a);
 							}
 						}
 					}
 				}
-				// 3 small darting fish silhouettes circling beneath/at the water surface
+				// Silver fish with a dark outline circling at the water surface
 				int nfish = shore ? 3 : 4;
+				const float len = shore ? 7.0f : 8.0f, wid = shore ? 2.9f : 3.2f;
 				for (int f = 0; f < nfish; ++f) {
 					float ang = phase + f * (6.2831853f / nfish);
-					float cx = fw * 0.5f + std::cos(ang) * (fw * 0.18f);
-					float cy = fh * 0.52f + std::sin(ang) * (fh * 0.16f);
-					float tx = -std::sin(ang), ty = std::cos(ang) * 0.55f;
-					for (int k = -3; k <= 3; ++k) {
-						int px = (int)std::lround(cx + tx * k);
-						int py = (int)std::lround(cy + ty * k);
-						uint8_t a = (uint8_t)(k == 0 ? 185 : (std::abs(k) == 1 ? 165 : (std::abs(k) == 2 ? 125 : 85)));
-						// Dark silver-blue fish body + pale dorsal glint
-						blend_px(rs.get(), px, py, 28, 62, 84, a);
-						if (std::abs(k) <= 1)
-							blend_px(rs.get(), px, py - 1, 145, 195, 210, (uint8_t)(a * 0.65f));
+					float cx = fw * 0.5f + std::cos(ang) * (fw * 0.25f);
+					float cy = fh * 0.52f + std::sin(ang) * (fh * 0.24f);
+					float tx = -std::sin(ang), ty = std::cos(ang) * 0.6f;
+					float tl = std::max(0.01f, std::sqrt(tx * tx + ty * ty));
+					tx /= tl;
+					ty /= tl;
+					for (int y = 0; y < fh; ++y) {
+						for (int x = 0; x < fw; ++x) {
+							float dx = x - cx, dy = y - cy;
+							float u = dx * tx + dy * ty, v = -dx * ty + dy * tx;
+							// signed distance in pixels (negative is inside) to the body and the tail fin
+							float body = (std::sqrt((u * u) / (len * len) + (v * v) / (wid * wid)) - 1.0f) * wid;
+							float back = -u - len * 0.75f;
+							float tail = std::max({ -back, back - 4.5f, std::fabs(v) - 0.6f - back * 0.75f });
+							float d = std::min(body, tail);
+							if (d >= 1.3f)
+								continue;
+							if (d > 0.0f) {
+								blend_px(rs.get(), x, y, 14, 40, 62, (uint8_t)(std::min(1.0f, 1.3f - d) * 235.0f));
+							} else if (body < 0.0f && dy < -0.6f) {
+								blend_px(rs.get(), x, y, 96, 148, 176, 255); // back
+							} else {
+								blend_px(rs.get(), x, y, 226, 240, 246, 255); // silver belly
+							}
+						}
 					}
 				}
 				frames.push_back(std::move(rs));

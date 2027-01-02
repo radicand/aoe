@@ -54,6 +54,8 @@ static constexpr bool point_in_rect(float x, float y, const SDL_Rect &rect)
 }
 
 bool UICache::point_in_hud(float x, float y) const {
+	x *= world_scale;
+	y *= world_scale;
 	if (point_in_rect(x, y, gmb_top) || point_in_rect(x, y, gmb_bottom))
 		return true;
 	for (const SDL_Rect &r : hud_overlay_rects) {
@@ -182,6 +184,12 @@ void UICache::mouse_left_process() {
 	bool select_area = multi_select;
 	multi_select = select_started = false;
 
+	if (attack_arming) {
+		if (!point_in_hud(io.MousePos.x, io.MousePos.y))
+			attack_move_click();
+		return;
+	}
+
 	if (placing >= 0) {
 		int tx = 0, ty = 0;
 		if (pick_tile(io.MousePos.x, io.MousePos.y, tx, ty)) {
@@ -212,6 +220,9 @@ void UICache::mouse_left_process() {
 	if (!select_area && point_in_hud(io.MousePos.x, io.MousePos.y))
 		return;
 
+	if (!select_area && try_rally(true))
+		return;
+
 	build_menu = -1;
 
 	if (select_area) {
@@ -237,7 +248,14 @@ void UICache::mouse_left_process() {
 	Entity *ent = e->gv.try_get(ref);
 	assert(ent);
 
-	if (ent && player_index() == ent->playerid) {
+	if (ent)
+		play_select_sfx(*ent);
+}
+
+void UICache::play_select_sfx(const Entity &sel) {
+	const Entity *ent = &sel;
+
+	if (player_index() == ent->playerid) {
 		SfxId sfx = SfxId::ui_click;
 		if (is_building(ent->type) && !ent->built)
 			sfx = SfxId::bld_foundation;
@@ -325,6 +343,9 @@ void UICache::mouse_right_process() {
 	if (!(io.MouseDown[1] && io.MouseDownDuration[1] <= 0.0f))
 		return;
 
+	if (cancel_attack_move())
+		return;
+
 	if (minimap_right_input())
 		return;
 
@@ -339,17 +360,8 @@ void UICache::mouse_right_process() {
 	if (!e->client || selected.empty())
 		return;
 
-	// find visual tile
-	Assets &a = *e->assets.get();
-	const gfx::ImageRef &t0 = a.at(t_imgs[0].imgs[0]);
-	const gfx::ImageRef &t1 = a.at(t_imgs[1].imgs[0]);
-	const gfx::ImageRef &t2 = a.at(t_imgs[2].imgs[0]);
-	const gfx::ImageRef &t3 = a.at(t_imgs[3].imgs[0]);
-
-	const gfx::ImageRef tt[] = { t0, t1, t2, t3 };
-	GameView &gv = e->gv;
-
-	ImGuiViewport *vp = ImGui::GetMainViewport();
+	if (try_rally(false))
+		return;
 
 	float mx = io.MousePos.x, my = io.MousePos.y;
 
@@ -399,14 +411,7 @@ void UICache::mouse_right_process() {
 					e->client->entity_infer(ent->ref, t);
 					if (!played_cmd && ent->playerid == me && !is_building(ent->type) && !is_resource(ent->type)) {
 						played_cmd = true;
-						if (is_worker(ent->type)) play_sfx(SfxId::villager_move);
-						else if (is_boat(ent->type)) play_sfx(SfxId::ship_move);
-						else if (ent->type == EntityType::priest) play_sfx(SfxId::priest_move);
-						else if (ent->type == EntityType::war_elephant || ent->type == EntityType::armored_elephant || ent->type == EntityType::elephant_archer) play_sfx(SfxId::elephant_move);
-						else if (ent->type >= EntityType::ballista && ent->type <= EntityType::heavy_catapult) play_sfx(SfxId::siege_move);
-						else if (ent->type == EntityType::chariot_archer || ent->type == EntityType::horse_archer || ent->type == EntityType::heavy_horse_archer || (ent->type >= EntityType::scout && ent->type <= EntityType::scythe_chariot)) play_sfx(SfxId::cavalry_move);
-						else if (ent->type >= EntityType::slinger && ent->type <= EntityType::composite_bowman) play_sfx(SfxId::archer_move);
-						else play_sfx(SfxId::military_move);
+						play_move_sfx(ent->type);
 					}
 				}
 
@@ -415,66 +420,10 @@ void UICache::mouse_right_process() {
 		}
 	}
 
-	// no entities found to interact with, search tiles front-to-back
-	for (auto it = display_area.rbegin(); it != display_area.rend(); ++it) {
-		VisualTile &vt = *it;
-		if (mx >= vt.bnds.x && mx < vt.bnds.x + vt.bnds.w && my >= vt.bnds.y && my < vt.bnds.y + vt.bnds.h) {
-			// get actual image
-			uint16_t id = gv.t.tile_at(vt.tx, vt.ty);
-			uint8_t h = gv.t.h_at(vt.tx, vt.ty);
-			if (!id) {
-				// TODO does not work yet :/
-				// unexplored tiles should still be clickable
-				// use dummy id, which may be sligthly inaccurate
-				id = 0;
-				continue;
-			}
-			if (Terrain::tile_hasoverlay(id))
-				id = Terrain::tile_id(Terrain::tile_base(id), Terrain::tile_img(id) & ~0x1e00u);
-
-			const gfx::ImageRef &r = imgtile(id);
-
-			int y = (int)(my - vt.bnds.y);
-
-			// ignore if out of range
-			if (y < 0 || y >= r.mask.size())
-				continue;
-
-			auto row = r.mask.at(y);
-			int x = (int)(mx - vt.bnds.x);
-
-			// ignore if point not on line
-			if (x < row.first || x >= row.second)
-				continue;
-
-			// TODO determine precise value, now we always use tile's center
-			//printf("clicked on %d,%d\n", vt.tx, vt.ty);
-
-			bool played_cmd = false;
-			const unsigned me = e->cv.playerindex;
-			for (IdPoolRef ref : selected) {
-				Entity *ent = e->gv.try_get(ref);
-				if (!ent)
-					continue;
-
-				e->client->entity_move(ent->ref, vt.tx, vt.ty);
-				if (!played_cmd && ent->playerid == me && !is_building(ent->type) && !is_resource(ent->type)) {
-					played_cmd = true;
-					if (is_worker(ent->type)) play_sfx(SfxId::villager_move);
-					else if (is_boat(ent->type)) play_sfx(SfxId::ship_move);
-					else if (ent->type == EntityType::priest) play_sfx(SfxId::priest_move);
-					else if (ent->type == EntityType::war_elephant || ent->type == EntityType::armored_elephant || ent->type == EntityType::elephant_archer) play_sfx(SfxId::elephant_move);
-					else if (ent->type >= EntityType::ballista && ent->type <= EntityType::heavy_catapult) play_sfx(SfxId::siege_move);
-					else if (ent->type == EntityType::chariot_archer || ent->type == EntityType::horse_archer || ent->type == EntityType::heavy_horse_archer || (ent->type >= EntityType::scout && ent->type <= EntityType::scythe_chariot)) play_sfx(SfxId::cavalry_move);
-					else if (ent->type >= EntityType::slinger && ent->type <= EntityType::composite_bowman) play_sfx(SfxId::archer_move);
-					else play_sfx(SfxId::military_move);
-				}
-			}
-			return;
-		}
-	}
-
-	//printf("nothing selected\n");
+	// no entities found to interact with
+	int tx = 0, ty = 0;
+	if (pick_tile(mx, my, tx, ty))
+		order_move((unsigned)tx, (unsigned)ty, false);
 }
 
 bool UICache::pick_tile(float mx, float my, int &tx, int &ty) {

@@ -47,6 +47,7 @@ Player::Player(const PlayerSetting &ps, size_t explored_max)
 {
 	ai.tick_wait = ps.type == PlayerType::cpu ? (ps.color % 4u) * 30u : 0u;
 	achievements.alive = alive;
+	auto_shelter = ps.type == PlayerType::human; // computer players don't know how to get them out again
 }
 
 PlayerView Player::view() const noexcept {
@@ -62,6 +63,8 @@ PlayerView Player::view() const noexcept {
 	v.steroids = steroids;
 	v.explored = explored;
 	v.no_fog = no_fog;
+	v.smart_seek = smart_seek;
+	v.auto_shelter = auto_shelter;
 
 	return v;
 }
@@ -106,21 +109,44 @@ void Player::tick_autotask(WorldView &wv) {
 			Entity *cur = e->target_ref == invalid_ref ? nullptr : wv.try_get(e->target_ref);
 			bool working = cur && (cur->is_alive() || cur->is_harvestable_carcass()) && !is_stump(cur->type)
 				&& (e->state == EntityState::attack || e->state == EntityState::attack_follow);
-			if (working)
+			if (working) {
+				if (e->seeking && e->state == EntityState::attack) {
+					e->seeking = false; // arrived
+					wv.mark_dirty(e->ref);
+				}
+				continue;
+			}
+			if (!smart_seek)
 				continue;
 
+			const bool farmer = is_worker(e->type) && e->job_type == EntityType::farm;
+			if (farmer && type != PlayerType::human)
+				continue; // ai_gather takes care of these
+			if (farmer) {
+				if (Entity *farm = wv.nearest_farm(*e, smart_seek_radius); farm && e->task_farm(*farm)) {
+					e->seeking = true;
+					wv.mark_dirty(e->ref);
+				} else if (!e->seek_failed) {
+					e->task_cancel();
+					e->seeking = false;
+					e->seek_failed = true;
+					wv.mark_dirty(e->ref);
+				}
+				continue;
+			}
+
 			EntityType tt = EntityType::desert_tree1;
-			float max_d = 20.f;
+			float max_d = smart_seek_radius;
 			if (e->type == EntityType::fishing_ship) {
 				tt = EntityType::fish_shore;
 				max_d = 28.f;
 			} else {
 				switch (e->type) {
-				case EntityType::worker_gold: tt = EntityType::gold; max_d = 16.f; break;
-				case EntityType::worker_stone: tt = EntityType::stone; max_d = 16.f; break;
-				case EntityType::worker_berries: tt = EntityType::berries; max_d = 16.f; break;
-				case EntityType::worker_fish: tt = EntityType::fish_shore; max_d = 16.f; break;
-				case EntityType::worker_hunt: tt = EntityType::gazelle; max_d = 16.f; break;
+				case EntityType::worker_gold: tt = EntityType::gold; break;
+				case EntityType::worker_stone: tt = EntityType::stone; break;
+				case EntityType::worker_berries: tt = EntityType::berries; break;
+				case EntityType::worker_fish: tt = EntityType::fish_shore; break;
+				case EntityType::worker_hunt: tt = EntityType::gazelle; break;
 				default: break;
 				}
 			}
@@ -130,17 +156,15 @@ void Player::tick_autotask(WorldView &wv) {
 			float sx = 0.0f, sy = 0.0f;
 			Entity *next_target = wv.nearest_gather(e->x, e->y, tt, e->type, max_d, e->ref, invalid_ref, &sx, &sy);
 			if (next_target) {
-				if (e->task_attack(*next_target)) {
-					e->target_x = sx;
-					e->target_y = sy;
-					float rdx = e->x - next_target->x, rdy = e->y - next_target->y;
-					float sdx = e->x - sx, sdy = e->y - sy;
-					if (!is_fish(next_target->type) && rdx * rdx + rdy * rdy > 0.85f * 0.85f && sdx * sdx + sdy * sdy > 0.22f * 0.22f)
-						e->state = EntityState::attack_follow;
-					wv.mark_dirty(e->ref);
+				if (wv.assign_gatherer(*e, *next_target, sx, sy)) {
+					e->seeking = true;
+					e->seek_failed = false;
 				}
-			} else if (e->state != EntityState::alive) {
+			} else if (e->state != EntityState::alive || !e->seek_failed) {
+				// keep looking, something may become available, but tell the player about it once
 				e->task_cancel();
+				e->seeking = false;
+				e->seek_failed = true;
 				wv.mark_dirty(e->ref);
 			}
 		}

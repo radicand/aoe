@@ -17,9 +17,11 @@
 
 #include <SDL3/SDL_rect.h>
 
+#include <array>
 #include <cstdint>
 
 #include <initializer_list>
+#include <map>
 #include <mutex>
 #include <vector>
 
@@ -241,10 +243,23 @@ class UICache final {
 	std::vector<VisualEntity> entities, entities_deceased;
 	std::vector<VisualEntity> particles; // recycle for 'visual particle'
 	std::vector<IdPoolRef> selected;
+	static constexpr unsigned group_count = 9;
+	std::array<std::vector<IdPoolRef>, group_count> groups; // selections saved with ctrl + 1..9
+	unsigned last_group = group_count;
+	double last_group_time = -10.0;
 	std::vector<IdPoolRef> drag_preview;
 	IdPoolRef hovered = invalid_ref;
 	std::vector<VisualTile> display_area;
 	float left, top, scale;
+	float zoom = 1.0f, zoom_target = 1.0f;
+	float world_scale = 1.0f; // only differs from 1 while drawing the zoomed world
+	struct SmoothPos {
+		float x, y, h;
+		float vx, vy, vh;
+		unsigned frame;
+	};
+	std::map<IdPoolRef, SmoothPos> smooth_units;
+	unsigned smooth_frame = 0;
 	std::string btnsel;
 
 	std::vector<ImageSet> t_imgs;
@@ -275,6 +290,15 @@ class UICache final {
 	bool select_started, multi_select, btn_left;
 	int build_menu;
 	int placing;
+	// orders for groups, see ui/commands.cpp
+	std::map<IdPoolRef, FormationMode> unit_formation;
+	std::map<IdPoolRef, AttackPriority> unit_priority;
+	bool match_speed = true;
+	bool attack_arming = false; // the next left click is the destination of an attack-move
+	double attack_key_time = -1;
+	std::set<IdPoolRef> seek_failed_seen;
+	bool sheltering_seen = false;
+	double sheltering_time = -10.0;
 	unsigned last_age = 0;
 	uint32_t last_techs[4] = {};
 	std::vector<IdPoolRef> pending_builders;
@@ -320,6 +344,20 @@ public:
 	ImVec2 building_pos(EntityType type, float x, float y);
 	double anim_seconds() const;
 
+	static constexpr float zoom_min = 0.7f, zoom_max = 2.0f;
+	void zoom_step(int dir) noexcept;
+	float zoom_level() const noexcept { return zoom_target; }
+	/** Returns false if nothing was selected. */
+	bool clear_selection();
+
+	/** Save the selected own units and buildings as group \a idx, which starts at zero. */
+	void save_group(unsigned idx);
+	/** Select group \a idx. Doing this twice quickly also moves the camera to the group. */
+	void select_group(unsigned idx);
+	void clear_groups();
+	size_t selection_count(EntityType type);
+	bool select_all(EntityType type);
+
 	std::optional<Entity> first_selected_entity();
 	std::optional<Entity> first_selected_building();
 	std::optional<Entity> first_selected_worker();
@@ -361,6 +399,24 @@ public:
 
 	void set_scn(io::Scenario&);
 
+	/** Own units in the selection, if \a filter accepts them. */
+	std::vector<IdPoolRef> selected_units(bool (*filter)(EntityType) = nullptr);
+	FormationMode formation();
+	AttackPriority priority();
+	void set_formation(FormationMode mode);
+	void set_priority(AttackPriority p);
+	/** Send the selection somewhere, in formation if there is more than one. */
+	bool order_move(unsigned tx, unsigned ty, bool attack);
+	void order_shelter(bool everybody);
+	void order_ungarrison(bool everybody);
+	bool try_unit_hotkey(char key, bool repeat);
+	void unit_hotkey_up(char key);
+	/** True while it is not clear yet whether A is tapped or held. */
+	bool attack_key_pending() const;
+	/** Returns false if there was nothing to cancel. */
+	bool cancel_attack_move();
+	void clear_commands();
+
 	void try_open_build_menu();
 	bool try_build_hotkey(char key);
 	bool try_train_hotkey(char key);
@@ -373,6 +429,7 @@ public:
 	void show_debug(bool &open);
 private:
 	void play_sfx(SfxId id, int loops=0);
+	void play_select_sfx(const Entity &sel);
 	void play_world_sfx(SfxId id, float wx, float wy, unsigned owner_pid);
 	void draw_tile(uint16_t id, uint8_t h, int x, int y, const ImVec2 &size, ImU32 col);
 	void show_terrain();
@@ -386,8 +443,28 @@ private:
 	void show_placement();
 	void tick_ambience();
 	bool pick_tile(float mx, float my, int &tx, int &ty);
+	void play_move_sfx(EntityType type);
+	void arm_attack_move();
+	void attack_move_click();
+	void send_settings(bool smart_seek, bool auto_shelter);
+	bool command_button(const char *name, const char *label, float x, float y, float w, float h, bool active, const char *help);
+	void show_unit_commands(float x0, float y0);
+	void show_tower_commands(const Entity &tower, float x0, float y0);
+	float show_town_bell(float y);
+	void show_unit_signs();
 
 	void load_entities();
+
+	void update_origin();
+	void update_zoom();
+	void update_smooth_units();
+	/** Screen position of a unit, filtered such that it glides between simulation steps. */
+	ImVec2 unit_pos(const Entity &ent);
+	/** Mouse position in window coordinates, also while drawing the zoomed world. */
+	ImVec2 screen_mouse() const;
+	void show_rally();
+	bool try_rally(bool clear);
+	void show_resource_strip(float menubar_left, float y);
 
 	bool point_in_hud(float x, float y) const;
 	void game_mouse_process();

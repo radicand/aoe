@@ -166,6 +166,12 @@ void TcpSocket::close() {
 		s = INVALID_SOCKET;
 }
 
+void TcpSocket::shutdown() {
+	SOCKET fd = s.load();
+	if (fd != INVALID_SOCKET)
+		::shutdown(fd, SD_BOTH);
+}
+
 SOCKET TcpSocket::accept() {
 	return ::accept(s, NULL, NULL);
 }

@@ -29,6 +29,9 @@ bool Server::process_entity_mod(const Peer &p, NetEntityMod &em, std::deque<uint
 
 		return true;
 	}
+	case NetEntityControlType::group_order:
+		w.add_event(src, WorldEventType::group_order, std::get<GroupOrder>(em.data));
+		return true;
 	default:
 		fprintf(stderr, "%s: bad entity control type %u\n", __func__, (unsigned)em.type);
 		break;

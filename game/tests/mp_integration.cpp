@@ -227,10 +227,18 @@ void test_protocol_and_late_join_and_coop() {
 			if (e.playerid == 1 && e.type == EntityType::villager && e.is_alive() && vil1 == invalid_ref) {
 				vil1 = e.ref; vil1_x = e.x; vil1_y = e.y;
 			}
-			if (e.playerid == 2 && e.type == EntityType::villager && e.is_alive() && vil2 == invalid_ref) {
-				vil2 = e.ref; vil2_x = e.x; vil2_y = e.y;
-			}
 		}
+		// Fog of war hides enemy units from Alice, so ask Carol for hers.
+		wait_until([&]() {
+			carol.poll();
+			for (const Entity &e : carol.gv.entities) {
+				if (e.playerid == 2 && e.type == EntityType::villager && e.is_alive()) {
+					vil2 = e.ref; vil2_x = e.x; vil2_y = e.y;
+					return true;
+				}
+			}
+			return false;
+		});
 		CHECK(tc1 != invalid_ref && vil1 != invalid_ref && vil2 != invalid_ref, "Found Slot 1 TC, Slot 1 villager, Slot 2 villager");
 
 		// Bob (2nd co-op partner!) orders Slot 1's Town Center to train a villager!
@@ -257,6 +265,57 @@ void test_protocol_and_late_join_and_coop() {
 			return b_v && (b_v->state == EntityState::moving || std::abs(b_v->x - vil1_x) > 0.2f || std::abs(b_v->y - vil1_y) > 0.2f);
 		}, 4000);
 		CHECK(both_saw_move, "Co-op partner Alice moved Slot 1 villager and Bob saw live movement");
+
+		// Group orders: settings are shared by co-op partners, and a formation moves everybody
+		GroupOrder go;
+		go.type = GroupOrderType::settings;
+		go.player = 1;
+		go.flags = GroupOrder::seek_flag;
+		bob.client.send_group_order(go);
+		CHECK(wait_until([&]() {
+			alice.poll();
+			bob.poll();
+			return !alice.gv.players[1].auto_shelter && !bob.gv.players[1].auto_shelter && alice.gv.players[1].smart_seek;
+		}, 4000), "Both co-op partners see the changed villager settings");
+
+		go = GroupOrder();
+		go.type = GroupOrderType::attack_move;
+		go.player = 1;
+		go.formation = FormationMode::staggered;
+		go.priority = AttackPriority::buildings_first;
+		std::vector<std::pair<float, float>> from;
+		for (const Entity &e : alice.gv.entities)
+			if (e.playerid == 1 && e.is_alive() && is_worker(e.type)) {
+				go.refs.push_back(e.ref);
+				from.emplace_back(e.x, e.y);
+			}
+		go.x = (unsigned)std::clamp(vil1_x - 5.0f, 2.0f, 68.0f);
+		go.y = (unsigned)std::clamp(vil1_y - 5.0f, 2.0f, 68.0f);
+		CHECK(go.refs.size() >= 3, "Slot 1 has enough villagers for a formation");
+		alice.client.send_group_order(go);
+		CHECK(wait_until([&]() {
+			bob.poll();
+			for (size_t i = 0; i < go.refs.size(); ++i) {
+				Entity *v = bob.gv.try_get(go.refs[i]);
+				if (!v || std::abs(v->x - from[i].first) + std::abs(v->y - from[i].second) < 0.5f)
+					return false;
+			}
+			return true;
+		}, 8000), "Alice's group order moved all villagers and Bob saw it");
+
+		// Bob must not give group orders to Slot 2, neither directly nor by pretending to be Slot 1
+		go = GroupOrder();
+		go.refs.push_back(vil2);
+		go.x = (unsigned)std::clamp(vil2_x - 6.0f, 2.0f, 68.0f);
+		go.y = (unsigned)std::clamp(vil2_y - 6.0f, 2.0f, 68.0f);
+		for (unsigned p : { 1u, 2u, 200u }) {
+			go.player = p;
+			bob.client.send_group_order(go);
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(700));
+		carol.poll();
+		if (Entity *v = carol.gv.try_get(vil2))
+			CHECK(std::abs(v->x - vil2_x) + std::abs(v->y - vil2_y) < 0.2f, "Co-op peer on Slot 1 CANNOT move enemy Slot 2 unit with a group order");
 
 		// Unauthorized control check: Bob (Slot 1) tries to kill Carol's (Slot 2) villager -> MUST BE REJECTED!
 		bob.client.entity_kill(vil2);

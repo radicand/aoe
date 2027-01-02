@@ -74,6 +74,11 @@ void Server::init_default_lobby() {
 	}
 }
 
+/** External (e.g. WebRTC P2P) peers use made-up socket ids below -1. NOTE SOCKET is unsigned on Windows. */
+static bool is_external(SOCKET sock) noexcept {
+	return (intptr_t)sock < -1;
+}
+
 bool Server::accept_peer(const Peer &p) {
 	std::lock_guard<std::mutex> lk(m_peers);
 
@@ -317,7 +322,7 @@ void Server::kick_peer(const Peer &requester, IdPoolRef target_ref) {
 	pkg.set_chat_text(invalid_ref, target_name + " was kicked by host", ChatChannel::system, 0);
 	broadcast(pkg);
 
-	if (target_sock < -1) {
+	if (is_external(target_sock)) {
 		std::lock_guard<std::mutex> lk(m_ext);
 		if (ext_drop)
 			ext_drop(target_sock);
@@ -382,7 +387,7 @@ void Server::broadcast(NetPkg &pkg, const Peer &exclude)
 		const Peer &p = kv.first;
 		if (p.sock == exclude.sock)
 			continue;
-		if (p.sock < -1)
+		if (is_external(p.sock))
 			ext_socks.push_back(p.sock);
 		else
 			s.send(p, v.data(), (int)v.size());
@@ -399,7 +404,7 @@ void Server::broadcast(NetPkg &pkg, const Peer &exclude)
 void Server::send(const Peer &p, NetPkg &pkg) {
 	std::vector<uint8_t> v;
 	pkg.write(v);
-	if (p.sock < -1) {
+	if (is_external(p.sock)) {
 		std::lock_guard<std::mutex> lk(m_ext);
 		if (ext_send)
 			ext_send(p.sock, v.data(), v.size());

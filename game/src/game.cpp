@@ -389,6 +389,8 @@ void Game::set_player_status(unsigned idx, const PlayerView &status) {
 	p.steroids = status.steroids;
 	p.explored = status.explored;
 	p.no_fog = status.no_fog;
+	p.smart_seek = status.smart_seek;
+	p.auto_shelter = status.auto_shelter;
 
 	modflags |= (unsigned)GameMod::players;
 }

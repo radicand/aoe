@@ -59,12 +59,15 @@ class WorldEvent final {
 public:
 	IdPoolRef src; /** ref to peer that created this event. invalid_ref if from the server itself. */
 	WorldEventType type;
-	std::variant<std::nullopt_t, IdPoolRef, Entity, EventCameraMove, EntityTask, NetGamespeedControl, EventChat, EventSandbox> data;
+	std::variant<std::nullopt_t, IdPoolRef, Entity, EventCameraMove, EntityTask, GroupOrder, NetGamespeedControl, EventChat, EventSandbox> data;
 
 	template<class... Args> WorldEvent(IdPoolRef src, WorldEventType type, Args&&... data) : src(src), type(type), data(data...) {}
 };
 
 class World;
+
+void apply_player_bonuses(Entity &e, const Player &p, bool preserve_hp_ratio) noexcept;
+bool near_building_edge(const Entity &unit, const Entity &bld);
 
 /* Used for entity to query world info. */
 class WorldView final {
@@ -77,6 +80,13 @@ public:
 	Entity *try_get_alive(float x, float y, EntityType);
 	Entity *nearest_gather(float x, float y, EntityType, EntityType mover, float max_dist = 1.0e9f, IdPoolRef ignore = invalid_ref, IdPoolRef exclude_target = invalid_ref, float *out_sx = nullptr, float *out_sy = nullptr);
 	Entity *nearest_spotted_gather(float x, float y, EntityType, EntityType mover, const std::set<IdPoolRef> &own_entities, float los_radius);
+	/** Send a villager or fishing ship to a resource, where sx,sy is its place to stand. */
+	bool assign_gatherer(Entity &gatherer, Entity &resource, float sx, float sy);
+	/** Closest own farm with food where nobody is working. */
+	Entity *nearest_farm(const Entity &worker, float max_dist);
+	bool farm_taken(const Entity &farm, IdPoolRef ignore) const;
+	/** Returns true if the villager runs to a tower instead of fighting back. */
+	bool try_shelter(Entity &villager, const Entity &aggressor);
 	void mark_dirty(IdPoolRef ref);
 	bool try_convert(Entity&, Entity &aggressor);
 	void collect(unsigned player, const Resources &res);
@@ -94,7 +104,7 @@ public:
 	bool unit_on(int x, int y, IdPoolRef ignore) const;
 	bool unit_marked(int x, int y, IdPoolRef ignore) const;
 	bool unit_claims(int x, int y, IdPoolRef ignore) const;
-	bool unit_space_free(float x, float y, EntityType mover, IdPoolRef ignore, bool include_targets = false) const;
+	bool unit_space_free(float x, float y, EntityType mover, IdPoolRef ignore, bool include_targets = false, float spacing = 0.9f) const;
 	bool find_free_spot(float x, float y, EntityType mover, IdPoolRef ignore, float &ox, float &oy) const;
 	uint64_t ticks() const;
 	unsigned pop_limit() const;
@@ -130,6 +140,9 @@ class World final {
 	std::vector<IdPoolRef> alive_units;
 	std::set<IdPoolRef> dirty_entities, spawned_entities, died_entities, killed_entities;
 	std::vector<PendingProjectile> pending_projectiles;
+	std::vector<std::pair<IdPoolRef, IdPoolRef>> entering; // villagers that reached their tower
+	std::vector<IdPoolRef> converted_towers;
+	std::vector<uint8_t> has_tower; // for each player
 	IdPool<Particle> particles;
 	std::set<IdPoolRef> spawned_particles;
 	std::vector<Player> players;
@@ -150,9 +163,9 @@ public:
 	std::atomic<unsigned> logic_gamespeed;
 	std::atomic<bool> running;
 
-	static constexpr double gamespeed_max = 3.0;
+	static constexpr double gamespeed_max = 2.0;
 	static constexpr double gamespeed_min = 0.5;
-	static constexpr double gamespeed_step = 0.5;
+	static constexpr double gamespeed_step = 0.25;
 
 	World();
 
@@ -197,8 +210,8 @@ private:
 	void add_gold(float x, float y);
 	void add_stone(float x, float y);
 
-	void spawn_unit(EntityType t, unsigned player, float x, float y);
-	void spawn_unit(EntityType t, unsigned player, float x, float y, float angle);
+	IdPoolRef spawn_unit(EntityType t, unsigned player, float x, float y);
+	IdPoolRef spawn_unit(EntityType t, unsigned player, float x, float y, float angle);
 	void spawn_particle(ParticleType t, float x, float y, unsigned owner = Player::gaia);
 
 	bool is_ally(unsigned pid, unsigned other_pid) const noexcept;
@@ -237,11 +250,25 @@ private:
 
 	void entity_kill(WorldEvent &ev);
 	void entity_task(WorldEvent &ev);
+	// see world/orders.cpp
+	void group_order(WorldEvent &ev);
+	void move_formation(std::vector<Entity*> &units, const GroupOrder &o);
+	bool boat_can_reach(const Entity &boat, const Entity &target);
+	Entity *find_enemy(const Entity &unit, float radius, AttackPriority priority, IdPoolRef ignore);
+	void tick_attack_move(Entity &unit, bool &dirty);
+	void announce_entity(Entity &ent);
+	bool has_threat(unsigned player, float x, float y, float radius) const;
+	bool send_to_shelter(Entity &villager, float max_dist, IdPoolRef only = invalid_ref);
+	void tick_shelter(Entity &villager, bool &dirty);
+	void garrison_arrivals();
+	void eject_garrison(Entity &tower);
+	void resume_work(Entity &villager);
 	void chat_event(WorldEvent&);
 	void sandbox_event(WorldEvent&);
 	void refresh_player(unsigned player);
 	void refresh_techs(unsigned player);
-	bool spawn_beside(EntityType t, unsigned player, float x, float y);
+	IdPoolRef spawn_beside(EntityType t, unsigned player, float x, float y);
+	void send_to_rally(IdPoolRef ref, unsigned x, unsigned y);
 
 	void nuke_ref(IdPoolRef);
 
@@ -403,6 +430,8 @@ public:
 	virtual void claim_player(unsigned) =0;
 	virtual void cam_move(float x, float y, float w, float h) =0;
 	virtual void send_gamespeed_control(NetGamespeedType type) =0;
+	/** Current speed in steps of World::gamespeed_step, 0 if paused. */
+	virtual unsigned gamespeed_steps() const noexcept =0;
 
 	virtual void send_chat_text(const std::string&, ChatChannel ch = ChatChannel::all) =0;
 	virtual void send_start_game() =0;
@@ -420,19 +449,23 @@ public:
 
 	virtual void entity_move(IdPoolRef, float x, float y) =0;
 	virtual void entity_infer(IdPoolRef, IdPoolRef) =0;
+	virtual void send_group_order(const GroupOrder&) =0;
 	virtual void entity_train(IdPoolRef, EntityType) =0;
-	virtual void entity_cancel_train(IdPoolRef) =0;
+	virtual void entity_cancel_train(IdPoolRef, unsigned slot=UINT16_MAX) =0;
+	virtual void entity_rally(IdPoolRef, bool set, unsigned x, unsigned y) =0;
 	virtual 	void entity_place(IdPoolRef, EntityType, unsigned x, unsigned y) =0;
 	virtual void entity_research(IdPoolRef, unsigned tech) =0;
 	virtual void sandbox_seed(unsigned player, const Resources &res) =0;
 	virtual void sandbox_cheats(bool on) =0;
 	virtual void sandbox_hurt(unsigned player) =0;
+	virtual void sandbox(const EventSandbox &box) =0;
 	virtual void entity_kill(IdPoolRef) =0;
 };
 
 class LocalClient final : public IClient, IServer {
 public:
 	World w;
+	unsigned shown_speed = (unsigned)(1.0 / World::gamespeed_step);
 
 	LocalClient();
 
@@ -464,16 +497,20 @@ public:
 	void claim_player(unsigned) override;
 	void cam_move(float x, float y, float w, float h) override;
 	void send_gamespeed_control(NetGamespeedType type) override;
+	unsigned gamespeed_steps() const noexcept override;
 
 	void entity_move(IdPoolRef, float x, float y) override;
 	void entity_infer(IdPoolRef, IdPoolRef) override;
+	void send_group_order(const GroupOrder&) override;
 	void entity_train(IdPoolRef, EntityType) override;
-	void entity_cancel_train(IdPoolRef) override;
+	void entity_cancel_train(IdPoolRef, unsigned slot=UINT16_MAX) override;
+	void entity_rally(IdPoolRef, bool set, unsigned x, unsigned y) override;
 	void entity_place(IdPoolRef, EntityType, unsigned x, unsigned y) override;
 	void entity_research(IdPoolRef, unsigned tech) override;
 	void sandbox_seed(unsigned player, const Resources &res) override;
 	void sandbox_cheats(bool on) override;
 	void sandbox_hurt(unsigned player) override;
+	void sandbox(const EventSandbox &box) override;
 
 	/** Try to destroy entity. */
 	void entity_kill(IdPoolRef) override;
@@ -565,16 +602,20 @@ public:
 	void claim_player(unsigned) override;
 	void cam_move(float x, float y, float w, float h) override;
 	void send_gamespeed_control(NetGamespeedType type) override;
+	unsigned gamespeed_steps() const noexcept override;
 
 	void entity_move(IdPoolRef, float x, float y) override;
 	void entity_infer(IdPoolRef, IdPoolRef) override;
+	void send_group_order(const GroupOrder&) override;
 	void entity_train(IdPoolRef, EntityType) override;
-	void entity_cancel_train(IdPoolRef) override;
+	void entity_cancel_train(IdPoolRef, unsigned slot=UINT16_MAX) override;
+	void entity_rally(IdPoolRef, bool set, unsigned x, unsigned y) override;
 	void entity_place(IdPoolRef, EntityType, unsigned x, unsigned y) override;
 	void entity_research(IdPoolRef, unsigned tech) override;
 	void sandbox_seed(unsigned player, const Resources &res) override;
 	void sandbox_cheats(bool on) override;
 	void sandbox_hurt(unsigned player) override;
+	void sandbox(const EventSandbox &box) override;
 
 	/** Try to destroy entity. */
 	void entity_kill(IdPoolRef) override;

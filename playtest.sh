@@ -109,7 +109,18 @@ run_line() {
     expect=1
     line="${line#expect }"
   fi
-  ack="$(send "$line")"
+  if [[ "$line" == until\ * ]]; then
+    # retry for a while, for things that take time
+    line="${line#until }"
+    local try
+    for try in {1..60}; do
+      ack="$(send "$line")"
+      [[ "$ack" == error* ]] || break
+      sleep 0.25
+    done
+  else
+    ack="$(send "$line")"
+  fi
   if (( expect )); then
     if [[ "$ack" == error* ]]; then
       printf 'ok expect %s\n' "$ack"

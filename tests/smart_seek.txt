@@ -1,0 +1,23 @@
+players 2
+start
+wait 300
+cheats on
+chat no fog
+chat woodstock
+chat pepperoni pizza
+chat coinage
+chat quarry
+wait 200
+# --- villagers find new work
+gather berries
+gather gold
+wait 3000
+drain
+wait 1500
+flagcheck failed 0
+wait 4000
+count villager 1 3
+drain gold
+drain berry_bush
+wait 9000
+flagcheck failed 1 min

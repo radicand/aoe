@@ -8,6 +8,9 @@
 
 namespace aoe {
 
+/** True if units can be trained in buildings of this type. */
+bool trains_units(EntityType building) noexcept;
+
 static constexpr unsigned tech_count = 128;
 static constexpr uint16_t civ_all = 0xffff;
 

@@ -325,6 +325,120 @@ bool reachable_stand(WorldView &wv, EntityType mover, float vx, float vy, int bx
 	return reachable_stand(t, mover, vx, vy, bx, by, span, ox, oy);
 }
 
+bool attack_stand(WorldView &wv, EntityType mover, float vx, float vy, int bx, int by, int span, float max_gap, float &ox, float &oy, IdPoolRef ignore) {
+	struct Cand { float d; float x; float y; };
+	Terrain &t = wv.terrain();
+	const float x0 = (float)(bx - span / 2), y0 = (float)(by - span / 2), s = (float)span;
+	const float r = unit_radius(mover);
+	const float row0 = std::max(0.25f, r);
+	const float rows[2] = { row0, std::min(max_gap, row0 + 2.0f * r * 0.9f) };
+
+	std::vector<Cand> cands;
+	std::vector<std::pair<int, int>> path, bad;
+	unsigned fails = 0;
+
+	for (float spacing : { 0.9f, siege_spacing_tight }) {
+		cands.clear();
+		for (int row = 0; row < 2; ++row) {
+			// walk along the footprint, which is a rectangle with rounded corners at this distance
+			const float gap = rows[row], arc = gap * (float)M_PI * 0.5f;
+			const float total = 4.0f * (s + arc);
+			const int steps = std::max(8, (int)std::ceil(total / 0.2f));
+			for (int i = 0; i < steps; ++i) {
+				float p = total * i / steps;
+				int side = std::min(3, (int)(p / (s + arc)));
+				p -= side * (s + arc);
+				float u = std::min(p, s), a = p > s ? (p - s) / gap : 0.0f;
+				// position for side 0 (running along +x below the footprint), then rotate around the center
+				float lx = u - s * 0.5f + gap * std::sin(a), ly = -s * 0.5f - gap * std::cos(a);
+				for (int k = 0; k < side; ++k) {
+					float tmp = lx;
+					lx = -ly;
+					ly = tmp;
+				}
+				float cx = x0 + s * 0.5f + lx, cy = y0 + s * 0.5f + ly;
+				if (!tile_passable(t, mover, (int)std::floor(cx), (int)std::floor(cy)))
+					continue;
+				if (!wv.unit_space_free(cx, cy, mover, ignore, true, spacing))
+					continue;
+				float dx = cx - vx, dy = cy - vy;
+				// fill up the first row, unless that means a long walk around
+				cands.push_back({ std::sqrt(dx * dx + dy * dy) + 3.0f * row, cx, cy });
+			}
+		}
+		std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.d < b.d; });
+		for (const Cand &c : cands) {
+			std::pair<int, int> tile((int)std::floor(c.x), (int)std::floor(c.y));
+			if (std::find(bad.begin(), bad.end(), tile) != bad.end())
+				continue;
+			if (find_tile_path(t, mover, vx, vy, c.x, c.y, path)) {
+				ox = c.x;
+				oy = c.y;
+				return true;
+			}
+			// a failed search floods everything we can reach, so don't repeat it for each spot
+			bad.push_back(tile);
+			if (++fails >= 3)
+				return false;
+		}
+	}
+	return false;
+}
+
+static bool clear_line(Terrain &t, EntityType mover, float x0, float y0, float x1, float y1) {
+	float dx = x1 - x0, dy = y1 - y0;
+	float len = std::sqrt(dx * dx + dy * dy);
+	if (len < 0.01f)
+		return true;
+	const float w = 0.25f; // keep some distance from corners
+	float px = -dy / len * w, py = dx / len * w;
+	int n = (int)std::ceil(len / 0.2f);
+	for (int i = 0; i <= n; ++i) {
+		float cx = x0 + dx * i / n, cy = y0 + dy * i / n;
+		if (!tile_passable(t, mover, (int)std::floor(cx), (int)std::floor(cy))
+			|| !tile_passable(t, mover, (int)std::floor(cx + px), (int)std::floor(cy + py))
+			|| !tile_passable(t, mover, (int)std::floor(cx - px), (int)std::floor(cy - py)))
+			return false;
+	}
+	return true;
+}
+
+void smooth_path(WorldView &wv, EntityType mover, float sx, float sy, float gx, float gy, std::vector<std::pair<int, int>> &path) {
+	static constexpr size_t look_ahead = 16;
+	if (path.size() < 2)
+		return;
+	Terrain &t = wv.terrain();
+	std::vector<std::pair<int, int>> out;
+	float x = sx, y = sy;
+	size_t i = 0;
+	if (!clear_line(t, mover, x, y, path[0].first + 0.5f, path[0].second + 0.5f)) {
+		// too close to a corner, so step to the middle of our tile first
+		std::pair<int, int> own((int)std::floor(x), (int)std::floor(y));
+		if (tile_passable(t, mover, own.first, own.second)) {
+			if (path[0] != own)
+				out.push_back(own);
+			x = own.first + 0.5f;
+			y = own.second + 0.5f;
+		}
+	}
+	while (i < path.size()) {
+		size_t best = i;
+		for (size_t j = std::min(path.size() - 1, i + look_ahead); j > i; --j) {
+			bool last = j + 1 == path.size();
+			float tx = last ? gx : path[j].first + 0.5f, ty = last ? gy : path[j].second + 0.5f;
+			if (clear_line(t, mover, x, y, tx, ty)) {
+				best = j;
+				break;
+			}
+		}
+		out.push_back(path[best]);
+		x = path[best].first + 0.5f;
+		y = path[best].second + 0.5f;
+		i = best + 1;
+	}
+	path.swap(out);
+}
+
 bool gather_stand(Terrain &t, EntityType mover, float vx, float vy, float rx, float ry, float &ox, float &oy) {
 	int tx = (int)std::floor(rx), ty = (int)std::floor(ry);
 	struct Cand { float d; float x; float y; };

@@ -4,10 +4,12 @@
 #include "../legacy/limits.hpp"
 #include "../world/production.hpp"
 #include "building_gfx.hpp"
+#include "../playtest.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <set>
 #include <tuple>
 
@@ -32,8 +34,71 @@ double UICache::anim_seconds() const {
 	return (double)e->gv.ticks / DEFAULT_TICKS_PER_SECOND;
 }
 
+/** Move \a pos to \a target like a critically damped spring. */
+static void spring(float &pos, float &vel, float target, float dt) {
+	static constexpr float omega = 2.0f / 0.085f;
+	float x = omega * dt;
+	float decay = 1.0f / (1.0f + x + 0.48f * x * x + 0.235f * x * x * x);
+	float diff = pos - target;
+	float tmp = (vel + omega * diff) * dt;
+	vel = (vel - omega * tmp) * decay;
+	pos = target + (diff + tmp) * decay;
+}
+
+/**
+ * The simulation moves units 30 times per second at irregular moments. Drawing these positions as is looks choppy.
+ * Let the drawn position chase the real one instead. Jumps are not smoothed, e.g. leaving a transport ship.
+ */
+void UICache::update_smooth_units() {
+	static const bool enabled = !playtest_enabled() || std::getenv("AOE_PLAYTEST_SMOOTH");
+	const float dt = std::min(ImGui::GetIO().DeltaTime, 0.1f);
+	++smooth_frame;
+
+	for (const Entity &ent : e->gv.entities) {
+		if (is_building(ent.type) || is_resource(ent.type))
+			continue;
+		float h = (float)e->gv.t.h_at((unsigned)std::max(0.0f, ent.x), (unsigned)std::max(0.0f, ent.y));
+		auto it = smooth_units.find(ent.ref);
+		if (it == smooth_units.end()) {
+			smooth_units.emplace(ent.ref, SmoothPos{ ent.x, ent.y, h, 0, 0, 0, smooth_frame });
+			continue;
+		}
+		SmoothPos &p = it->second;
+		p.frame = smooth_frame;
+		float dx = ent.x - p.x, dy = ent.y - p.y;
+		if (!enabled || dx * dx + dy * dy > 1.5f * 1.5f) {
+			p = SmoothPos{ ent.x, ent.y, h, 0, 0, 0, smooth_frame };
+			continue;
+		}
+		spring(p.x, p.vx, ent.x, dt);
+		spring(p.y, p.vy, ent.y, dt);
+		spring(p.h, p.vh, h, dt);
+
+	}
+
+	for (auto it = smooth_units.begin(); it != smooth_units.end();) {
+		if (it->second.frame != smooth_frame)
+			it = smooth_units.erase(it);
+		else
+			++it;
+	}
+}
+
+ImVec2 UICache::unit_pos(const Entity &ent) {
+	auto it = smooth_units.find(ent.ref);
+	if (it == smooth_units.end()) {
+		uint8_t h = e->gv.t.h_at((unsigned)std::max(0.0f, ent.x), (unsigned)std::max(0.0f, ent.y));
+		return e->mappos(ent.x, ent.y, left, top, h);
+	}
+	const SmoothPos &p = it->second;
+	ImVec2 pos(e->mappos(p.x, p.y, left, top, 0));
+	pos.y -= (e->th / 2) * p.h;
+	return pos;
+}
+
 void UICache::load_entities() {
 	ZoneScoped;
+	update_smooth_units();
 	
 	ImGuiViewport *vp = ImGui::GetMainViewport();
 	Assets &a = *e->assets.get();
@@ -102,10 +167,7 @@ void UICache::load_entities() {
 			assert("decaying resource" == NULL);
 		} else {
 			// figure out orientation and animation
-			float x = ent.x, y = ent.y;
-			int ix = (int)x, iy = (int)y;
-			uint8_t h = e->gv.t.h_at(ix, iy);
-			ImVec2 tpos(e->mappos(x, y, left, top, h));
+			ImVec2 tpos(unit_pos(ent));
 
 			assert(ent.state == EntityState::decaying);
 
@@ -337,10 +399,7 @@ void UICache::load_entities() {
 			entities.emplace_back(ent.ref, tc.ref, x0, y0, tc.bnds.w, tc.bnds.h, tc.s0, tc.t0, tc.s1, tc.t1, rz, ent.xflip);
 		} else {
 			// figure out orientation and animation
-			float x = ent.x, y = ent.y;
-			int ix = (int)x, iy = (int)y;
-			uint8_t h = e->gv.t.h_at(ix, iy);
-			ImVec2 tpos(e->mappos(x, y, left, top, h));
+			ImVec2 tpos(unit_pos(ent));
 
 			// Subtle fishing animation (bob + cast line + ripple) when actively fishing.
 			if (ent.type == EntityType::fishing_ship && ent.state == EntityState::attack) {
@@ -623,7 +682,7 @@ void UICache::show_projectiles() {
 		float elapsed = ent.attack_cd > 0.0f ? (reload - ent.attack_cd) : -1.0f;
 
 		uint8_t sh = e->gv.t.h_at((unsigned)std::clamp((int)ent.x, 0, (int)e->gv.t.w - 1), (unsigned)std::clamp((int)ent.y, 0, (int)e->gv.t.h - 1));
-		ImVec2 spos = is_building(ent.type) ? building_pos(ent.type, ent.x, ent.y) : e->mappos(ent.x, ent.y, left, top, sh);
+		ImVec2 spos = is_building(ent.type) ? building_pos(ent.type, ent.x, ent.y) : unit_pos(ent);
 		float launch_h = is_tower(ent.type) ? 44.0f : (kind == 3 ? 22.0f : 16.0f);
 		ImVec2 p0(spos.x, spos.y - launch_h);
 
@@ -743,7 +802,7 @@ void UICache::show_projectiles() {
 				continue;
 
 			uint8_t sh = e->gv.t.h_at((unsigned)std::clamp((int)ent.x, 0, (int)e->gv.t.w - 1), (unsigned)std::clamp((int)ent.y, 0, (int)e->gv.t.h - 1));
-			ImVec2 tpos = e->mappos(ent.x, ent.y, left, top, sh);
+			ImVec2 tpos = unit_pos(ent);
 			const float fx = std::cos(ent.angle), fy = std::sin(ent.angle);
 			const float rx = -fy, ry = fx;
 			const float fdx = (fx + fy) * 32.0f, fdy = (fx - fy) * 16.0f;
@@ -829,7 +888,10 @@ void UICache::show_building_progress() {
 			const EntityInfo &tr = entity_info.at((unsigned)ent.train_type);
 			unsigned total = std::max(1u, tr.build_time) * DEFAULT_TICKS_PER_SECOND;
 			pct = std::clamp(1.0f - (float)ent.train_left / (float)total, 0.0f, 1.0f);
-			if (ent.train_count > 1)
+			unsigned same = ent.queued_count(ent.train_type);
+			if (same < ent.train_count)
+				snprintf(lbl, sizeof lbl, "%s x%u +%u", tr.name.c_str(), same, ent.train_count - same);
+			else if (ent.train_count > 1)
 				snprintf(lbl, sizeof lbl, "%s x%u", tr.name.c_str(), ent.train_count);
 			else
 				snprintf(lbl, sizeof lbl, "%s %u%%", tr.name.c_str(), (unsigned)(pct * 100.0f));

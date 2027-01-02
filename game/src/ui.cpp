@@ -508,7 +508,7 @@ void UICache::collect(std::vector<IdPoolRef> &dst, const SDL_Rect &area, bool fi
 				int gx = std::clamp((int)ent->x, 0, (int)e->gv.t.w - 1);
 				int gy = std::clamp((int)ent->y, 0, (int)e->gv.t.h - 1);
 				uint8_t h = e->gv.t.h_at(gx, gy);
-				ImVec2 pos = is_building(ent->type) ? building_pos(ent->type, ent->x, ent->y) : e->mappos(ent->x, ent->y, left, top, h);
+				ImVec2 pos = is_building(ent->type) ? building_pos(ent->type, ent->x, ent->y) : unit_pos(*ent);
 				hit = (pos.x >= ax0 && pos.x <= ax1 && pos.y >= ay0 && pos.y <= ay1);
 			}
 		}

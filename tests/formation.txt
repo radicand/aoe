@@ -1,0 +1,46 @@
+players 2
+start
+wait 300
+cheats on
+chat no fog
+chat woodstock
+chat pepperoni pizza
+chat coinage
+chat quarry
+wait 200
+spawn bowman 1 9 5 20
+wait 500
+selectall bowman
+selcheck bowman 20
+clickbtn Line
+wait 200
+gmove 7 -7
+wait 9000
+focus bowman
+selectall bowman
+wait 200
+formcheck bowman 3 0.8
+clickbtn Staggered
+wait 200
+gmove 9 5
+wait 9000
+focus bowman
+selectall bowman
+wait 200
+formcheck bowman 0 0.9
+key f
+wait 200
+gmove 7 -7
+wait 9000
+focus bowman
+selectall bowman
+wait 200
+formcheck bowman 0 0.5
+# into the forest and onto the shore
+gmove -9 9
+wait 9000
+formcheck bowman 0 0.45
+gmove 9 9
+wait 9000
+formcheck bowman 0 0.45
+check

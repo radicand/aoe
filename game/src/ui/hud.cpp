@@ -315,12 +315,160 @@ void UICache::idle(Engine &e) {
 	ImGuiIO &io = ImGui::GetIO();
 
 	scale = std::max(1.0f, e.font_scaling ? io.DisplaySize.y / WINDOW_HEIGHT_MAX : 1.0f);
-	left = vp->WorkPos.x + vp->WorkSize.x / 2 - floor(e.cam_x);
-	top = vp->WorkPos.y + vp->WorkSize.y / 2 - floor(e.cam_y);
+	if (e.menu_state != MenuState::multiplayer_game && e.menu_state != MenuState::singleplayer_game)
+		zoom = zoom_target = 1.0f;
+	update_origin();
 
 	bkg = ImGui::GetBackgroundDrawList();
 	gui = &io;
 	aoe::ui::vp = vp;
+}
+
+void UICache::update_origin() {
+	ImGuiViewport *vp = ImGui::GetMainViewport();
+	// snap to screen pixels, not world pixels, so scrolling stays smooth when zoomed in
+	left = (vp->WorkPos.x + vp->WorkSize.x / 2 - floor(e->cam_x * zoom)) / zoom;
+	top = (vp->WorkPos.y + vp->WorkSize.y / 2 - floor(e->cam_y * zoom)) / zoom;
+}
+
+void UICache::zoom_step(int dir) noexcept {
+	static constexpr float levels[] = { 0.7f, 0.85f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f };
+	static constexpr int count = (int)(sizeof levels / sizeof levels[0]);
+	int best = 0;
+	for (int i = 1; i < count; ++i)
+		if (std::fabs(levels[i] - zoom_target) < std::fabs(levels[best] - zoom_target))
+			best = i;
+	zoom_target = levels[std::clamp(best + dir, 0, count - 1)];
+}
+
+void UICache::update_zoom() {
+	ImGuiIO &io = ImGui::GetIO();
+	if (!io.WantCaptureMouse && io.MouseWheel != 0.0f)
+		zoom_step(io.MouseWheel > 0.0f ? 1 : -1);
+	if (zoom == zoom_target)
+		return;
+
+	float old = zoom;
+	zoom += (zoom_target - zoom) * (1.0f - std::exp(-std::min(io.DeltaTime, 0.1f) * 16.0f));
+	if (std::fabs(zoom - zoom_target) < 0.004f)
+		zoom = zoom_target;
+
+	// keep the spot below the cursor in place
+	ImGuiViewport *vp = ImGui::GetMainViewport();
+	if (!point_in_hud(io.MousePos.x, io.MousePos.y) && ImGui::IsMousePosValid()) {
+		float mx = io.MousePos.x - (vp->WorkPos.x + vp->WorkSize.x / 2);
+		float my = io.MousePos.y - (vp->WorkPos.y + vp->WorkSize.y / 2);
+		e->cam_x += mx * (1.0f / old - 1.0f / zoom);
+		e->cam_y += my * (1.0f / old - 1.0f / zoom);
+	}
+}
+
+ImVec2 UICache::screen_mouse() const {
+	const ImVec2 &p = ImGui::GetIO().MousePos;
+	return ImVec2(p.x * world_scale, p.y * world_scale);
+}
+
+bool UICache::clear_selection() {
+	if (selected.empty())
+		return false;
+	selected.clear();
+	build_menu = -1;
+	return true;
+}
+
+void UICache::save_group(unsigned idx) {
+	if (idx >= group_count)
+		return;
+
+	std::vector<IdPoolRef> own;
+	for (IdPoolRef ref : selected) {
+		const Entity *ent = e->gv.try_get(ref);
+		if (ent && ent->is_alive() && ent->playerid == player_index())
+			own.emplace_back(ref);
+	}
+	if (own.empty()) {
+		show_notice("Select some units first, then press Ctrl+" + std::to_string(idx + 1) + ".");
+		play_sfx(SfxId::invalid_select);
+		return;
+	}
+
+	show_notice("Group " + std::to_string(idx + 1) + " saved (" + std::to_string(own.size()) + "). Press " + std::to_string(idx + 1) + " to select it.");
+	groups[idx] = std::move(own);
+	last_group = group_count;
+	play_sfx(SfxId::hud_click);
+}
+
+void UICache::select_group(unsigned idx) {
+	if (idx >= group_count)
+		return;
+
+	std::vector<IdPoolRef> found;
+	float cx = 0.0f, cy = 0.0f;
+	for (IdPoolRef ref : groups[idx]) {
+		const Entity *ent = e->gv.try_get(ref);
+		if (!ent || !ent->is_alive() || ent->playerid != player_index())
+			continue;
+		found.emplace_back(ref);
+		cx += ent->x;
+		cy += ent->y;
+	}
+	if (found.empty()) {
+		show_notice("Group " + std::to_string(idx + 1) + " is empty. Select units and press Ctrl+" + std::to_string(idx + 1) + ".");
+		play_sfx(SfxId::invalid_select);
+		return;
+	}
+	cx /= found.size();
+	cy /= found.size();
+
+	const double now = ImGui::GetTime();
+	const bool again = last_group == idx && now - last_group_time <= 0.6 && selected == found;
+	last_group = idx;
+	last_group_time = now;
+
+	placing = -1;
+	build_menu = -1;
+	selected = std::move(found);
+	show_notice("Group " + std::to_string(idx + 1) + " selected (" + std::to_string(selected.size()) + ").");
+
+	if (!again) {
+		play_select_sfx(*e->gv.try_get(selected.front()));
+		return;
+	}
+
+	// the middle of a scattered group may be empty land, so go to the member closest to it
+	const Entity *best = nullptr;
+	float best_d = 0.0f;
+	for (IdPoolRef ref : selected) {
+		const Entity *ent = e->gv.try_get(ref);
+		float dx = ent->x - cx, dy = ent->y - cy, d = dx * dx + dy * dy;
+		if (!best || d < best_d) {
+			best = ent;
+			best_d = d;
+		}
+	}
+	focus_camera(*best);
+}
+
+void UICache::clear_groups() {
+	for (auto &g : groups)
+		g.clear();
+	last_group = group_count;
+	clear_commands();
+}
+
+size_t UICache::selection_count(EntityType type) {
+	return (size_t)std::count_if(selected.begin(), selected.end(), [&](IdPoolRef ref) {
+		const Entity *ent = e->gv.try_get(ref);
+		return ent && ent->is_alive() && ent->type == type;
+	});
+}
+
+bool UICache::select_all(EntityType type) {
+	selected.clear();
+	for (const Entity &ent : e->gv.entities)
+		if (ent.is_alive() && ent.playerid == player_index() && ent.type == type)
+			selected.emplace_back(ent.ref);
+	return !selected.empty();
 }
 
 void UICache::idle_editor(Engine &e) {
@@ -357,15 +505,19 @@ void UICache::idle_game() {
 
 	scale = std::max(1.0f, e->font_scaling ? io.DisplaySize.y / WINDOW_HEIGHT_MAX : 1.0f);
 
-	float old_left = left, old_top = top;
+	float old_left = left, old_top = top, old_zoom = zoom;
 
-	left = vp->WorkPos.x + vp->WorkSize.x / 2 - floor(e->cam_x);
-	top = vp->WorkPos.y + vp->WorkSize.y / 2 - floor(e->cam_y);
+	update_zoom();
+	update_origin();
 
 	// adjust selection area if the camera is moving
 	float dx = left - old_left, dy = top - old_top;
 
-	if (fabs(dx) > 0.5f || fabs(dy) > 0.5f) {
+	if (zoom != old_zoom) {
+		// the box is in world pixels, so it has to follow the cursor's new scale
+		start_x = start_x * old_zoom / zoom;
+		start_y = start_y * old_zoom / zoom;
+	} else if (fabs(dx) > 0.5f || fabs(dy) > 0.5f) {
 		start_x += dx;
 		start_y += dy;
 	}
@@ -569,9 +721,11 @@ std::optional<Entity> UICache::first_selected_entity() {
 	if (selected.empty())
 		return std::nullopt;
 
-	IdPoolRef ref = *selected.begin();
-	Entity *ent = e->gv.try_get(ref);
-	return ent ? *ent : std::optional<Entity>(std::nullopt);
+	// some of them may be inside a tower or ship
+	for (IdPoolRef ref : selected)
+		if (Entity *ent = e->gv.try_get(ref))
+			return *ent;
+	return std::nullopt;
 }
 
 std::optional<Entity> UICache::first_selected_building() {
@@ -810,10 +964,8 @@ bool UICache::try_train_hotkey(char key) {
 			show_notice(shortage_text(pv.res, ucost));
 		else if (ent->research_id)
 			show_notice("Cannot train while researching.");
-		else if (ent->train_count && ent->train_type != rule.unit)
-			show_notice("Already training a different unit.");
-		else if (ent->train_count >= 5)
-			show_notice("Training queue is full (5 max).");
+		else if (ent->train_count >= train_queue_max)
+			show_notice("Training queue is full (" + std::to_string(train_queue_max) + " max).");
 		else if (e->client)
 			e->client->entity_train(ent->ref, rule.unit);
 		return true;
@@ -903,6 +1055,179 @@ void UICache::show_target_flashes() {
 	}
 }
 
+bool UICache::try_rally(bool clear) {
+	if (selected.size() != 1 || !e->client)
+		return false;
+	Entity *bld = e->gv.try_get(selected.front());
+	if (!bld || !bld->is_alive() || !bld->built || bld->playerid != player_index() || !trains_units(bld->type))
+		return false;
+
+	ImGuiIO &io = ImGui::GetIO();
+	std::vector<IdPoolRef> hits;
+	collect(hits, io.MousePos.x, io.MousePos.y);
+	Entity *hit = hits.empty() ? nullptr : e->gv.try_get(hits.front());
+
+	if (hit && hit->ref == bld->ref) {
+		if (!clear || !bld->has_rally)
+			return false;
+		e->client->entity_rally(bld->ref, false, 0, 0);
+		show_notice("Rally point removed.");
+		play_sfx(SfxId::hud_click);
+		return true;
+	}
+	if (hit && !is_resource(hit->type))
+		return false;
+
+	int tx = 0, ty = 0;
+	if (hit) {
+		tx = (int)hit->x;
+		ty = (int)hit->y;
+	} else if (!pick_tile(io.MousePos.x, io.MousePos.y, tx, ty)) {
+		return false;
+	}
+	e->client->entity_rally(bld->ref, true, (unsigned)tx, (unsigned)ty);
+	target_flashes.push_back({ hit ? hit->ref : invalid_ref, tx + 0.5f, ty + 0.5f, ImGui::GetTime(), 0.65, false });
+	show_notice("Rally point set.");
+	play_sfx(SfxId::hud_click);
+	return true;
+}
+
+void UICache::show_rally() {
+	if (!bkg)
+		return;
+	for (IdPoolRef ref : selected) {
+		Entity *ent = e->gv.try_get(ref);
+		if (!ent || !ent->has_rally || !ent->is_alive() || ent->playerid != player_index())
+			continue;
+		unsigned gx = std::min<unsigned>(ent->rally_x, e->gv.t.w - 1), gy = std::min<unsigned>(ent->rally_y, e->gv.t.h - 1);
+		ImVec2 p = e->mappos(gx + 0.5f, gy + 0.5f, left, top, e->gv.t.h_at(gx, gy));
+		ImVec2 b = building_pos(ent->type, ent->x, ent->y);
+
+		float dx = p.x - b.x, dy = p.y - b.y, len = std::sqrt(dx * dx + dy * dy);
+		for (float d = 0.0f; d < len; d += 12.0f) {
+			float d2 = std::min(len, d + 7.0f);
+			bkg->AddLine(ImVec2(b.x + dx * d / len, b.y + dy * d / len), ImVec2(b.x + dx * d2 / len, b.y + dy * d2 / len), IM_COL32(255, 236, 150, 170), 1.6f);
+		}
+
+		float wave = (float)std::sin(ImGui::GetTime() * 5.0) * 1.5f;
+		bkg->AddEllipseFilled(p, ImVec2(9.0f, 4.5f), IM_COL32(0, 0, 0, 90));
+		bkg->AddLine(p, ImVec2(p.x, p.y - 30.0f), IM_COL32(40, 26, 12, 255), 4.0f);
+		bkg->AddLine(p, ImVec2(p.x, p.y - 30.0f), IM_COL32(190, 146, 84, 255), 2.0f);
+		ImVec2 f0(p.x + 1.0f, p.y - 30.0f), f1(p.x + 19.0f, p.y - 24.0f + wave), f2(p.x + 1.0f, p.y - 17.0f);
+		bkg->AddTriangleFilled(f0, f1, f2, IM_COL32(64, 200, 84, 255));
+		bkg->AddTriangle(f0, f1, f2, IM_COL32(16, 60, 24, 255), 1.3f);
+	}
+}
+
+/** Names below the resource counters, and the speed and zoom controls. */
+void UICache::show_resource_strip(float menubar_left, float y) {
+	struct Label { float x; const char *name, *help; };
+	static const Label labels[] = {
+		{ 4.0f, "Wood", "Wood: chop trees" },
+		{ 71.0f, "Food", "Food: berries, hunting, fishing and farms" },
+		{ 138.0f, "Gold", "Gold: mine gold" },
+		{ 206.0f, "Stone", "Stone: mine stone" },
+		{ 262.0f, "People", "People: population / housing limit" },
+	};
+	const float h = std::ceil(ImGui::GetTextLineHeight()) + 4.0f * scale;
+	const float right = menubar_left + 322.0f * scale;
+
+	bkg->AddRectFilled(ImVec2(menubar_left, y), ImVec2(right, y + h), IM_COL32(22, 18, 12, 205));
+	bkg->AddLine(ImVec2(menubar_left, y + h), ImVec2(right, y + h), IM_COL32(180, 152, 98, 220));
+	for (unsigned i = 0; i < 5; ++i) {
+		const Label &l = labels[i];
+		float x0 = menubar_left + l.x * scale, x1 = i < 4 ? menubar_left + labels[i + 1].x * scale : right;
+		bkg->AddText(ImVec2(x0 + 2 * scale, y + 2 * scale), IM_COL32(255, 232, 160, 255), l.name);
+		if (mouse_over(x0, gmb_top.y, x1 - x0, y + h - gmb_top.y))
+			help_line = l.help;
+	}
+	hud_overlay_rects.push_back({ (int)menubar_left, (int)y, (int)(right - menubar_left), (int)h });
+
+	if (!e->client)
+		return;
+
+	// speed and zoom
+	const BackgroundColors col = e->assets->bkg_cols.at(io::DrsId::bkg_editor_menu);
+	float x = right + 8.0f * scale;
+	auto control = [&](const char *name, const char *value, const char *id_dec, const char *id_inc, const char *help) -> int {
+		const float btn = h, pad = 5.0f * scale;
+		const float name_w = ImGui::CalcTextSize(name).x, value_w = ImGui::CalcTextSize("Paused").x;
+		const float w = pad + name_w + pad + btn + pad + value_w + pad + btn;
+		const float bx0 = x + pad + name_w + pad, bx1 = x + w - btn;
+		int dir = 0;
+		bkg->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), IM_COL32(22, 18, 12, 205));
+		bkg->AddText(ImVec2(x + pad, y + 2 * scale), IM_COL32(255, 232, 160, 255), name);
+		ImVec2 vsz = ImGui::CalcTextSize(value);
+		bkg->AddText(ImVec2(bx0 + btn + pad + (value_w - vsz.x) * 0.5f, y + 2 * scale), IM_COL32_WHITE, value);
+		for (int i = 0; i < 2; ++i) {
+			float bx = i ? bx1 : bx0;
+			const char *id = i ? id_inc : id_dec;
+			bool hov = mouse_over(bx, y, btn, h);
+			bkg->AddRectFilled(ImVec2(bx, y), ImVec2(bx + btn, y + h), hov ? IM_COL32(120, 92, 44, 255) : IM_COL32(74, 56, 28, 255));
+			bkg->AddRect(ImVec2(bx, y), ImVec2(bx + btn, y + h), IM_COL32(215, 178, 86, 230));
+			float cx = std::floor(bx + btn * 0.5f), cy = std::floor(y + h * 0.5f), r = std::floor(h * 0.24f);
+			bkg->AddRectFilled(ImVec2(cx - r, cy - scale), ImVec2(cx + r, cy + scale), IM_COL32_WHITE);
+			if (i)
+				bkg->AddRectFilled(ImVec2(cx - scale, cy - r), ImVec2(cx + scale, cy + r), IM_COL32_WHITE);
+			hud_buttons.push_back({ id, bx, y, btn, h, true, false });
+			if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+				dir = i ? 1 : -1;
+		}
+		if (mouse_over(x, y, w, h))
+			help_line = help;
+		hud_overlay_rects.push_back({ (int)x, (int)y, (int)w, (int)h });
+		x += w + 8.0f * scale;
+		return dir;
+	};
+
+	char buf[32];
+	unsigned steps = e->client->gamespeed_steps();
+
+	// pause
+	{
+		const char *name = steps ? "Pause" : "Resume";
+		const float w = ImGui::CalcTextSize("Resume").x + 14.0f * scale;
+		const ImVec2 sz = ImGui::CalcTextSize(name);
+		const bool hov = mouse_over(x, y, w, h);
+		bkg->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), hov ? IM_COL32(120, 92, 44, 255) : IM_COL32(74, 56, 28, 255));
+		bkg->AddRect(ImVec2(x, y), ImVec2(x + w, y + h), IM_COL32(215, 178, 86, 230));
+		bkg->AddText(ImVec2(std::floor(x + (w - sz.x) * 0.5f), y + 2 * scale), IM_COL32_WHITE, name);
+		hud_buttons.push_back({ name, x, y, w, h, true, false });
+		hud_overlay_rects.push_back({ (int)x, (int)y, (int)w, (int)h });
+		if (hov) {
+			help_line = steps ? "Pause the game (F3)" : "Resume the game (F3)";
+			if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+				play_sfx(SfxId::ui_click);
+				e->client->send_gamespeed_control(NetGamespeedType::toggle_pause);
+			}
+		}
+		x += w + 8.0f * scale;
+	}
+	if (!steps && !e->cv.gameover && e->menu_state == MenuState::singleplayer_game) { // multiplayer has its own sign
+		FontGuard fg(fnt.copper2);
+		const char *txt = "Game Paused";
+		ImVec2 sz = ImGui::CalcTextSize(txt);
+		ImVec2 p(std::floor(vp->WorkPos.x + (vp->WorkSize.x - sz.x) * 0.5f), std::floor(vp->WorkPos.y + vp->WorkSize.y * 0.3f));
+		bkg->AddRectFilled(ImVec2(p.x - 20, p.y - 10), ImVec2(p.x + sz.x + 20, p.y + sz.y + 10), IM_COL32(22, 18, 12, 205), 4.0f);
+		bkg->AddRect(ImVec2(p.x - 20, p.y - 10), ImVec2(p.x + sz.x + 20, p.y + sz.y + 10), IM_COL32(215, 178, 86, 230), 4.0f, 0, 1.5f);
+		bkg->AddText(p, IM_COL32(255, 232, 160, 255), txt);
+	}
+
+	if (steps)
+		snprintf(buf, sizeof buf, "%.2fx", steps * World::gamespeed_step);
+	else
+		snprintf(buf, sizeof buf, "Paused");
+	if (int dir = control("Speed", buf, "Slower", "Faster", "Game speed, 0.50x to 2.00x. Keys: - and +, F3 to pause")) {
+		play_sfx(SfxId::ui_click);
+		e->client->send_gamespeed_control(dir > 0 ? NetGamespeedType::increase : NetGamespeedType::decrease);
+	}
+	snprintf(buf, sizeof buf, "%d%%", (int)std::lround(zoom_target * 100.0f));
+	if (int dir = control("Zoom", buf, "Zoom Out", "Zoom In", "Zoom. You can also use the mouse wheel")) {
+		play_sfx(SfxId::ui_click);
+		zoom_step(dir);
+	}
+}
+
 void UICache::show_idle_villager_badge() {
 	hud_overlay_rects.clear();
 	if (!bkg || !vp || e->menu_state == MenuState::editor_scenario)
@@ -942,6 +1267,8 @@ void UICache::show_idle_villager_badge() {
 			}
 		}
 	}
+
+	wonder_y = show_town_bell(wonder_y);
 
 	// Wonder Victory countdown banner(s) for any completed Wonder on the map.
 	const unsigned my_team = me < e->gv.players.size() ? e->gv.players[me].init.team : 0u;
@@ -984,6 +1311,20 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 	state = HudState::start;
 	help_line.clear();
 	hud_buttons.clear();
+
+	if (attack_arming && selected_units([](EntityType t) { return is_combat_unit(t); }).empty())
+		attack_arming = false;
+	if (attack_arming) {
+		const ImVec2 m = ImGui::GetIO().MousePos;
+		const ImU32 col = IM_COL32(255, 84, 68, 255);
+		help_line = "Attack-move: left-click where to go. Right-click or Esc to cancel";
+		bkg->AddCircle(m, 13.0f, IM_COL32(0, 0, 0, 200), 0, 4.0f);
+		bkg->AddCircle(m, 13.0f, col, 0, 2.0f);
+		for (int i = 0; i < 4; ++i) {
+			const float dx = i == 0 ? 1.0f : i == 1 ? -1.0f : 0.0f, dy = i == 2 ? 1.0f : i == 3 ? -1.0f : 0.0f;
+			bkg->AddLine(ImVec2(m.x + dx * 9, m.y + dy * 9), ImVec2(m.x + dx * 18, m.y + dy * 18), col, 2.0f);
+		}
+	}
 
 	std::optional<Entity> ent = first_selected_entity();
 	if (!ent.has_value())
@@ -1280,6 +1621,9 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 				cmds.push_back(cmd);
 			}
 
+			if (is_tower(ent->type))
+				show_tower_commands(*ent, cmds.empty() ? x0 : x0 + 270 * scale, y0);
+
 			// 2 rows x 5 columns = 10 slots so building commands never overflow below the HUD bar.
 			static IdPoolRef cmd_page_ref = invalid_ref;
 			static unsigned cmd_page = 0;
@@ -1325,23 +1669,22 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 							show_notice(shortage_text(pv.res, ucost));
 						else if (ent->research_id)
 							show_notice("Cannot train while researching.");
-						else if (ent->train_count && ent->train_type != rule.unit)
-							show_notice("Already training a different unit.");
-						else if (ent->train_count >= 5)
-							show_notice("Training queue is full (5 max).");
+						else if (ent->train_count >= train_queue_max)
+							show_notice("Training queue is full (" + std::to_string(train_queue_max) + " max).");
 						else if (e->client)
 							e->client->entity_train(ent->ref, rule.unit);
 					}
 					bkg->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw - 4, by + bh - 4), IM_COL32(18, 16, 12, 255));
 					image(img_unit, bx, by, scale);
-					if (ent->train_count && ent->train_type == rule.unit) {
+					if (unsigned queued = ent->queued_count(rule.unit)) {
+						const float unit_pct = ent->train_type == rule.unit ? active_pct : 0.0f;
 						// Highlight active queued unit button with progress bar and queue count badge.
 						float bar_h = 5 * scale;
 						bkg->AddRectFilled(ImVec2(bx, by + bh - 4 - bar_h), ImVec2(bx + bw - 4, by + bh - 4), IM_COL32(0, 0, 0, 200));
-						bkg->AddRectFilled(ImVec2(bx, by + bh - 4 - bar_h), ImVec2(bx + (bw - 4) * active_pct, by + bh - 4), IM_COL32(64, 210, 96, 255));
+						bkg->AddRectFilled(ImVec2(bx, by + bh - 4 - bar_h), ImVec2(bx + (bw - 4) * unit_pct, by + bh - 4), IM_COL32(64, 210, 96, 255));
 						bkg->AddRect(ImVec2(bx - 2, by - 2), ImVec2(bx - 2 + bw, by - 2 + bh), IM_COL32(80, 230, 110, 255), 0.0f, 0, 2.0f);
 						char badge[16];
-						snprintf(badge, sizeof badge, "x%u", ent->train_count);
+						snprintf(badge, sizeof badge, "x%u", queued);
 						ImVec2 bsz = ImGui::CalcTextSize(badge);
 						float qx = bx - 2 + bw - bsz.x - 4 * scale;
 						float qy = by;
@@ -1473,23 +1816,36 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 					}
 				} else if (ent->train_count) {
 					const EntityInfo &trained = entity_info.at((unsigned)ent->train_type);
-					const gfx::ImageRef &iu = a.at(s_units.try_at(ent->playerid, trained.icon));
-					float gap = avail_w < 190.0f * scale ? std::max(2.0f * scale, std::floor(avail_w * 0.02f)) : 5.0f * scale;
-					float isz = std::min(34.0f * scale, std::floor((avail_w - 4.0f * gap) / 5.0f));
-					isz = std::max(16.0f * scale, isz);
+					// One icon for each run of equal units, in the order they will be trained.
+					struct QueueRun { EntityType type; unsigned first, count; };
+					std::vector<QueueRun> runs;
+					for (unsigned i = 0; i < ent->train_count && i < train_queue_max; ++i) {
+						EntityType t = ent->queued_type(i);
+						if (runs.empty() || runs.back().type != t)
+							runs.push_back({ t, i, 1 });
+						else
+							++runs.back().count;
+					}
+					const unsigned show_n = (unsigned)runs.size();
+					const float cols = (float)std::max(5u, show_n);
+					float gap = (avail_w < 190.0f * scale || show_n > 5) ? std::max(2.0f * scale, std::floor(avail_w * 0.01f)) : 5.0f * scale;
+					float isz = std::min(34.0f * scale, std::floor((avail_w - (cols - 1.0f) * gap) / cols));
+					isz = std::max(10.0f * scale, isz);
 					char hdr[64];
 					if (avail_w < 190.0f * scale)
-						snprintf(hdr, sizeof hdr, "%s (%u/5) %us", trained.name.c_str(), ent->train_count, active_secs);
+						snprintf(hdr, sizeof hdr, "%s (%u/%u) %us", trained.name.c_str(), ent->train_count, train_queue_max, active_secs);
 					else
-						snprintf(hdr, sizeof hdr, "Queue: %s (%u/5) - %us", trained.name.c_str(), ent->train_count, active_secs);
+						snprintf(hdr, sizeof hdr, "Queue: %s (%u/%u) - %us", trained.name.c_str(), ent->train_count, train_queue_max, active_secs);
 					ImVec2 hsz = ImGui::CalcTextSize(hdr);
 					float hx = strip_x, hy = strip_y - 2 * scale;
 					float hw = std::min(hsz.x, std::max(0.0f, strip_max_x - hx - 3));
 					bkg->AddRectFilled(ImVec2(hx - 2, hy - 1), ImVec2(hx + hw + 3, hy + hsz.y + 1), IM_COL32(18, 12, 6, 185));
 					bkg->AddText(ImVec2(hx, hy), IM_COL32_WHITE, hdr);
 					float qy = strip_y + 14 * scale;
-					unsigned show_n = std::min(ent->train_count, 5u);
 					for (unsigned qi = 0; qi < show_n; ++qi) {
+						const QueueRun &run = runs[qi];
+						const EntityInfo &queued = entity_info.at((unsigned)run.type);
+						const gfx::ImageRef &iu = a.at(s_units.try_at(ent->playerid, queued.icon));
 						float qx = strip_x + qi * (isz + gap);
 						bool qhov = mouse_over(qx - 1, qy - 1, isz + 2, isz + 2);
 						bkg->AddRectFilled(ImVec2(qx - 1, qy - 1), ImVec2(qx + isz + 1, qy + isz + 1), IM_COL32(18, 16, 12, 245));
@@ -1502,19 +1858,24 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 						} else {
 							bkg->AddRectFilled(ImVec2(qx, qy), ImVec2(qx + isz, qy + isz), IM_COL32(0, 0, 0, 75));
 							bkg->AddRect(ImVec2(qx - 1, qy - 1), ImVec2(qx + isz + 1, qy + isz + 1), qhov ? IM_COL32(255, 72, 72, 255) : IM_COL32(180, 180, 180, 180), 0.0f, 0, 1.5f);
-							char nbuf[8];
-							snprintf(nbuf, sizeof nbuf, "%u", qi + 1);
-							bkg->AddText(ImVec2(qx + 3 * scale, qy + 1 * scale), IM_COL32_WHITE, nbuf);
+						}
+						if (run.count > 1) {
+							char nbuf[16];
+							snprintf(nbuf, sizeof nbuf, "x%u", run.count);
+							ImVec2 nsz = ImGui::CalcTextSize(nbuf);
+							float nx = qx + isz - nsz.x - 1 * scale;
+							bkg->AddRectFilled(ImVec2(nx - 1, qy), ImVec2(qx + isz, qy + nsz.y), IM_COL32(0, 0, 0, 190));
+							bkg->AddText(ImVec2(nx, qy), IM_COL32(150, 255, 165, 255), nbuf);
 						}
 						if (qhov) {
 							bkg->AddRectFilled(ImVec2(qx, qy), ImVec2(qx + isz, qy + isz), IM_COL32(120, 12, 12, 120));
 							bkg->AddLine(ImVec2(qx + 4 * scale, qy + 4 * scale), ImVec2(qx + isz - 4 * scale, qy + isz - 4 * scale), IM_COL32(255, 64, 64, 255), 3.0f);
 							bkg->AddLine(ImVec2(qx + isz - 4 * scale, qy + 4 * scale), ImVec2(qx + 4 * scale, qy + isz - 4 * scale), IM_COL32(255, 64, 64, 255), 3.0f);
-							help_line = "Click to cancel " + trained.name + " (refunds cost)";
+							help_line = "Click to cancel one " + queued.name + " (refunds cost)";
 							if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
 								play_sfx(SfxId::hud_click);
 								if (e->client)
-									e->client->entity_cancel_train(ent->ref);
+									e->client->entity_cancel_train(ent->ref, run.first + run.count - 1);
 							}
 						}
 					}
@@ -1546,6 +1907,7 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 			hud_buttons.push_back({"Build", x0 - 2, y0 - 2, bw, bh, true, false});
 			if (mouse_over(x0 - 2, y0 - 2, bw, bh))
 				help_line = "[B] Build";
+			show_unit_commands(x0 + bw + 6 * scale, y0 - 2);
 		} else {
 			state = HudState::buildmenu;
 			if (ent->playerid >= e->gv.players.size())
@@ -1632,6 +1994,8 @@ void UICache::show_hud_selection(float menubar_left, float top, float menubar_h)
 					help_line = phelp;
 			}
 		}
+	} else if (is_unit(ent->type)) {
+		show_unit_commands(menubar_left + 140 * scale, top + 8 * scale);
 	}
 }
 

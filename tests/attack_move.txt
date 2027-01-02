@@ -1,0 +1,65 @@
+players 2
+start
+wait 300
+cheats on
+chat no fog
+chat woodstock
+chat pepperoni pizza
+chat coinage
+chat quarry
+wait 200
+# the enemy soldiers are called home: chase them a bit, then continue to the destination
+spawn clubman 1 10 0 6
+spawn clubman 2 -8 0 2
+wait 300
+selectall clubman
+wait 100
+key a
+wait 200
+key escape
+amove -16 0
+wait 60
+flagcheck amove 1 min
+until fighting unit 1
+until flagcheck amove 0
+killplayer 2 units
+wait 300
+# a house on the way, the tower behind it is more dangerous and goes first
+spawn clubman 1 6 0 14
+spawn house 2 -2 6
+spawn watch_tower 2 -5 9
+wait 200
+selectall clubman
+amove -3 16
+until fighting watch_tower 1
+until focus attacking
+wait 200
+until count watch_tower 2 0 max
+until fighting house 1
+until flagcheck amove 0
+check
+# with the mouse: tap A, then click on the map. Escape and a right click cancel
+spawn clubman 1 6 0 3
+wait 200
+focus clubman
+wait 200
+key a
+wait 200
+click 560 300
+until flagcheck amove 1 min
+until flagcheck amove 0
+# buildings first
+killplayer 2 units
+killplayer 1 units
+wait 200
+spawn clubman 1 10 0 6
+wait 200
+spawn house 2 15 3
+spawn villager 2 15 -3 2
+selectall clubman
+wait 100
+key q
+wait 200
+amove 22 0
+until fighting building 1
+expect fighting worker 1

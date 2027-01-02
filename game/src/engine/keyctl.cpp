@@ -44,9 +44,11 @@ KeyboardController::KeyboardController()
 	keys[SDLK_DELETE] = GameKey::kill_entity;
 	keys[SDLK_RETURN] = GameKey::toggle_chat;
 	keys[SDLK_RETURN2] = GameKey::toggle_chat;
-	keys[SDLK_F3] = GameKey::toggle_pause;
+	keys[SDLK_F3] = keys[SDLK_PAUSE] = GameKey::toggle_pause;
 	keys[SDLK_KP_PLUS] = GameKey::gamespeed_increase;
 	keys[SDLK_KP_MINUS] = GameKey::gamespeed_decrease;
+	keys[SDLK_EQUALS] = keys[SDLK_PLUS] = GameKey::gamespeed_increase;
+	keys[SDLK_MINUS] = GameKey::gamespeed_decrease;
 	keys[SDLK_F11] = GameKey::toggle_fullscreen;
 	keys[SDLK_F1] = GameKey::open_help;
 	keys[SDLK_GRAVE] = GameKey::toggle_debug_window;

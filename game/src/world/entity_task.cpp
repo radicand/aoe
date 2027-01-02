@@ -18,4 +18,17 @@ EntityTask EntityTask::research_task(IdPoolRef ref, unsigned tech) {
 	return task;
 }
 
+EntityTask EntityTask::cancel_train_task(IdPoolRef ref, unsigned slot) {
+	EntityTask task(EntityTaskType::cancel_train, ref, invalid_ref);
+	task.info_value = slot;
+	return task;
+}
+
+EntityTask EntityTask::rally_task(IdPoolRef ref, bool set, uint32_t x, uint32_t y) {
+	EntityTask task(ref, x, y);
+	task.type = EntityTaskType::set_rally;
+	task.info_value = set ? 1 : 0;
+	return task;
+}
+
 }

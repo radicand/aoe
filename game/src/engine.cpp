@@ -843,6 +843,7 @@ void Engine::cam_reset() {
 
 void Engine::goto_menu(MenuState state) {
 	menu_state = state;
+	ui.clear_groups(); // units of another game
 
 	const MenuInfo &mi = GetMenuInfo(state);
 	keyctl.clear(mi.keyboard_mode);
@@ -934,7 +935,7 @@ void Engine::idle_game() {
 	float dt = std::min(io.DeltaTime, 0.1f);
 	int dx = 0, dy = 0;
 
-	if (keyctl.is_down(GameKey::key_left )) --dx;
+	if (keyctl.is_down(GameKey::key_left ) && !ui.attack_key_pending()) --dx;
 	if (keyctl.is_down(GameKey::key_right)) ++dx;
 	if (keyctl.is_down(GameKey::key_up   )) --dy;
 	if (keyctl.is_down(GameKey::key_down )) ++dy;
@@ -1382,6 +1383,12 @@ int Engine::mainloop() {
 				boot_dir = "assets";
 			else if (NativeAssetAdapter::has_native_pack("../assets"))
 				boot_dir = "../assets";
+		} else if (!NativeAssetAdapter::has_native_pack(boot_dir)) {
+			// installed copy: use the assets next to the executable, also if it is started from another directory
+			const char *base = SDL_GetBasePath();
+			std::string bundled = std::string(base ? base : "") + "assets";
+			if (NativeAssetAdapter::has_native_pack(bundled))
+				boot_dir = bundled;
 		}
 		verify_game_data(boot_dir);
 
@@ -1586,6 +1593,8 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 					keyctl.up(event.key);
 					break;
 				}
+				if (capture_keys() && event.key.key == SDLK_A)
+					ui.unit_hotkey_up('a');
 				key_tapped(sdl, keyctl.up(event.key));
 				break;
 			case SDL_EVENT_KEY_DOWN:
@@ -1608,6 +1617,10 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 						ui.cancel_placement();
 						break;
 					}
+					if (ui.cancel_attack_move())
+						break;
+					if (!ui.build_menu_open() && ui.clear_selection())
+						break;
 				}
 				if (menu_state == MenuState::multiplayer_menu && !io.WantCaptureKeyboard && event.key.key == SDLK_ESCAPE) {
 					next_menu_state = MenuState::start;
@@ -1626,6 +1639,20 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 				}
 				ImGui_ImplSDL3_ProcessEvent(&event);
 
+				// unit groups. use the position of the key, because digits need shift on some keyboards
+				if (capture_keys() && menu_state != MenuState::editor_scenario && !io.WantCaptureKeyboard && !show_chat && !show_chat_history
+					&& event.key.scancode >= SDL_SCANCODE_1 && event.key.scancode <= SDL_SCANCODE_9)
+				{
+					unsigned idx = (unsigned)(event.key.scancode - SDL_SCANCODE_1);
+					if (event.key.repeat)
+						break;
+					if (event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))
+						ui.save_group(idx);
+					else
+						ui.select_group(idx);
+					break;
+				}
+
 				if (capture_keys() && !io.WantCaptureKeyboard) {
 					if (ui.build_menu_open()) {
 						if (event.key.key == SDLK_ESCAPE) {
@@ -1640,6 +1667,9 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 					} else if (event.key.key >= SDLK_A && event.key.key <= SDLK_Z) {
 						char ch = (char)('a' + (event.key.key - SDLK_A));
 						if (ui.try_train_hotkey(ch))
+							break;
+						if (menu_state != MenuState::editor_scenario && !(event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_ALT))
+							&& ui.try_unit_hotkey(ch, event.key.repeat))
 							break;
 					}
 				}

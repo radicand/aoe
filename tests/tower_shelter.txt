@@ -1,0 +1,65 @@
+players 2
+start
+wait 300
+cheats on
+chat no fog
+chat woodstock
+chat pepperoni pizza
+chat coinage
+chat quarry
+wait 200
+# --- towers
+spawn villager 1 -6 6 12
+spawn watch_tower 1 7 7
+wait 500
+selectall villager
+key ctrl+3
+wait 100
+clickbtn Seek Shelter
+wait 400
+flagcheck shelter 8 min
+wait 9000
+inside 10
+count villager 1 5
+count villager 1 5 max
+select watch_tower
+wait 200
+clickbtn Return to Work
+wait 400
+inside 0
+count villager 1 15
+key 3
+wait 200
+selcheck villager 15
+check
+# one villager at work, then inside and back to the same work
+key escape
+key g
+wait 9000
+inside 10
+key r
+wait 500
+inside 0
+# enemies come close
+wait 9000
+spawn clubman 2 -6 6 2
+wait 400
+until flagcheck shelter 1 min
+wait 6000
+inside 1 min
+killplayer 2 units
+wait 300
+key r
+wait 300
+inside 0
+# the tower is destroyed with villagers in it
+wait 2000
+key g
+wait 8000
+inside 10
+select watch_tower
+key delete
+wait 1000
+count watch_tower 1 0 max
+count villager 1 13
+check

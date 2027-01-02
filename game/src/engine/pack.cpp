@@ -47,6 +47,28 @@ IdPoolRef ImagePacker::add_img(int hotspot_x, int hotspot_y, SDL_Surface *surf, 
 	return ins.first->first;
 }
 
+/**
+ * Give transparent pixels next to visible ones the same color, but keep them transparent.
+ * Otherwise scaling blends their black into the edges, which shows up as dark outlines.
+ */
+static void bleed_edges(uint32_t *px, int w, int h, int pitch) {
+	const uint32_t rgb = SDL_BYTEORDER == SDL_LIL_ENDIAN ? 0x00ffffffu : 0xffffff00u;
+	const uint32_t alpha = ~rgb;
+
+	for (int y = 0; y < h; ++y) {
+		uint32_t *row = px + (size_t)y * pitch;
+		const uint32_t *up = y ? row - pitch : row, *down = y + 1 < h ? row + pitch : row;
+		for (int x = 0; x < w; ++x) {
+			if (row[x] & alpha)
+				continue;
+			const uint32_t l = x ? row[x - 1] : 0, r = x + 1 < w ? row[x + 1] : 0;
+			const uint32_t src = (l & alpha) ? l : (r & alpha) ? r : (up[x] & alpha) ? up[x] : (down[x] & alpha) ? down[x] : 0;
+			if (src)
+				row[x] = src & rgb;
+		}
+	}
+}
+
 Tileset ImagePacker::collect(int w, int h) {
 	ZoneScoped;
 
@@ -149,6 +171,8 @@ Tileset ImagePacker::collect(int w, int h) {
 			int p1 = ts.surf->pitch >> 2, p0 = tmp->pitch >> 2;
 			int sw = tmp->w, sh = tmp->h;
 			int ix = r.bnds.x, iy = r.bnds.y;
+
+			bleed_edges((uint32_t*)tmp->pixels, sw, sh, p0);
 
 			// copy interior rows + left/right 1px clamped border
 			for (int y0 = 0; y0 < sh; ++y0) {

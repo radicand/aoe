@@ -20,7 +20,9 @@ static float min_weapon_range(EntityType t) noexcept;
 
 EntityView::EntityView() : ref(invalid_ref), type(EntityType::town_center), playerid(0), x(0), y(0), angle(0), subimage(0), state(EntityState::alive), xflip(false), stats(entity_info.at((unsigned)type)), train_left(0), train_count(0), train_type(EntityType::villager), research_left(0), research_id(0), food_left(0), built(true), target_ref(invalid_ref), attack_cd(0.0f), proj_tx(0.0f), proj_ty(0.0f) {}
 
-EntityView::EntityView(const Entity &e) : ref(e.ref), type(e.type), playerid(e.playerid), x(e.x), y(e.y), angle(e.angle), subimage(e.subimage), state(e.state), xflip(e.xflip), stats(e.stats), train_left(e.train_left), train_count(e.type == EntityType::trade_ship ? (((unsigned)e.trade_phase << 8) | (unsigned)e.trade_res) : e.train_count), train_type(e.train_type), research_left(e.research_left), research_id(e.research_id), food_left(e.type == EntityType::trade_ship ? e.trade_gold : e.food_left), built(e.built), target_ref(e.target_ref), attack_cd(e.attack_cd), proj_tx(e.proj_tx), proj_ty(e.proj_ty) {}
+EntityView::EntityView(const Entity &e) : ref(e.ref), type(e.type), playerid(e.playerid), x(e.x), y(e.y), angle(e.angle), subimage(e.subimage), state(e.state), xflip(e.xflip), stats(e.stats), train_left(e.train_left), train_count(e.type == EntityType::trade_ship ? (((unsigned)e.trade_phase << 8) | (unsigned)e.trade_res) : e.train_count), train_type(e.train_type), research_left(e.research_left), research_id(e.research_id), food_left(e.type == EntityType::trade_ship ? e.trade_gold : e.food_left), built(e.built), target_ref(e.target_ref), attack_cd(e.attack_cd), proj_tx(e.proj_tx), proj_ty(e.proj_ty), train_queue(e.train_queue), has_rally(e.has_rally), rally_x(e.rally_x), rally_y(e.rally_y)
+	, flags((uint8_t)((e.seeking ? flag_seeking : 0) | (e.seek_failed ? flag_seek_failed : 0) | (e.shelter_target != invalid_ref ? flag_sheltering : 0) | (e.attack_move.active ? flag_attack_move : 0)))
+	, garrison(is_tower(e.type) ? (uint8_t)e.cargo.size() : 0) {}
 
 Entity::Entity(IdPoolRef ref) : ref(ref), type(EntityType::town_center), playerid(0), x(0), y(0), angle(0), target_ref(invalid_ref), target_x(0), target_y(0), subimage(0), state(EntityState::alive), xflip(false), autotask(false), stats(entity_info.at((unsigned)type)), build_progress(0), food_left(0) {}
 
@@ -28,7 +30,34 @@ Entity::Entity(IdPoolRef ref, EntityType type, unsigned playerid, float x, float
 
 Entity::Entity(IdPoolRef ref, EntityType type, float x, float y, unsigned subimage) : ref(ref), type(type), playerid(0), x(x), y(y), angle(0), target_ref(invalid_ref), target_x(0), target_y(0), subimage(subimage), state(EntityState::alive), xflip(false), autotask(false), stats(entity_info.at((unsigned)type)), build_progress(0), food_left(is_fish(type) ? fish_base_food : 0) {}
 
-Entity::Entity(const EntityView &ev) : ref(ev.ref), type(ev.type), playerid(ev.playerid), x(ev.x), y(ev.y), angle(ev.angle), target_ref(ev.target_ref), target_x(0), target_y(0), subimage(ev.subimage), state(ev.state), xflip(ev.xflip), autotask(false), stats(ev.stats), build_progress(0), attack_cd(ev.attack_cd), proj_tx(ev.proj_tx), proj_ty(ev.proj_ty), train_left(ev.train_left), train_count(ev.train_count), train_type(ev.train_type), research_left(ev.research_left), research_id(ev.research_id), food_left(ev.food_left), built(ev.built) {}
+Entity::Entity(const EntityView &ev) : ref(ev.ref), type(ev.type), playerid(ev.playerid), x(ev.x), y(ev.y), angle(ev.angle), target_ref(ev.target_ref), target_x(0), target_y(0), subimage(ev.subimage), state(ev.state), xflip(ev.xflip), autotask(false), stats(ev.stats), build_progress(0), attack_cd(ev.attack_cd), proj_tx(ev.proj_tx), proj_ty(ev.proj_ty), train_left(ev.train_left), train_count(ev.train_count), train_type(ev.train_type), train_queue(ev.train_queue), has_rally(ev.has_rally), rally_x(ev.rally_x), rally_y(ev.rally_y), research_left(ev.research_left), research_id(ev.research_id), food_left(ev.food_left), built(ev.built), flags(ev.flags), garrison(ev.garrison) {}
+
+unsigned Entity::queued_count(EntityType t) const noexcept {
+	unsigned n = 0;
+	if (is_building())
+		for (unsigned i = 0; i < train_count && i < train_queue_max; ++i)
+			n += queued_type(i) == t;
+	return n;
+}
+
+void Entity::queue_push(EntityType t) noexcept {
+	if (train_count >= train_queue_max)
+		return;
+	train_queue[train_count] = (uint8_t)t;
+	if (!train_count)
+		train_type = t;
+	++train_count;
+}
+
+void Entity::queue_erase(unsigned slot) noexcept {
+	if (slot >= train_count || train_count > train_queue_max)
+		return;
+	train_queue[0] = (uint8_t)train_type;
+	for (unsigned i = slot; i + 1 < train_count; ++i)
+		train_queue[i] = train_queue[i + 1];
+	if (--train_count)
+		train_type = (EntityType)train_queue[0];
+}
 
 bool Entity::die() noexcept {
 	if (!is_alive())
@@ -86,14 +115,19 @@ float Entity::lookat(float x, float y) noexcept {
 
 bool Entity::plan_path(WorldView &wv) noexcept {
 	float gx = target_x, gy = target_y;
-	if (!snap_goal(wv, type, gx, gy, ref))
+	// A reserved attack spot is already checked. Snapping would push tightly packed attackers off it.
+	const bool reserved = stand_ref != invalid_ref && stand_ref == target_ref;
+	if (!reserved && !snap_goal(wv, type, gx, gy, ref))
 		return false;
 	target_x = gx;
 	target_y = gy;
 	path_gx = gx;
 	path_gy = gy;
 	path_i = 0;
-	return find_tile_path(wv, type, x, y, gx, gy, path, ref);
+	if (!find_tile_path(wv, type, x, y, gx, gy, path, ref))
+		return false;
+	smooth_path(wv, type, x, y, gx, gy, path);
+	return true;
 }
 
 static bool step_aside(Entity &e, WorldView &wv) noexcept {
@@ -175,11 +209,21 @@ bool Entity::move(WorldView &wv) noexcept {
 
 	float speed = wv.move_speed(*this);
 	float goal_x = target_x, goal_y = target_y;
-	if (path_i < path.size()) {
-		goal_x = path[path_i].first + 0.5f;
-		goal_y = path[path_i].second + 0.5f;
-	}
+	auto next_goal = [&]() {
+		goal_x = target_x;
+		goal_y = target_y;
+		if (path_i >= path.size())
+			return;
+		const std::pair<int, int> &p = path[path_i];
+		// Walk straight to the exact stand in the last tile. Going to its center first made units hop sideways on arrival.
+		if (path_i + 1 == path.size() && (int)std::floor(target_x) == p.first && (int)std::floor(target_y) == p.second)
+			return;
+		goal_x = p.first + 0.5f;
+		goal_y = p.second + 0.5f;
+	};
+	next_goal();
 
+	float step = speed;
 	float distance = lookat(goal_x, goal_y);
 	if (distance < speed) {
 		int nx = (int)goal_x, ny = (int)goal_y;
@@ -189,7 +233,12 @@ bool Entity::move(WorldView &wv) noexcept {
 		y = goal_y;
 		if (path_i + 1 < path.size()) {
 			path_i++;
-			return true;
+			// Spend what is left of this tick on the next leg, otherwise units stutter at every turn.
+			step -= distance;
+			next_goal();
+			if (step < 0.0001f || lookat(goal_x, goal_y) <= step)
+				return true;
+			goto walk;
 		}
 		float fx = target_x, fy = target_y;
 		if (!wv.unit_space_free(fx, fy, type, ref, false)) {
@@ -254,11 +303,16 @@ bool Entity::move(WorldView &wv) noexcept {
 			lookat(site->x, site->y);
 			return set_state(EntityState::build);
 		}
+		if (target_ref == invalid_ref && has_face) {
+			angle = face_angle;
+			has_face = false;
+		}
 		return set_state(target_ref != invalid_ref ? EntityState::attack : EntityState::alive);
 	}
 
-	float nx = x + speed * cos(angle);
-	float ny = y + speed * sin(angle);
+walk:
+	float nx = x + step * cos(angle);
+	float ny = y + step * sin(angle);
 	// A unit left inside a footprint cannot step off if every short step stays blocked.
 	bool escaping = !tile_passable(wv, type, (int)x, (int)y);
 	if (!tile_passable(wv, type, (int)nx, (int)ny) && !escaping) {
@@ -275,6 +329,8 @@ bool Entity::move(WorldView &wv) noexcept {
 				x += (cdx / cd) * speed;
 				y += (cdy / cd) * speed;
 			}
+			// The straight legs were only checked from where we stood before, so plan again from here.
+			path.clear();
 			return true;
 		}
 		path.clear();
@@ -284,6 +340,71 @@ bool Entity::move(WorldView &wv) noexcept {
 	x = nx;
 	y = ny;
 	return true;
+}
+
+// Melee units may stand in two rows around a building, so a big group can all join in.
+static constexpr float siege_gap_max = 1.15f;
+
+/** Distance between a point and the edge of a building's footprint. */
+static float footprint_gap(const Entity &b, float x, float y) noexcept {
+	int span = std::max(1, (int)entity_info.at((unsigned)b.type).size);
+	float x0 = (float)((int)b.x - span / 2), y0 = (float)((int)b.y - span / 2);
+	float dx = x - std::clamp(x, x0, x0 + span), dy = y - std::clamp(y, y0, y0 + span);
+	return std::sqrt(dx * dx + dy * dy);
+}
+
+bool Entity::melee_siege(const Entity &b) const noexcept {
+	return aoe::is_building(b.type) && b.playerid != playerid && !is_building() && !is_boat(type)
+		&& type != EntityType::priest && weapon_range(type) == 0.0f && min_weapon_range(type) == 0.0f;
+}
+
+/**
+ * Give every melee attacker its own spot around the building, instead of sending all to the nearest edge.
+ * \a handled is false if there is no spot we can walk to.
+ */
+bool Entity::attack_building(WorldView &wv, Entity &b, bool &handled) noexcept {
+	handled = true;
+	if (state == EntityState::attack) {
+		if (footprint_gap(b, x, y) <= siege_gap_max + 0.1f)
+			return false;
+		stand_ref = invalid_ref;
+	}
+
+	if (stand_ref != b.ref) {
+		if (stand_wait > 0) {
+			--stand_wait;
+			handled = false;
+			return false;
+		}
+		int span = std::max(1, (int)entity_info.at((unsigned)b.type).size);
+		float sx = x, sy = y;
+		if (!attack_stand(wv, type, x, y, (int)b.x, (int)b.y, span, siege_gap_max, sx, sy, ref)) {
+			stand_wait = 20;
+			handled = false;
+			return false;
+		}
+		target_x = sx;
+		target_y = sy;
+		stand_ref = b.ref;
+		path.clear();
+	}
+
+	bool d = try_state(EntityState::attack_follow);
+	float dx = target_x - x, dy = target_y - y;
+	float speed = wv.move_speed(*this);
+	if (dx * dx + dy * dy > speed * speed)
+		return d | move(wv);
+
+	if (!wv.unit_space_free(target_x, target_y, type, ref, false, siege_spacing_tight - 0.02f)) {
+		// Somebody else got here first, look for another spot.
+		stand_ref = invalid_ref;
+		return d;
+	}
+	x = target_x;
+	y = target_y;
+	path.clear();
+	lookat(b.x, b.y);
+	return d | try_state(EntityState::attack);
 }
 
 bool Entity::attack(WorldView &wv) noexcept {
@@ -312,6 +433,13 @@ bool Entity::attack(WorldView &wv) noexcept {
 	}
 
 	lookat(t->x, t->y);
+
+	if (melee_siege(*t)) {
+		bool handled = false;
+		bool d = attack_building(wv, *t, handled);
+		if (handled)
+			return d;
+	}
 
 	// determine if we have to follow the target to stay in range of attack
 	bool within = in_range(*t);
@@ -688,12 +816,20 @@ bool Entity::hit(WorldView &wv, Entity &aggressor) noexcept {
 
 	// if we don't have a target ourselves, make this our target or if we are collecting resources and get attack by something else
 	const bool hostile = wv.is_enemy(playerid, aggressor.playerid) || (aggressor.playerid == Player::gaia && is_predator(aggressor.type));
+	if (hostile && is_worker(type) && wv.try_shelter(*this, aggressor))
+		return true;
 	if (hostile && this->stats.attack > 0 && (target_ref == invalid_ref
 		|| (is_worker(type) && !is_resource(aggressor.type))
 		|| (state == EntityState::attack_follow && (in_range(aggressor) || (is_boat(type) && is_boat(aggressor.type))))))
 		task_attack(aggressor);
 
 	return true;
+}
+
+void Entity::clear_orders() noexcept {
+	attack_move = AttackMove();
+	shelter_target = invalid_ref;
+	seeking = seek_failed = false;
 }
 
 bool Entity::task_cancel(bool user) noexcept {
@@ -725,14 +861,18 @@ bool Entity::task_move(float x, float y) noexcept {
 	this->target_ref = invalid_ref;
 	this->target_x = x;
 	this->target_y = y;
+	this->stand_ref = invalid_ref;
 	this->path.clear();
 	this->path_i = 0;
 	this->state = EntityState::moving;
 	autotask = false;
 	embark_target = invalid_ref;
+	shelter_target = invalid_ref;
 	unload_pending = false;
 	build_path_backoff = 0;
 	build_path_fails = 0;
+	speed_cap = 0.0f;
+	has_face = false;
 
 	return true;
 }
@@ -768,15 +908,19 @@ bool Entity::task_attack(Entity &e) noexcept {
 	}
 
 	this->target_ref = e.ref;
+	this->stand_ref = invalid_ref;
+	this->stand_wait = 0;
 	// also set target_x, target_y in case the entity cannot be found anymore
 	this->target_x = e.x;
 	this->target_y = e.y;
 	this->path.clear();
 	this->path_i = 0;
 	embark_target = invalid_ref;
+	shelter_target = invalid_ref;
 	unload_pending = false;
 	build_path_backoff = 0;
 	build_path_fails = 0;
+	has_face = false;
 
 	lookat(e.x, e.y);
 
@@ -810,6 +954,12 @@ bool Entity::task_attack(Entity &e) noexcept {
 			newtype = EntityType::worker_hunt;
 		}
 
+		if (is_resource(e.type) || is_huntable(e.type)) {
+			job_ref = e.ref;
+			job_type = e.type;
+			seek_failed = false;
+		}
+
 		set_type(newtype);
 	} else if (type == EntityType::fishing_ship && is_fish(e.type)) {
 		autotask = true;
@@ -818,7 +968,7 @@ bool Entity::task_attack(Entity &e) noexcept {
 		return task_move(e.x, e.y);
 	}
 
-	set_state(in_range(e) ? EntityState::attack : EntityState::attack_follow);
+	set_state(in_range(e) && !melee_siege(e) ? EntityState::attack : EntityState::attack_follow);
 
 	return true;
 }
@@ -833,12 +983,16 @@ bool Entity::task_farm(Entity &farm) noexcept {
 	path.clear();
 	path_i = 0;
 	embark_target = invalid_ref;
+	shelter_target = invalid_ref;
 	unload_pending = false;
 	build_path_backoff = 0;
 	build_path_fails = 0;
+	job_ref = farm.ref;
+	job_type = farm.type;
+	seek_failed = false;
 	lookat(farm.x, farm.y);
 	set_type(EntityType::worker_berries);
-	autotask = false;
+	autotask = true;
 	set_state(in_range(farm) ? EntityState::attack : EntityState::attack_follow);
 	return true;
 }
@@ -855,9 +1009,13 @@ bool Entity::task_build(Entity &building, float x, float y) noexcept {
 	path.clear();
 	path_i = 0;
 	embark_target = invalid_ref;
+	shelter_target = invalid_ref;
 	unload_pending = false;
 	build_path_backoff = 0;
 	build_path_fails = 0;
+	job_ref = building.ref;
+	job_type = building.type;
+	seeking = seek_failed = false;
 	state = EntityState::build_follow;
 	autotask = false;
 	return true;
@@ -1050,6 +1208,10 @@ bool Entity::in_strike_range(const Entity &e) const noexcept {
 		return in_range(e);
 	if (e.type == EntityType::farm && e.playerid == playerid && is_worker(type))
 		return in_range(e);
+
+	// The second row of attackers around a building has to be able to hit it too.
+	if (melee_siege(e))
+		return footprint_gap(e, x, y) <= siege_gap_max + 0.25f;
 
 	// Allow an attack already in progress to land if a moving target stepped just past
 	// normal acquisition reach during the swing/windup animation.

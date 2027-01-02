@@ -25,7 +25,7 @@ void NetPkg::set_player_status(const PlayerView &p) {
 	writef("i", (int)p.index);
 	writef("4i", p.res.wood, p.res.food, p.res.gold, p.res.stone);
 	writef("4i", (int)p.age, (int)p.pop, (int)p.pop_cap,
-		(p.steroids ? 1 : 0) | (p.explored ? 2 : 0) | (p.no_fog ? 4 : 0));
+		(p.steroids ? 1 : 0) | (p.explored ? 2 : 0) | (p.no_fog ? 4 : 0) | (p.smart_seek ? 8 : 0) | (p.auto_shelter ? 16 : 0));
 	writef("4I", p.techs[0], p.techs[1], p.techs[2], p.techs[3]);
 }
 
@@ -51,6 +51,8 @@ PlayerView NetPkg::get_player_status() {
 	view.steroids = flags & 1;
 	view.explored = flags & 2;
 	view.no_fog = flags & 4;
+	view.smart_seek = flags & 8;
+	view.auto_shelter = flags & 16;
 	view.techs[0] = u32(9);
 	view.techs[1] = u32(10);
 	view.techs[2] = u32(11);

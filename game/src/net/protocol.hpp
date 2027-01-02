@@ -3,9 +3,11 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "../world/orders.hpp"
+
 namespace aoe {
 
-static constexpr uint16_t PROTOCOL_VERSION = 2;
+static constexpr uint16_t PROTOCOL_VERSION = 4;
 static constexpr size_t MAX_CHAT_LEN = 240;
 
 enum class ChatChannel : uint8_t {
@@ -178,6 +180,7 @@ enum class NetEntityControlType {
 	kill,
 	task,
 	update_batch,
+	group_order,
 };
 
 static constexpr size_t refsize = 2 * sizeof(uint32_t);
@@ -185,7 +188,7 @@ static constexpr size_t refsize = 2 * sizeof(uint32_t);
 class NetEntityMod final {
 public:
 	NetEntityControlType type;
-	std::variant<std::nullopt_t, IdPoolRef, EntityView, EntityTask, std::vector<EntityView>> data;
+	std::variant<std::nullopt_t, IdPoolRef, EntityView, EntityTask, std::vector<EntityView>, GroupOrder> data;
 
 	static constexpr size_t minsize = 2;
 	static constexpr size_t killsize = minsize + refsize;
@@ -195,6 +198,7 @@ public:
 	NetEntityMod(IdPoolRef ref) : type(NetEntityControlType::kill), data(ref) {}
 	NetEntityMod(const EntityView &e, NetEntityControlType t) : type(t), data(e) {}
 	NetEntityMod(const EntityTask &t) : type(NetEntityControlType::task), data(t) {}
+	NetEntityMod(const GroupOrder &o) : type(NetEntityControlType::group_order), data(o) {}
 	NetEntityMod(std::vector<EntityView> &&batch) : type(NetEntityControlType::update_batch), data(std::move(batch)) {}
 };
 

@@ -106,8 +106,10 @@ public:
 	void set_entity_kill(IdPoolRef);
 	void entity_move(IdPoolRef, float x, float y);
 	void entity_task(IdPoolRef, IdPoolRef, EntityTaskType type=EntityTaskType::infer);
+	void set_group_order(const GroupOrder&);
 	void entity_train(IdPoolRef, EntityType);
-	void entity_cancel_train(IdPoolRef);
+	void entity_cancel_train(IdPoolRef, unsigned slot);
+	void entity_rally(IdPoolRef, bool set, unsigned x, unsigned y);
 	void entity_place(IdPoolRef, EntityType, unsigned x, unsigned y);
 	void entity_research(IdPoolRef, unsigned tech);
 	NetEntityMod get_entity_mod();

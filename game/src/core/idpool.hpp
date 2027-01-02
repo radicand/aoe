@@ -48,7 +48,14 @@ public:
 		return ins;
 	}
 
+	/** Put something back that was erased before, under the same ref. */
+	auto restore(const IdPoolRef &r, const T &val) {
+		return values.emplace(r, val);
+	}
+
 	// access
+	auto find(const IdPoolRef &r) const noexcept { return values.find(r); }
+
 	T *try_get(const IdPoolRef &r) noexcept {
 		auto it = values.find(r);
 		return it != values.end() ? &it->second : nullptr;

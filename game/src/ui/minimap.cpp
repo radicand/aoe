@@ -290,12 +290,17 @@ bool UICache::minimap_left_input() {
 	}
 
 	float tx = 0.0f, ty = 0.0f;
-	bool inside = mm_to_tile(io.MousePos.x, io.MousePos.y, (float)e->gv.t.w, (float)e->gv.t.h, cx, cy, hw, hh, tx, ty);
+	const ImVec2 mouse(screen_mouse());
+	bool inside = mm_to_tile(mouse.x, mouse.y, (float)e->gv.t.w, (float)e->gv.t.h, cx, cy, hw, hh, tx, ty);
+	if (!minimap_dragging && inside && io.MouseDownDuration[0] <= 0.0f && cancel_attack_move()) {
+		order_move((unsigned)std::clamp((int)tx, 0, (int)e->gv.t.w - 1), (unsigned)std::clamp((int)ty, 0, (int)e->gv.t.h - 1), true);
+		return true;
+	}
 	if (minimap_dragging || (inside && io.MouseDownDuration[0] <= 0.0f)) {
 		minimap_dragging = true;
 		// Clamp cursor to diamond while dragging smoothly.
-		float u = std::clamp((io.MousePos.x - cx) / hw, -1.0f, 1.0f);
-		float v = std::clamp((io.MousePos.y - cy) / hh, -1.0f, 1.0f);
+		float u = std::clamp((mouse.x - cx) / hw, -1.0f, 1.0f);
+		float v = std::clamp((mouse.y - cy) / hh, -1.0f, 1.0f);
 		float mag = std::fabs(u) + std::fabs(v);
 		if (mag > 1.0f) { u /= mag; v /= mag; }
 		float nx = (u + v + 1.0f) * 0.5f;
@@ -322,23 +327,15 @@ bool UICache::minimap_right_input() {
 	float hh = minimap_rect.h * 0.5f;
 
 	float tx = 0.0f, ty = 0.0f;
-	if (!mm_to_tile(io.MousePos.x, io.MousePos.y, (float)e->gv.t.w, (float)e->gv.t.h, cx, cy, hw, hh, tx, ty))
+	const ImVec2 mouse(screen_mouse());
+	if (!mm_to_tile(mouse.x, mouse.y, (float)e->gv.t.w, (float)e->gv.t.h, cx, cy, hw, hh, tx, ty))
 		return false;
 
 	if (!e->client)
 		return true;
 	unsigned gx = (unsigned)std::clamp((int)tx, 0, (int)e->gv.t.w - 1);
 	unsigned gy = (unsigned)std::clamp((int)ty, 0, (int)e->gv.t.h - 1);
-	bool moved = false;
-	for (IdPoolRef ref : selected) {
-		Entity *ent = e->gv.try_get(ref);
-		if (!ent || ent->playerid != player_index() || is_building(ent->type))
-			continue;
-		e->client->entity_move(ent->ref, gx, gy);
-		moved = true;
-	}
-	if (moved)
-		play_sfx(SfxId::hud_click);
+	order_move(gx, gy, false);
 	return true;
 }
 
@@ -458,9 +455,9 @@ void UICache::show_minimap(float menubar_left, float top, float menubar_w, float
 			}
 			return ImVec2(px, py);
 		};
-		float vhw = vp->WorkSize.x * 0.5f;
-		float vhh = (vp->WorkSize.y - menubar_h) * 0.5f;
-		float vcy = e->cam_y - menubar_h * 0.5f;
+		float vhw = vp->WorkSize.x * 0.5f / zoom;
+		float vhh = (vp->WorkSize.y - menubar_h) * 0.5f / zoom;
+		float vcy = e->cam_y - menubar_h * 0.5f / zoom;
 		ImVec2 c0 = cam_to_mm(e->cam_x - vhw, vcy - vhh);
 		ImVec2 c1 = cam_to_mm(e->cam_x + vhw, vcy - vhh);
 		ImVec2 c2 = cam_to_mm(e->cam_x + vhw, vcy + vhh);

@@ -158,12 +158,15 @@ bool FontCache::try_load() {
 
 	if (!(copper.load(io.Fonts, "C:\\Windows\\Fonts\\COPRGTB.TTF"))) {
 		std::string localpath(std::string("C:\\Users\\") + get_username() + "\\AppData\\Local\\Microsoft\\Windows\\Fonts\\COPRGTB.TTF");
-		copper.load(io.Fonts, localpath.c_str());
+		// Copperplate is only present if Microsoft Office is installed
+		if (!copper.load(io.Fonts, localpath.c_str()))
+			copper.load(io.Fonts, "C:\\Windows\\Fonts\\georgiab.ttf");
 	}
 
 	if (!(copper2.load(io.Fonts, "C:\\Windows\\Fonts\\COPRGTL.TTF"))) {
 		std::string localpath(std::string("C:\\Users\\") + get_username() + "\\AppData\\Local\\Microsoft\\Windows\\Fonts\\COPRGTL.TTF");
-		copper2.load(io.Fonts, localpath.c_str());
+		if (!copper2.load(io.Fonts, localpath.c_str()))
+			copper2.load(io.Fonts, "C:\\Windows\\Fonts\\georgia.ttf");
 	}
 #elif defined(__APPLE__)
 	#define FONT_DIR "/System/Library/Fonts/"

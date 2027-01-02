@@ -558,6 +558,14 @@ int civ_los_bonus(unsigned civ, EntityType type) {
 
 const std::vector<TechInfo> &all_techs() { return techs; }
 const std::vector<TrainRule> &train_rules() { return trains; }
+
+bool trains_units(EntityType building) noexcept {
+	for (const TrainRule &rule : trains)
+		if (rule.building == building)
+			return true;
+	return false;
+}
+
 const std::vector<BuildRule> &build_rules() { return builds; }
 
 bool civ_allows(uint16_t mask, unsigned civ) {
