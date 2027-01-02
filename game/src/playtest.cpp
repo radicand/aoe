@@ -717,22 +717,34 @@ void run_cmd(Engine &e, const std::string &line) {
 		return;
 	}
 	if (cmd == "save" || cmd == "load") {
-		// save NAME, load NAME: a file in the saves folder of this test
+		// save NAME, load NAME: by title, in the saves folder of this test
 		std::string name;
 		std::getline(in, name);
 		name = name.empty() ? "test" : name.substr(1);
 		if (cmd == "save") {
-			ack(e.save_game(save_path(name), name) ? "ok save" : "error save");
+			ack(e.save_game(name) ? "ok save" : "error save");
 			return;
 		}
-		e.load_game(save_path(name));
+		if (!PlaytestAccess::assets_good(e)) {
+			ack("error assets");
+			return;
+		}
+		std::string file;
+		for (const SaveInfo &s : save_list())
+			if (s.title == name && file.empty())
+				file = s.file;
+		if (file.empty()) {
+			ack("error no such save");
+			return;
+		}
+		e.load_game(file);
 		g.waiting = true;
 		g.wait_ready = true;
 		g.wait_until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
 		return;
 	}
 	if (cmd == "autosave") {
-		e.autosave();
+		e.save_game("", true);
 		ack("ok autosave");
 		return;
 	}

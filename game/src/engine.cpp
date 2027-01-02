@@ -343,6 +343,7 @@ void Engine::run_singleplayer_game(const std::string &file) {
 			{
 				lock lk(m_async);
 				view_async = std::move(data.view);
+				title_async = chosen_title(data.info);
 			}
 			{
 				lock lk(m);
@@ -885,6 +886,7 @@ void Engine::goto_menu(MenuState state) {
 	if (state == MenuState::singleplayer_settings)
 		sp_settings_sync();
 	if (state == MenuState::saved_games) {
+		save_prune();
 		saves = save_list();
 		save_deleting.clear();
 	}
@@ -895,6 +897,7 @@ void Engine::goto_menu(MenuState state) {
 		lock lk(m_async);
 		view_pending = std::move(view_async);
 		view_async.clear();
+		save_title = title_async;
 	}
 
 	if (state == MenuState::multiplayer_menu) {
@@ -1017,7 +1020,7 @@ void Engine::idle_game() {
 		ui.idle_editor(*this);
 	}
 	if (can_save() && client->gamespeed_steps() && !playtest_enabled() && (autosave_timer += dt) >= autosave_seconds)
-		autosave();
+		save_game("", true);
 	ui.idle_game();
 }
 
@@ -1472,7 +1475,7 @@ void Engine::kbp_game(GameKey k) {
 			client->send_gamespeed_control(NetGamespeedType::toggle_pause);
 		return;
 	case GameKey::quick_save:
-		quick_save();
+		save_game();
 		return;
 	case GameKey::gamespeed_increase:
 		if (client)

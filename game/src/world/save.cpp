@@ -254,24 +254,57 @@ std::string save_dir() {
 	return fs::is_directory(dir, ec) ? dir.u8string() : "";
 }
 
-std::string save_path(const std::string &name) {
+std::string save_path(uint64_t match) {
 	std::string dir = save_dir();
 	if (dir.empty())
 		return "";
 
-	// the title is stored in the file, so the file name can do without unusual characters
-	std::string file;
-	for (char ch : name.substr(0, 60)) {
-		const bool good = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == ' ';
-		file += good ? ch : '_';
-	}
-	// the prefix keeps clear of names that windows reserves, like con
-	return (fs::u8path(dir) / ("game " + file + save_ext)).u8string();
+	char name[40];
+	snprintf(name, sizeof name, "match %016llx", (unsigned long long)match);
+	return (fs::u8path(dir) / (std::string(name) + save_ext)).u8string();
 }
 
-bool save_exists(const std::string &file) {
-	std::error_code ec;
-	return !file.empty() && fs::exists(fs::u8path(file), ec);
+/** The map seed is random for every new match. It and the players stay the same until the end. */
+static uint64_t read_match(SaveIO &io) {
+	ScenarioSettings scn;
+	serialize(io, scn);
+
+	SaveIO id;
+	id(scn.seed, scn.width, scn.height);
+	for (PlayerSetting &p : scn.players)
+		id(p.name, p.color, p.civ);
+	return checksum(id.data().data(), id.data().size());
+}
+
+uint64_t save_match(const std::vector<uint8_t> &world) {
+	SaveIO io(world);
+	return read_match(io);
+}
+
+void save_keep_only(uint64_t match, const std::string &file) {
+	for (const SaveInfo &s : save_list())
+		if (s.usable && s.match == match && s.file != file)
+			save_remove(s.file);
+}
+
+void save_prune() {
+	std::set<uint64_t> kept;
+
+	// the last one comes first. only remove older ones if it can be loaded
+	for (const SaveInfo &s : save_list()) {
+		if (!s.usable)
+			continue;
+		if (kept.count(s.match)) {
+			save_remove(s.file);
+			continue;
+		}
+		try {
+			save_read(s.file);
+			kept.emplace(s.match);
+		} catch (const std::exception &e) {
+			fprintf(stderr, "%s: %s: %s\n", __func__, s.file.c_str(), e.what());
+		}
+	}
 }
 
 static std::vector<uint8_t> read_file(const fs::path &path, size_t max) {
@@ -301,12 +334,16 @@ std::vector<SaveInfo> save_list() {
 		if (it->path().extension() != save_ext)
 			continue;
 		try {
-			SaveIO io(read_file(it->path(), 4096));
+			SaveIO io(read_file(it->path(), 16384));
 			SaveInfo info;
 			info.usable = serialize_header(io, info);
-			if (!info.usable) {
+			if (info.usable) {
+				uint32_t size = 0;
+				io(size);
+				info.match = read_match(io);
+			} else {
 				const std::string name(it->path().stem().u8string());
-				info.title = name.rfind("game ", 0) == 0 ? name.substr(5) : name;
+				info.title = name.rfind("game ", 0) == 0 ? name.substr(5) : "Saved game";
 			}
 			info.file = it->path().u8string();
 			list.emplace_back(std::move(info));
@@ -316,7 +353,7 @@ std::vector<SaveInfo> save_list() {
 	}
 
 	std::sort(list.begin(), list.end(), [](const SaveInfo &a, const SaveInfo &b) {
-		return a.time != b.time ? a.time > b.time : a.file < b.file;
+		return a.time != b.time ? a.time > b.time : a.ticks != b.ticks ? a.ticks > b.ticks : a.file < b.file;
 	});
 	return list;
 }

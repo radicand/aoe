@@ -128,6 +128,7 @@ private:
 /** What the list of saved games shows. */
 struct SaveInfo final {
 	std::string file; // full path, UTF-8
+	uint64_t match = 0; // same for all saves of one match
 	std::string title;
 	int64_t time = 0; // when it was saved, in seconds since 1970
 	uint64_t ticks = 0;
@@ -144,9 +145,14 @@ struct SaveData final {
 
 /** Folder with saved games. Empty if there is none and it can't be made. */
 std::string save_dir();
-/** Full path for a game that is saved as \a name. */
-std::string save_path(const std::string &name);
-bool save_exists(const std::string &file);
+/** Full path for the one save of this match. */
+std::string save_path(uint64_t match);
+/** Tells which match this is. \a world is what World::serialize made. */
+uint64_t save_match(const std::vector<uint8_t> &world);
+/** Keep only the last good save of each match. */
+void save_prune();
+/** Remove all saves of a match, except \a file. */
+void save_keep_only(uint64_t match, const std::string &file);
 /** All saved games, the last one first. */
 std::vector<SaveInfo> save_list();
 /** Throws std::runtime_error if it can't be written. An older save with the same name is only replaced if all went well. */
@@ -154,5 +160,10 @@ void save_write(const std::string &file, SaveData &data);
 /** Throws std::runtime_error if it can't be read or is damaged. */
 SaveData save_read(const std::string &file);
 bool save_remove(const std::string &file);
+/** Title for a match that the player has not named. */
+std::string default_title(const SaveInfo &info);
+/** Empty if the player has not named it. */
+std::string chosen_title(const SaveInfo &info);
+const char *age_name(unsigned age);
 
 }

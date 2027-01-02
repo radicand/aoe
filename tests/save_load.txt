@@ -49,18 +49,30 @@ key r
 wait 500
 inside 0
 count villager 1 12
-# replacing a save and automatic saves, which keep the last three
+# there is one save for each match, always the last one
 save first
 saves 1
 autosave
 autosave
-autosave
-saves 4
-autosave
-saves 4
+saves 1
 key f5
 wait 300
-saves 5
+saves 1
+load first
+wait 300
+save second
+saves 1
+expect load first
+# another match has its own
+leave
+wait 500
+mapseed 2
+start
+wait 500
+save other
+saves 2
+autosave
+saves 2
 # a file that isn't there leaves everything as it was
 leave
 wait 500

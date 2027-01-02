@@ -10,9 +10,19 @@ namespace aoe {
 
 using namespace ui;
 
-static const char *age_name(unsigned age) {
+const char *age_name(unsigned age) {
 	static const char *names[] = { "Stone Age", "Tool Age", "Bronze Age", "Iron Age" };
 	return names[std::clamp(age, 1u, 4u) - 1];
+}
+
+std::string default_title(const SaveInfo &info) {
+	return (info.civ.empty() ? std::string() : info.civ + " - ") + age_name(info.age);
+}
+
+std::string chosen_title(const SaveInfo &info) {
+	// the last two are from before there was one save for each match
+	const bool automatic = info.title == default_title(info) || info.title == "Quick save" || info.title.rfind("Automatic save ", 0) == 0;
+	return automatic ? "" : info.title;
 }
 
 static std::string date_text(int64_t when) {
@@ -77,8 +87,9 @@ SaveInfo Engine::describe_game() {
 	return info;
 }
 
-bool Engine::save_game(const std::string &file, const std::string &title, bool automatic) {
+bool Engine::save_game(const std::string &title, bool automatic) {
 	ZoneScoped;
+	autosave_timer = 0.0f;
 	LocalClient *lc = can_save() ? dynamic_cast<LocalClient*>(client.get()) : nullptr;
 	if (!lc)
 		return false;
@@ -86,52 +97,32 @@ bool Engine::save_game(const std::string &file, const std::string &title, bool a
 	try {
 		SaveData data;
 		data.info = describe_game();
-		data.info.title = title;
+		data.info.title = !title.empty() ? title : !save_title.empty() ? save_title : default_title(data.info);
 		if (!lc->save(data))
 			return false;
+		data.info.match = save_match(data.world);
 
 		SaveIO view;
 		ui.serialize_view(view);
 		data.view = view.data();
+		const std::string file(save_path(data.info.match));
 		save_write(file, data);
+		save_keep_only(data.info.match, file);
+		if (!title.empty())
+			save_title = chosen_title(data.info);
 	} catch (const std::exception &e) {
 		fprintf(stderr, "%s: %s\n", __func__, e.what());
 		ui.show_notice(std::string(automatic ? "Automatic save failed: " : "The game was not saved: ") + e.what());
 		return false;
 	}
-	ui.show_notice(automatic ? "Game saved automatically" : "Game saved as \"" + title + "\"");
+	ui.show_notice(automatic ? "Game saved automatically" : "Game saved");
 	return true;
-}
-
-void Engine::quick_save() {
-	save_game(save_path("Quick save"), "Quick save");
-}
-
-void Engine::autosave() {
-	autosave_timer = 0.0f;
-
-	// replace the oldest one
-	const std::vector<SaveInfo> list(save_list());
-	std::string file, title;
-	int64_t oldest = 0;
-	for (unsigned i = 1; i <= autosave_count; ++i) {
-		const std::string name("Automatic save " + std::to_string(i)), path(save_path(name));
-		auto it = std::find_if(list.begin(), list.end(), [&](const SaveInfo &s) { return s.file == path; });
-		const int64_t time = it == list.end() ? -1 : it->time;
-		if (file.empty() || time < oldest) {
-			file = path;
-			title = name;
-			oldest = time;
-		}
-	}
-	save_game(file, title, true);
 }
 
 void Engine::show_save_dialog(bool open) {
 	const char *id = "Save Game";
 	if (open) {
-		SaveInfo info(describe_game());
-		save_name = (info.civ.empty() ? std::string() : info.civ + " - ") + age_name(info.age);
+		save_name = save_title.empty() ? default_title(describe_game()) : save_title;
 		save_error.clear();
 		ImGui::OpenPopup(id);
 	}
@@ -151,15 +142,13 @@ void Engine::show_save_dialog(bool open) {
 		save_name.resize(50);
 
 	const bool named = save_name.find_first_not_of(' ') != std::string::npos;
-	const std::string file(named ? save_path(save_name) : "");
-	const bool replace = save_exists(file);
-	ImGui::TextUnformatted(!save_error.empty() ? save_error.c_str() : replace ? "This replaces the save with the same name." : " ");
+	ImGui::TextUnformatted(!save_error.empty() ? save_error.c_str() : "Each match has one save, which is replaced every time.");
 
 	ImGui::BeginDisabled(!named);
-	if (ImGui::Button(replace ? "Replace" : "Save", ImVec2(110, 0)) || (enter && named)) {
+	if (ImGui::Button("Save", ImVec2(110, 0)) || (enter && named)) {
 		sfx.play_sfx(SfxId::ui_click);
 		suppress_enter_up = enter; // would open the chat
-		if (save_game(file, save_name))
+		if (save_game(save_name))
 			ImGui::CloseCurrentPopup();
 		else
 			save_error = can_save() ? ui.notice() : "The match is over.";

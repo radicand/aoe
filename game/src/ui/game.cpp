@@ -482,7 +482,7 @@ void UICache::show_multiplayer_game() {
 			if (ImGui::MenuItem("Save Game", nullptr, false, e->can_save()))
 				open_save = true;
 			if (ImGui::MenuItem("Quick Save", "F5", false, e->can_save()))
-				e->quick_save();
+				e->save_game();
 		}
 
 		if (ImGui::MenuItem("Achievements"))
@@ -508,7 +508,7 @@ void UICache::show_multiplayer_game() {
 		if (e->can_save()) {
 			if (ImGui::Button("Save and Quit", ImVec2(150, 0))) {
 				e->sfx.play_sfx(SfxId::ui_click);
-				if (e->save_game(save_path("Quick save"), "Quick save"))
+				if (e->save_game())
 					e->quit_game(MenuState::start);
 				ImGui::CloseCurrentPopup();
 			}

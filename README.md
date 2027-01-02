@@ -62,7 +62,7 @@ This repository began as a fork of [FolkertVanVerseveld/aoe](https://github.com/
 * **Attack-Move** — Tap `A` and left-click: units fight everything on the way and then continue. `Q` switches what they go for first: units, buildings or whatever is closest. Hold `A` to move the camera.
 * **Smart Villagers** — Smart Seek sends villagers to the next deposit of the same resource when theirs runs out. Up to 10 villagers hide in a tower: right-click it, press `G` (all villagers if nothing is selected), or let them run there by themselves when enemies come close. `R` sends them back to what they were doing.
 * **Groups, Rally Points & Game Speed** — `Ctrl`+`1`–`9` saves a group and `1`–`9` selects it. Left-click the ground with a building selected to set where its units go. Queue different units in one building, pause with `F3`, and play at 0.5× to 2× speed.
-* **Saved Games** — *Menu → Save Game* or `F5` (quick save) keeps a complete single player match, and *Single Player → Saved Game* continues it. The last three automatic saves, one every five minutes, are kept too.
+* **Saved Games** — *Menu → Save Game* or `F5` (quick save) keeps a complete single player match, and *Single Player → Saved Game* continues it. The game also saves by itself every five minutes. Every match has a single save, always at its latest point.
 * **Optional Legacy Asset Loader** — Although completely unnecessary to play, the bounds-checked legacy DRS/SLP/PE/scenario loader remains intact for users who own original retail files and want to load them optionally.
 
 ---
