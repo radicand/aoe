@@ -293,11 +293,14 @@ bool Entity::move(WorldView &wv) noexcept {
 			float dx = x - cx, dy = y - cy;
 			if (dx * dx + dy * dy > 0.85f * 0.85f) {
 				float sx = target_x, sy = target_y;
-				if (reachable_stand(wv, type, x, y, (int)site->x, (int)site->y, span, sx, sy, ref)) {
-					target_x = sx;
-					target_y = sy;
-				}
 				path.clear();
+				if (!reachable_stand(wv, type, x, y, (int)site->x, (int)site->y, span, sx, sy, ref)) {
+					// Trying again every tick would slow down the whole game.
+					target_ref = invalid_ref;
+					return set_state(EntityState::alive);
+				}
+				target_x = sx;
+				target_y = sy;
 				return true;
 			}
 			lookat(site->x, site->y);

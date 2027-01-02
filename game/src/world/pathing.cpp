@@ -116,8 +116,44 @@ static bool snap_goal(Terrain &t, EntityType mover, float &x, float &y) {
 	return true;
 }
 
+// tiles that the last search has visited
+static thread_local std::vector<uint32_t> closed_stamp;
+static thread_local uint32_t stamp = 0;
+static thread_local bool flooded = false; // the last search failed, so it has visited everything that can be reached
+
+namespace {
+
+/**
+ * Checks for many goals whether they can be reached from the same spot.
+ * A failed search visits all tiles that can be reached, so one of them answers the question for all other goals.
+ * Don't call find_tile_path in between.
+ */
+class Reach final {
+	Terrain &t;
+	EntityType mover;
+	float sx, sy;
+	bool known = false;
+	std::vector<std::pair<int, int>> path;
+public:
+	Reach(Terrain &t, EntityType mover, float sx, float sy) : t(t), mover(mover), sx(sx), sy(sy), path() {}
+
+	bool can(float x, float y) {
+		if (known) {
+			int tx = (int)std::floor(x), ty = (int)std::floor(y);
+			return tile_passable(t, mover, tx, ty) && closed_stamp[(size_t)ty * t.w + (size_t)tx] == stamp;
+		}
+		if (find_tile_path(t, mover, sx, sy, x, y, path))
+			return true;
+		known = flooded;
+		return false;
+	}
+};
+
+}
+
 bool find_tile_path(Terrain &t, EntityType mover, float sx, float sy, float gx, float gy, std::vector<std::pair<int, int>> &path) {
 	path.clear();
+	flooded = false;
 	int x0 = (int)std::floor(sx), y0 = (int)std::floor(sy);
 	int x1 = (int)std::floor(gx), y1 = (int)std::floor(gy);
 	if (!tile_passable(t, mover, x1, y1))
@@ -140,8 +176,6 @@ bool find_tile_path(Terrain &t, EntityType mover, float sx, float sy, float gx, 
 	thread_local std::vector<int> prev_buf;
 	thread_local std::vector<int> g_buf;
 	thread_local std::vector<uint32_t> seen_stamp;
-	thread_local std::vector<uint32_t> closed_stamp;
-	thread_local uint32_t stamp = 0;
 
 	if (prev_buf.size() < total) {
 		prev_buf.resize(total);
@@ -214,8 +248,10 @@ bool find_tile_path(Terrain &t, EntityType mover, float sx, float sy, float gx, 
 			}
 		}
 	}
-	if (!found)
+	if (!found) {
+		flooded = true;
 		return false;
+	}
 
 	std::vector<std::pair<int, int>> rev;
 	int cur = goal_id;
@@ -243,43 +279,38 @@ bool stand_tile(const Terrain &t, int x, int y) {
 	return tile == TileType::grass || tile == TileType::desert || tile == TileType::grass_desert;
 }
 
-bool reachable_stand(Terrain &t, EntityType mover, float vx, float vy, int bx, int by, int span, float &ox, float &oy) {
+/** Only tiles that touch the building will do, because nobody can work on it from further away. */
+static bool reachable_stand(Terrain &t, Reach &reach, float vx, float vy, int bx, int by, int span, float &ox, float &oy) {
 	int x0 = bx - span / 2, y0 = by - span / 2;
 	struct Cand { float d; float x; float y; };
-	std::vector<std::pair<int, int>> path;
+	std::vector<Cand> cands;
 
-	for (int radius = 1; radius <= 3; ++radius) {
-		std::vector<Cand> cands;
-		for (int iy = y0 - radius; iy < y0 + span + radius; ++iy) {
-			for (int ix = x0 - radius; ix < x0 + span + radius; ++ix) {
-				if (ix >= x0 - (radius - 1) && ix < x0 + span + (radius - 1)
-					&& iy >= y0 - (radius - 1) && iy < y0 + span + (radius - 1))
-					continue;
-				if (!stand_tile(t, ix, iy))
-					continue;
-				float cx = ix + 0.5f, cy = iy + 0.5f;
-				if (radius == 1) {
-					float ex = std::clamp(cx, (float)x0, (float)(x0 + span));
-					float ey = std::clamp(cy, (float)y0, (float)(y0 + span));
-					float edx = cx - ex, edy = cy - ey;
-					if (edx * edx + edy * edy > 0.85f * 0.85f)
-						continue;
-				}
-				float dx = cx - vx, dy = cy - vy;
-				cands.push_back({dx * dx + dy * dy, cx, cy});
-			}
-		}
-
-		std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.d < b.d; });
-		for (const Cand &c : cands) {
-			if (!find_tile_path(t, mover, vx, vy, c.x, c.y, path))
+	for (int iy = y0 - 1; iy <= y0 + span; ++iy) {
+		for (int ix = x0 - 1; ix <= x0 + span; ++ix) {
+			if (ix >= x0 && ix < x0 + span && iy >= y0 && iy < y0 + span)
 				continue;
-			ox = c.x;
-			oy = c.y;
-			return true;
+			if (!stand_tile(t, ix, iy))
+				continue;
+			float cx = ix + 0.5f, cy = iy + 0.5f;
+			float dx = cx - vx, dy = cy - vy;
+			cands.push_back({dx * dx + dy * dy, cx, cy});
 		}
 	}
+
+	std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.d < b.d; });
+	for (const Cand &c : cands) {
+		if (!reach.can(c.x, c.y))
+			continue;
+		ox = c.x;
+		oy = c.y;
+		return true;
+	}
 	return false;
+}
+
+bool reachable_stand(Terrain &t, EntityType mover, float vx, float vy, int bx, int by, int span, float &ox, float &oy) {
+	Reach reach(t, mover, vx, vy);
+	return reachable_stand(t, reach, vx, vy, bx, by, span, ox, oy);
 }
 
 bool reachable_stand(WorldView &wv, EntityType mover, float vx, float vy, int bx, int by, int span, float &ox, float &oy, IdPoolRef ignore) {
@@ -314,15 +345,15 @@ bool reachable_stand(WorldView &wv, EntityType mover, float vx, float vy, int bx
 	}
 
 	std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.d < b.d; });
-	std::vector<std::pair<int, int>> path;
+	Reach reach(t, mover, vx, vy);
 	for (const Cand &c : cands) {
-		if (!find_tile_path(t, mover, vx, vy, c.x, c.y, path))
+		if (!reach.can(c.x, c.y))
 			continue;
 		ox = c.x;
 		oy = c.y;
 		return true;
 	}
-	return reachable_stand(t, mover, vx, vy, bx, by, span, ox, oy);
+	return reachable_stand(t, reach, vx, vy, bx, by, span, ox, oy);
 }
 
 bool attack_stand(WorldView &wv, EntityType mover, float vx, float vy, int bx, int by, int span, float max_gap, float &ox, float &oy, IdPoolRef ignore) {
@@ -473,7 +504,6 @@ bool gather_stand(Terrain &t, EntityType mover, float vx, float vy, float rx, fl
 bool gather_stand(WorldView &wv, EntityType mover, float vx, float vy, float rx, float ry, float &ox, float &oy, IdPoolRef ignore) {
 	struct Cand { float d; float x; float y; };
 	Terrain &t = wv.terrain();
-	std::vector<std::pair<int, int>> path;
 
 	// Fast path: if the gatherer is already standing right next to this resource on a passable, free spot, stay put!
 	{
@@ -490,6 +520,7 @@ bool gather_stand(WorldView &wv, EntityType mover, float vx, float vy, float rx,
 	// Sample dense sub-tile rings inside gather range. Test reachability per ring so an unreachable
 	// trapped pocket on an inner ring never prevents trying outer rings, and fall back to ignoring
 	// transient target reservations if crowded gatherers would otherwise deadlock.
+	Reach reach(t, mover, vx, vy);
 	static const float radii[3] = {0.72f, 1.02f, 1.32f};
 	for (int pass = 0; pass < 2; ++pass) {
 		const bool include_targets = (pass == 0);
@@ -510,7 +541,7 @@ bool gather_stand(WorldView &wv, EntityType mover, float vx, float vy, float rx,
 			}
 			std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.d < b.d; });
 			for (const Cand &c : cands) {
-				if (!find_tile_path(t, mover, vx, vy, c.x, c.y, path))
+				if (!reach.can(c.x, c.y))
 					continue;
 				ox = c.x;
 				oy = c.y;
