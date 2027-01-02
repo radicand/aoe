@@ -8,6 +8,8 @@
 
 namespace aoe {
 
+class SaveIO;
+
 enum class TileType {
 	unexplored,
 	desert,
@@ -64,6 +66,9 @@ public:
 	void resize(unsigned width, unsigned height, unsigned seed, unsigned players, bool wrap, TerrainType type);
 
 	void generate();
+
+	/** see world/save.cpp */
+	void serialize(SaveIO &io);
 
 	static constexpr tile_t tile_id(TileType type, unsigned subimage) noexcept {
 		return ((unsigned)type & 0x7) | (subimage << 3);

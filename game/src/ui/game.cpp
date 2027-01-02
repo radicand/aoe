@@ -476,8 +476,15 @@ void UICache::show_multiplayer_game() {
 	const ImageSet &btnm_s = a.anim_at(io::DrsId::gif_menu_btn_medium0);
 	const gfx::ImageRef &rbtnm = a.at(btnm_s.imgs[0]);
 
-	bool open_quit_confirm = false;
+	bool open_quit_confirm = false, open_save = false;
 	if (ImGui::BeginPopup("MenuPopup")) {
+		if (e->menu_state == MenuState::singleplayer_game) {
+			if (ImGui::MenuItem("Save Game", nullptr, false, e->can_save()))
+				open_save = true;
+			if (ImGui::MenuItem("Quick Save", "F5", false, e->can_save()))
+				e->quick_save();
+		}
+
 		if (ImGui::MenuItem("Achievements"))
 			e->m_show_achievements = !e->m_show_achievements;
 
@@ -489,6 +496,8 @@ void UICache::show_multiplayer_game() {
 		ImGui::EndPopup();
 	}
 
+	e->show_save_dialog(open_save);
+
 	if (open_quit_confirm)
 		ImGui::OpenPopup("Confirm Quit");
 
@@ -496,6 +505,15 @@ void UICache::show_multiplayer_game() {
 	if (ImGui::BeginPopupModal("Confirm Quit", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
 		ImGui::TextUnformatted("Are you sure you want to quit the current game?");
 		ImGui::Spacing();
+		if (e->can_save()) {
+			if (ImGui::Button("Save and Quit", ImVec2(150, 0))) {
+				e->sfx.play_sfx(SfxId::ui_click);
+				if (e->save_game(save_path("Quick save"), "Quick save"))
+					e->quit_game(MenuState::start);
+				ImGui::CloseCurrentPopup();
+			}
+			ImGui::SameLine();
+		}
 		if (ImGui::Button("Quit", ImVec2(110, 0))) {
 			e->sfx.play_sfx(SfxId::ui_click);
 			e->quit_game(e->cv.victory ? MenuState::victory : MenuState::defeat);

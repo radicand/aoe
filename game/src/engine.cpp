@@ -311,21 +311,39 @@ void Engine::verify_game_data(const std::string &path) {
 }
 
 void Engine::start_singleplayer_game() {
+	run_singleplayer_game("");
+}
+
+void Engine::load_game(const std::string &file) {
+	run_singleplayer_game(file);
+}
+
+/** Start a new game, or continue the saved game in \a file. */
+void Engine::run_singleplayer_game(const std::string &file) {
 	if (shutting_down.load(std::memory_order_acquire))
 		return;
 
-	std::thread t([this](const char *func) {
+	std::thread t([this, file](const char *func) {
 		ZoneScoped;
 		using namespace io;
 
 		try {
 			ZoneScopedN("starting single player game");
-			UI_TaskInfo info(ui_async("Starting single player game", "Initializing player settings", 5));
-
-			sp_prepare_start();
+			UI_TaskInfo info(ui_async(file.empty() ? "Starting single player game" : "Loading saved game", "Initializing player settings", file.empty() ? 5 : 2));
 
 			std::unique_ptr<LocalClient> lc_guard = std::make_unique<LocalClient>();
 			LocalClient *lc = lc_guard.get();
+			SaveData data;
+			if (file.empty()) {
+				sp_prepare_start();
+			} else {
+				data = save_read(file);
+				lc->load(data);
+			}
+			{
+				lock lk(m_async);
+				view_async = std::move(data.view);
+			}
 			{
 				lock lk(m);
 				if (shutting_down.load(std::memory_order_acquire))
@@ -338,7 +356,10 @@ void Engine::start_singleplayer_game() {
 				return;
 			lc->event_loop(sp_scn, info);
 		} catch (std::exception &e) {
-			push_error(func, std::string("Failed to start game: ") + e.what());
+			if (file.empty())
+				push_error(func, std::string("Failed to start game: ") + e.what());
+			else
+				push_error(std::string("This game can't be loaded: ") + e.what());
 		}
 	}, __func__);
 
@@ -396,6 +417,9 @@ void Engine::display(gfx::GLprogram &prog, GLuint vao) {
 		break;
 	case MenuState::multiplayer_menu:
 		show_multiplayer_menu();
+		break;
+	case MenuState::saved_games:
+		show_saved_games();
 		break;
 	case MenuState::singleplayer_menu:
 	case MenuState::singleplayer_host: // show_singleplayer_host();
@@ -860,6 +884,18 @@ void Engine::goto_menu(MenuState state) {
 	}
 	if (state == MenuState::singleplayer_settings)
 		sp_settings_sync();
+	if (state == MenuState::saved_games) {
+		saves = save_list();
+		save_deleting.clear();
+	}
+	if (state == MenuState::singleplayer_game) {
+		gv = GameView(); // may still show the previous game
+		autosave_timer = 0.0f;
+		ui.show_notice("");
+		lock lk(m_async);
+		view_pending = std::move(view_async);
+		view_async.clear();
+	}
 
 	if (state == MenuState::multiplayer_menu) {
 		local_ipv4_cached = get_local_ipv4();
@@ -966,10 +1002,22 @@ void Engine::idle_game() {
 
 			gv.try_read(ic->g);
 		}
+		if (!view_pending.empty() && !gv.entities.empty()) {
+			try {
+				SaveIO io(std::move(view_pending));
+				ui.serialize_view(io);
+			} catch (const std::exception &e) {
+				fprintf(stderr, "%s: cannot restore view: %s\n", __func__, e.what());
+			}
+			view_pending.clear();
+			ui.show_notice(client && !client->gamespeed_steps() ? "Game loaded. It is paused, press F3 to continue." : "Game loaded");
+		}
 	} else {
 		std::lock_guard<std::mutex> lk(m);
 		ui.idle_editor(*this);
 	}
+	if (can_save() && client->gamespeed_steps() && !playtest_enabled() && (autosave_timer += dt) >= autosave_seconds)
+		autosave();
 	ui.idle_game();
 }
 
@@ -1423,6 +1471,9 @@ void Engine::kbp_game(GameKey k) {
 		if (client)
 			client->send_gamespeed_control(NetGamespeedType::toggle_pause);
 		return;
+	case GameKey::quick_save:
+		quick_save();
+		return;
 	case GameKey::gamespeed_increase:
 		if (client)
 			client->send_gamespeed_control(NetGamespeedType::increase);
@@ -1624,6 +1675,10 @@ void Engine::eventloop(SDL &sdl, gfx::GLprogram &prog, GLuint vao) {
 				}
 				if (menu_state == MenuState::multiplayer_menu && !io.WantCaptureKeyboard && event.key.key == SDLK_ESCAPE) {
 					next_menu_state = MenuState::start;
+					break;
+				}
+				if (menu_state == MenuState::saved_games && event.key.key == SDLK_ESCAPE) {
+					next_menu_state = MenuState::singleplayer_menu;
 					break;
 				}
 				if (menu_state == MenuState::multiplayer_settings && !io.WantCaptureKeyboard && event.key.key == SDLK_ESCAPE) {

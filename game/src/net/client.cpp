@@ -12,6 +12,35 @@ IClient::IClient()
 LocalClient::LocalClient()
 	: IClient(), IServer(), w() {}
 
+LocalClient::~LocalClient() {
+	// the game may still be in the middle of a tick
+	m_connected = false;
+	if (loop_done.valid())
+		loop_done.wait();
+}
+
+bool LocalClient::save(SaveData &data) {
+	if (w.over())
+		return false;
+
+	SaveIO world, hist;
+	w.serialize(world);
+	g.serialize_history(hist);
+	data.world = world.data();
+	data.history = hist.data();
+	return true;
+}
+
+void LocalClient::load(const SaveData &data) {
+	SaveIO world(data.world);
+	w.serialize(world);
+
+	// make sure it's good before the current match is replaced
+	SaveIO hist(data.history);
+	Game().serialize_history(hist);
+	history = data.history;
+}
+
 void LocalClient::close() {
 	set_active(false);
 	stop();
@@ -53,6 +82,11 @@ void LocalClient::broadcast(NetPkg &pkg, bool include_host) {
 		if (pkg.get_start_type() == NetStartGameType::now)
 		{
 			g.set_players(w.scn.players.empty() ? sp_scn.players : w.scn.players);
+			if (!history.empty()) {
+				SaveIO io(std::move(history));
+				history.clear();
+				g.serialize_history(io);
+			}
 			playerindex = first_player_idx;
 			g.set_local_player(playerindex);
 			EngineView ev;
@@ -191,11 +225,15 @@ void LocalClient::stop() {
 
 void LocalClient::event_loop(const ScenarioSettings &scn, UI_TaskInfo &info) {
 	ZoneScoped;
+	std::promise<void> done; // ready when this function returns
+	loop_done = done.get_future().share();
 	m_connected = true;
 
 	playerindex = first_player_idx;
-	w.load_sp_players();
-	w.load_scn(scn);
+	if (!w.is_restored()) {
+		w.load_sp_players();
+		w.load_scn(scn);
+	}
 	w.eventloop(*this, &info);
 }
 

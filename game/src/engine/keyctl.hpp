@@ -31,6 +31,7 @@ enum class GameKey {
 	// general hud stuff
 	toggle_chat,
 	toggle_pause,
+	quick_save,
 	gamespeed_increase,
 	gamespeed_decrease,
 	// engine general stuff

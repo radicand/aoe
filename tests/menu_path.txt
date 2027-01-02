@@ -11,6 +11,9 @@ wait 200
 assert menu 2
 menu Saved Game
 wait 200
+assert menu 14
+key escape
+wait 200
 assert menu 2
 menu Cancel
 wait 200

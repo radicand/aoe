@@ -33,6 +33,7 @@ namespace aoe {
 
 class Assets;
 class Engine;
+class SaveIO;
 
 // routines for blitting graphics directly to background drawlist
 void FillRect(float x0, float y0, float x1, float y1, SDL_Color col);
@@ -355,6 +356,8 @@ public:
 	/** Select group \a idx. Doing this twice quickly also moves the camera to the group. */
 	void select_group(unsigned idx);
 	void clear_groups();
+	/** Load or save the camera, groups and explored part of the map, see ui/saves.cpp */
+	void serialize_view(SaveIO &io);
 	size_t selection_count(EntityType type);
 	bool select_all(EntityType type);
 

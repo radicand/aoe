@@ -24,6 +24,7 @@ const MenuInfo menu_info[] = {
 	{ true, KeyboardMode::fullscreen_menu, DrsId::bkg_editor_menu, &scenarioMenu }, // edit menu
 	{ false, KeyboardMode::other, (DrsId)0 }, // edit scn
 	{ true, KeyboardMode::fullscreen_menu, DrsId::bkg_singleplayer, &singleplayerSettingsMenu }, // sp settings
+	{ true, KeyboardMode::other, DrsId::bkg_singleplayer }, // saved games
 };
 
 const MenuInfo &GetMenuInfo(MenuState state) {
@@ -119,7 +120,9 @@ void SingleplayerMenuButtonActivate(unsigned idx)
 		break;
 	case SingleplayerMenuButtonIdx::campaign:
 	case SingleplayerMenuButtonIdx::scenario:
+		break;
 	case SingleplayerMenuButtonIdx::saved_game:
+		next_menu_state = MenuState::saved_games;
 		break;
 	case SingleplayerMenuButtonIdx::cancel:
 		next_menu_state = MenuState::start;

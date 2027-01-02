@@ -150,6 +150,9 @@ public:
 	void new_entity(Entity&);
 
 	void tick(WorldView&, unsigned playerid);
+
+	/** see world/save.cpp */
+	void serialize(SaveIO &io);
 private:
 	void ai_perceive(WorldView &wv, unsigned pid);
 	void ai_tactics(WorldView &wv, unsigned pid, unsigned &budget);
@@ -287,6 +290,8 @@ public:
 	void set_local_player(unsigned idx) noexcept { local_player.store(idx, std::memory_order_relaxed); }
 
 	void resize(const ScenarioSettings &scn);
+	/** Load or save the timeline, see world/save.cpp */
+	void serialize_history(SaveIO &io);
 	void terrain_create();
 	void terrain_set(const std::vector<uint16_t> &tiles, const std::vector<uint8_t> &hmap, unsigned x, unsigned y, unsigned w, unsigned h);
 

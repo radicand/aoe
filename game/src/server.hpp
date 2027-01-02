@@ -31,11 +31,13 @@
 #include "net/clientinfo.hpp"
 
 #include "world/world.hpp"
+#include "world/save.hpp"
 
 #include "async.hpp"
 
 #include <chrono>
 #include <functional>
+#include <future>
 #include <memory>
 
 namespace aoe {
@@ -157,6 +159,7 @@ class World final {
 	IServer *s;
 	bool gameover;
 	uint64_t ticks = 0;
+	bool restored = false; // continue a saved game
 	friend WorldView;
 public:
 	ScenarioSettings scn;
@@ -171,6 +174,11 @@ public:
 
 	void load_scn(const ScenarioSettings &scn);
 	void load_sp_players();
+
+	/** Load or save the whole match, see world/save.cpp. Load before calling eventloop. */
+	void serialize(SaveIO &io);
+	bool is_restored() const noexcept { return restored; }
+	bool over();
 
 	NetTerrainMod fetch_terrain(int x, int y, unsigned &w, unsigned &h);
 
@@ -468,6 +476,12 @@ public:
 	unsigned shown_speed = (unsigned)(1.0 / World::gamespeed_step);
 
 	LocalClient();
+	~LocalClient() override;
+
+	/** Returns false if the match is over. */
+	bool save(SaveData &data);
+	/** Prepare to continue a saved game. Call this before event_loop. */
+	void load(const SaveData &data);
 
 	// IServer
 	void close() override;
@@ -515,6 +529,9 @@ public:
 	/** Try to destroy entity. */
 	void entity_kill(IdPoolRef) override;
 private:
+	std::vector<uint8_t> history; // of the saved game that is being loaded
+	std::shared_future<void> loop_done;
+
 	void set_scn_vars(const ScenarioSettings &scn);
 };
 

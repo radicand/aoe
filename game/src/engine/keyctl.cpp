@@ -45,6 +45,7 @@ KeyboardController::KeyboardController()
 	keys[SDLK_RETURN] = GameKey::toggle_chat;
 	keys[SDLK_RETURN2] = GameKey::toggle_chat;
 	keys[SDLK_F3] = keys[SDLK_PAUSE] = GameKey::toggle_pause;
+	keys[SDLK_F5] = GameKey::quick_save;
 	keys[SDLK_KP_PLUS] = GameKey::gamespeed_increase;
 	keys[SDLK_KP_MINUS] = GameKey::gamespeed_decrease;
 	keys[SDLK_EQUALS] = keys[SDLK_PLUS] = GameKey::gamespeed_increase;

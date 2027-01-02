@@ -102,6 +102,14 @@ public:
 	auto end() noexcept { return values.end(); }
 	const auto end() const noexcept { return values.end(); }
 
+	/** Counters that decide which refs are handed out next, for saved games. */
+	std::pair<RefCounter, std::deque<RefCounter>> id_state() const { return std::make_pair(mod, next); }
+
+	void set_id_state(const std::pair<RefCounter, std::deque<RefCounter>> &state) {
+		mod = state.first;
+		next = state.second;
+	}
+
 	// state
 	constexpr size_t size() const noexcept { return values.size(); }
 

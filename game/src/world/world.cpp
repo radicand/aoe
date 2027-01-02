@@ -4507,12 +4507,18 @@ void World::startup(UI_TaskInfo *info) {
 	pkg.set_scn_vars(scn);
 	s->broadcast(pkg);
 
-	if (info) info->next("Creating terrain data");
-	create_terrain();
-	if (info) info->next("Creating players");
-	create_players();
-	if (info) info->next("Creating entities");
-	create_entities();
+	if (restored) {
+		// everything is there already
+		for (unsigned i = 0; i < scn.players.size(); ++i)
+			send_initial_player_data(i, scn.players[i]);
+	} else {
+		if (info) info->next("Creating terrain data");
+		create_terrain();
+		if (info) info->next("Creating players");
+		create_players();
+		if (info) info->next("Creating entities");
+		create_entities();
+	}
 	refresh_player_fog();
 
 	// now send all entities to each client
@@ -4552,7 +4558,12 @@ void World::startup(UI_TaskInfo *info) {
 	pkg.set_gamespeed(NetGamespeedType::increase, this->logic_gamespeed);
 	s->broadcast(pkg);
 
-	this->running = true;
+	if (!restored)
+		this->running = true;
+	if (!running) {
+		pkg.set_gamespeed(NetGamespeedType::pause, 0);
+		s->broadcast(pkg);
+	}
 
 	// start!
 	if (info) info->next("Starting up");

@@ -43,6 +43,7 @@ struct PlaytestAccess {
 	static void mp_host(Engine &e, uint16_t port, bool online) { e.start_server(port, online); }
 	static void mp_join(Engine &e, const std::string &host, uint16_t port) { e.start_client(host.c_str(), port); }
 	static void mp_join_room(Engine &e, const std::string &code) { e.join_online_room(code); }
+	static void quit(Engine &e) { e.quit_game(MenuState::start); }
 	static void goto_mp_settings(Engine &e) { next_menu_state = MenuState::multiplayer_settings; }
 };
 
@@ -178,6 +179,7 @@ SDL_Keycode keycode_of(const std::string &name) {
 	if (name == "up") return SDLK_UP;
 	if (name == "return") return SDLK_RETURN;
 	if (name == "f3") return SDLK_F3;
+	if (name == "f5") return SDLK_F5;
 	if (name == "delete") return SDLK_DELETE;
 	if (name == "escape") return SDLK_ESCAPE;
 	if (name == "period" || name == ".") return SDLK_PERIOD;
@@ -712,6 +714,65 @@ void run_cmd(Engine &e, const std::string &line) {
 		g.waiting = true;
 		g.wait_ready = true;
 		g.wait_until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		return;
+	}
+	if (cmd == "save" || cmd == "load") {
+		// save NAME, load NAME: a file in the saves folder of this test
+		std::string name;
+		std::getline(in, name);
+		name = name.empty() ? "test" : name.substr(1);
+		if (cmd == "save") {
+			ack(e.save_game(save_path(name), name) ? "ok save" : "error save");
+			return;
+		}
+		e.load_game(save_path(name));
+		g.waiting = true;
+		g.wait_ready = true;
+		g.wait_until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		return;
+	}
+	if (cmd == "autosave") {
+		e.autosave();
+		ack("ok autosave");
+		return;
+	}
+	if (cmd == "leave") {
+		PlaytestAccess::quit(e);
+		ack("ok leave");
+		return;
+	}
+	if (cmd == "saves") {
+		// saves N: the number of saved games is N
+		unsigned want = 0;
+		in >> want;
+		size_t have = save_list().size();
+		ack((have == want ? "ok saves " : "error saves ") + std::to_string(have));
+		return;
+	}
+	if (cmd == "remember" || cmd == "same" || cmd == "differs") {
+		// remember: keep all of the match. same, differs: compare it with the match now. Pause the game first
+		static SaveData kept;
+		SaveData now;
+		LocalClient *c = dynamic_cast<LocalClient*>(PlaytestAccess::client(e));
+		if (!c || !c->save(now)) {
+			ack("error no match");
+			return;
+		}
+		SaveIO view;
+		PlaytestAccess::ui(e).serialize_view(view);
+		now.view = view.data();
+
+		// it has to survive a round trip as well
+		LocalClient copy;
+		SaveData again;
+		copy.load(now);
+		copy.save(again);
+
+		const char *diff = again.world != now.world ? "round trip" : cmd == "remember" ? nullptr
+			: now.world != kept.world ? "world" : now.history != kept.history ? "history" : now.view != kept.view ? "view" : nullptr;
+		if (cmd == "remember")
+			kept = now;
+		ack((!diff == (cmd != "differs") ? "ok " : "error ") + cmd + " " + (diff ? diff : "") + " " + std::to_string(now.world.size()));
 		return;
 	}
 	if (cmd == "wait" || cmd == "watch") {

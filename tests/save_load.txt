@@ -1,0 +1,71 @@
+# a saved game continues exactly where it was
+players 3
+start
+wait 300
+cheats on
+chat woodstock
+chat pepperoni pizza
+chat coinage
+chat quarry
+wait 200
+saves 0
+# villagers in a tower, a group, a queue and a fight
+spawn villager 1 -6 6 12
+spawn watch_tower 1 7 7
+spawn clubman 1 9 -6 8
+spawn clubman 2 12 -8 6
+wait 500
+selectall clubman
+key ctrl+2
+selectall villager
+key ctrl+3
+wait 100
+key g
+wait 6000
+inside 10
+select town_center
+queueadd villager
+queueadd villager
+queueadd villager
+wait 300
+speed pause
+wait 300
+remember
+save first
+saves 1
+leave
+wait 500
+load first
+wait 500
+same
+# and it goes on
+speed pause
+wait 3000
+differs
+inside 10
+key 2
+wait 200
+key r
+wait 500
+inside 0
+count villager 1 12
+# replacing a save and automatic saves, which keep the last three
+save first
+saves 1
+autosave
+autosave
+autosave
+saves 4
+autosave
+saves 4
+key f5
+wait 300
+saves 5
+# a file that isn't there leaves everything as it was
+leave
+wait 500
+menu Single Player
+wait 300
+menu Saved Game
+wait 500
+expect load missing

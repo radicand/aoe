@@ -27,6 +27,7 @@ enum class MenuState {
 	editor_menu,
 	editor_scenario,
 	singleplayer_settings,
+	saved_games,
 	max,
 };
 

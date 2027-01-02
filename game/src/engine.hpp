@@ -178,6 +178,14 @@ private:
 	float cam_x, cam_y;
 	static constexpr float cam_speed = 400.0f;
 
+	static constexpr unsigned autosave_count = 3;
+	static constexpr float autosave_seconds = 5 * 60.0f;
+	float autosave_timer = 0.0f;
+	std::vector<uint8_t> view_async, view_pending; // camera and such of the game that is being loaded
+	std::vector<SaveInfo> saves;
+	std::string save_name, save_error;
+	std::string save_deleting; // file that the player has to confirm
+
 	GameView gv;
 	int tw, th;
 	ClientView cv;
@@ -202,7 +210,18 @@ public:
 	gfx::GL &gl();
 	Assets &gamedata() { return *assets.get(); }
 	void start_singleplayer_game();
+	/** Save the running single player game. Tells the player how it went and returns whether it worked. */
+	bool save_game(const std::string &file, const std::string &title, bool automatic=false);
+	void quick_save();
+	void autosave();
+	void load_game(const std::string &file);
+	bool can_save() const noexcept;
 private:
+	void run_singleplayer_game(const std::string &file);
+	SaveInfo describe_game();
+	void show_save_dialog(bool open);
+	void show_saved_games();
+
 	static constexpr float frame_height = 0.9f, player_height = 0.55f, frame_margin = 0.075f;
 
 	void cfg_init();
